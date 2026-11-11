@@ -1,0 +1,72 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "rules/*.md",
+    "backend/AGENTS.md"
+  ],
+  "compaction": {
+    "auto": true,
+    "prune": true,
+    "reserved": 10000
+  },
+  "permission": {
+    "read": {
+      "*": "allow",
+      "data/**": "deny",
+      "**/*.csv": "deny",
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      "**/.env.example": "allow",
+      "**/secrets/**": "deny"
+    },
+    "edit": {
+      "*": "allow",
+      "data/**": "deny",
+      "**/*.csv": "deny",
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      "**/secrets/**": "deny",
+      "backend/migrations/**": "ask"
+    },
+    "bash": {
+      "*": "ask",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git branch --show-current": "allow",
+      "git rev-parse*": "allow",
+      "git diff --check": "allow",
+      "go test*": "allow",
+      "go vet*": "allow",
+      "go build*": "allow",
+      "go list*": "allow",
+      "go mod verify": "allow",
+      "gofmt*": "allow",
+      "openspec *": "allow",
+      "cd backend && go test*": "allow",
+      "cd backend && go vet*": "allow",
+      "cd backend && go build*": "allow",
+      "cd backend && go list*": "allow",
+      "docker compose config": "allow",
+      "docker compose ps": "allow",
+      "git push*": "deny",
+      "git reset --hard*": "deny",
+      "git clean*": "deny",
+      "rm -rf*": "deny",
+      "docker compose down -v*": "deny",
+      "docker volume rm*": "deny",
+      "docker system prune*": "deny"
+    },
+    "skill": "allow",
+    "task": "allow",
+    "external_directory": "ask"
+  },
+  "agent": {
+    "plan": {
+      "permission": {
+        "edit": "deny",
+        "bash": "ask"
+      }
+    }
+  }
+}
