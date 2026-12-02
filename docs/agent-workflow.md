@@ -28,11 +28,23 @@ Preflight → Explore → Propose → Plan Review → User Approval → Apply �
 
 После реализации выполнить основные проверки и обязательный независимый Code Review. Codex проверяет findings: гипотезы не считаются дефектами. Подтверждённые Critical/High/Medium в scope исправляются с повторными проверками; Claude повторно проверяет изменённую область. Необязательные Low не создают бесконечный цикл. Close — только по фактическим критериям готовности. Sync specs/Archive — отдельные действия, без автоматической архивации. Не переходить к следующему этапу при открытом gate.
 
+## Инструменты анализа и ревью
+
+Анализ и ревью выполняются в режиме read-only в заданных границах. Допустимость определяется фактическим эффектом действия. Используй подходящие инструменты чтения, поиска и диагностики. Среди них Read, Grep, Glob, Bash и другие shell, команды `cat`, `sed`, `grep`, `find`, `rg`, read-only команды Git (`status`, `diff`, `log`, `show`) и просмотр сохранённых логов и отчётов. Учитывай возможную запись индекса Git, вызов внешних обработчиков и перенаправление вывода в файл.
+
+Без отдельного разрешения запрещены создание, изменение, перезапись и удаление файлов, staging, commit, push, изменение истории, веток, remotes и конфигурации Git, изменение состояния системы, проекта и внешних сервисов, сетевые запросы, установка пакетов и изменение зависимостей или окружения. Запуск тестов, сборок, Docker, Compose и других процессов регулируется условиями конкретной задачи. Если эффект действия неоднозначен, пропусти его или запроси отдельное разрешение.
+
+Соблюдай AGENTS.md и rules/data-safety.md. Исключи из чтения `.env`, секреты, credentials, `auth.json`, приватные ключи и реальные данные. Читай пользовательские файлы только в заданных границах и соблюдай ограничения на передачу данных.
+
 ## Headless Claude Review
 
 Пользователь подтвердил интерактивную работу точного model ID claude-sonnet-5-5, effort medium. Headless smoke test из Codex также прошёл 2026-11-20; подробности в agent-infrastructure-verification.md. Это основной reviewer архитектуры, matching, API, БД и безопасности.
 
-Проверенная команда запускается из корня проекта: `claude --print --model claude-sonnet-5-5 --effort medium --permission-mode plan --tools "Read,Grep,Glob" --disallowedTools "Bash,PowerShell,Edit,Write,NotebookEdit,Agent" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --settings '{"disableAllHooks":true,"useAutoModeDuringPlan":false}' --permission-prompts none --max-turns 20 --output-format stream-json --verbose 'ЗАДАНИЕ REVIEW С ТОЧНЫМ SCOPE'`. Claude Code 2.1.329, fallback model не используется. Все перечисленные параметры явно передаются через argv и не наследуются из пользовательской конфигурации.
+Команда запускается из корня проекта. В задание включаются границы ревью и правила read-only из раздела выше.
+
+`claude --print --model claude-sonnet-5-5 --effort medium --permission-mode plan --disallowedTools "Edit,Write,NotebookEdit,Agent" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --settings '{"disableAllHooks":true,"useAutoModeDuringPlan":false}' --permission-prompts none --max-turns 20 --output-format stream-json --verbose 'ЗАДАНИЕ REVIEW С ТОЧНЫМ SCOPE И ПРАВИЛАМИ READ-ONLY'`
+
+Claude Code 2.1.329, fallback model не используется. Все перечисленные параметры явно передаются через argv и не наследуются из пользовательской конфигурации.
 
 При запуске headless review через Code Mode значения таймаутов зависят от уровня исполнения. `p.wait()` в Python wrapper и `yield_time_ms` во внешнем Code Mode execution являются независимыми таймаутами разных уровней исполнения. Для основного Plan Review используются Python wrapper `p.wait(timeout=1190)`, внешний Code Mode execution `yield_time_ms=1300000` и `--max-turns 20`:
 
@@ -54,7 +66,7 @@ Plan Review получает только change artifacts, инструкции
 
 Code Review получает точный список изменённых файлов, включая untracked, соответствующий OpenSpec change, фактический diff и результаты команд. Если change отсутствует для локальной корректировки, явно указать это. Не передавать несвязанный пользовательский diff.
 
-Инструменты Claude — только Read, Grep, Glob. Bash, Edit, Write, Agent и MCP недоступны; hooks отключены для данного запуска. Запрещён --dangerously-skip-permissions. Не читать секреты, .env, credentials, auth.json и реальные данные. Auto Memory сохраняется; --bare/--safe-mode не использовать, глобальную защиту и настройки не менять.
+В headless-запуске отключены hooks и MCP-серверы. Запрещён `--dangerously-skip-permissions`. Настройки Auto Memory сохраняются. Изменение памяти во время ревью подчиняется правилам read-only. Не используй `--bare` или `--safe-mode` и не меняй глобальную защиту и настройки.
 
 Фиксировать exit code, ошибки модели/авторизации, фактический ответ и результаты проверок. Для контроля tool calls использовать --output-format stream-json --verbose; не задавать fallback-model. Отчёт: findings по severity с файлом/строкой, сценарием, влиянием, минимальным исправлением; выполненные/пропущенные проверки, ограничения, вердикт. Codex проверяет замечания, исправляет подтверждённые дефекты и повторно запускает Claude для изменённой области.
 
@@ -62,4 +74,4 @@ Code Review получает точный список изменённых фа
 
 Commit/push не выполняются автоматически. CLAUDE.md остаётся минимальным импортом AGENTS.md.
 
-Headless review требует сети к настроенному провайдеру. При sandbox ENOTFOUND запросить разрешение на конкретный запуск. Scope ограничивать исходниками, документацией и подтверждённой синтетикой; реальные данные и секреты исключать.
+Headless review требует отдельного разрешения на сетевой доступ к настроенному провайдеру. При sandbox ENOTFOUND запроси разрешение на конкретный запуск. Область ревью ограничивай исходниками, документацией и подтверждённой синтетикой.
