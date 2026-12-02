@@ -57,7 +57,9 @@ services:
       retries: 10
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      target: local
     depends_on:
       backend:
         condition: service_healthy

@@ -5,6 +5,8 @@
 !vite.config.ts
 !tsconfig*.json
 !nginx.conf
+!nginx.prod.conf.template
+!15-validate-frontend-port.sh
 !src/
 !src/**/*.ts
 !src/**/*.tsx
