@@ -15,6 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// ErrODAppsSchemaMismatch indicates that the current search path or schema does not match apps.
+var ErrODAppsSchemaMismatch = errors.New("OD requires the apps schema")
+
 // These are the environment settings recognized by pgx v5.12.0.
 var pgEnvironment = strings.Fields(
 	"PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD PGPASSFILE PGAPPNAME PGCONNECT_TIMEOUT PGSSLMODE PGSSLKEY PGSSLCERT PGSSLCERTMODE PGSSLSNI PGSSLROOTCERT PGSSLPASSWORD PGSSLNEGOTIATION PGTARGETSESSIONATTRS PGSERVICE PGSERVICEFILE PGTZ PGOPTIONS PGMINPROTOCOLVERSION PGMAXPROTOCOLVERSION PGCHANNELBINDING PGREQUIREAUTH",
@@ -208,7 +211,7 @@ func ensureApps(ctx context.Context, conn *pgx.Conn) error {
 		return err
 	}
 	if path != "apps" || !correct {
-		return errors.New("OD requires the apps schema")
+		return ErrODAppsSchemaMismatch
 	}
 	return nil
 }

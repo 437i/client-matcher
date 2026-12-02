@@ -1,0 +1,307 @@
+//go:build integrationdiagnostic
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/437i/client-matcher/backend/internal/domain/client"
+	"github.com/437i/client-matcher/backend/internal/platform/db"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestSiteEffectivePrivileges(t *testing.T) {
+	for _, tc := range []struct {
+		tableSelect, otherSelect, tableWrite, columnWrite bool
+		extraOK, writeOK                                  bool
+	}{
+		{false, false, false, false, true, true}, {true, false, false, false, false, true}, {false, true, false, false, false, true},
+		{false, false, true, false, true, false}, {false, false, false, true, true, false},
+	} {
+		g := newGroup()
+		sitePrivileges{exists: true, usage: true, types: true, requiredSelect: true, tableSelect: tc.tableSelect, extraSelect: tc.otherSelect, tableWrite: tc.tableWrite, columnWrite: tc.columnWrite}.report(g)
+		if (g.Checks["extra_select_denied"] == "PASS") != tc.extraOK || (g.Checks["write_privileges_denied"] == "PASS") != tc.writeOK {
+			t.Fatal("wrong privilege verdict")
+		}
+	}
+}
+
+func TestDiagnosticSQLIsReadOnly(t *testing.T) {
+	read := regexp.MustCompile(`^(?:SELECT|WITH)\b`)
+	literal := regexp.MustCompile(`'(?:[^']|'')*'`)
+	mutation := regexp.MustCompile(`(?i)\b(?:insert|update|delete|merge|truncate|create|alter|drop|grant|revoke|lock|do|copy|call|set|into|nextval|setval|pg_(?:try_)?advisory_\w+)\b|;`)
+	for name, query := range map[string]string{
+		"identity": databaseIdentitySQL, "site": siteCatalogSQL, "od_schema": odSchemaSQL,
+		"od_objects": odObjectsSQL, "od_prerequisites": odPrerequisitesSQL, "session": sessionSQL,
+	} {
+		if !read.MatchString(query) || mutation.MatchString(literal.ReplaceAllString(query, "''")) {
+			t.Errorf("%s query is not read-only", name)
+		}
+	}
+}
+
+func TestSiteDBLoggingInput(t *testing.T) {
+	for _, tc := range []struct {
+		input       string
+		want, valid bool
+	}{
+		{`{}`, false, true},
+		{`{"admin_confirmations":{}}`, false, true},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":false}}`, false, true},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":true}}`, true, true},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":"true"}}`, false, false},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":null}}`, false, false},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":true,"site_db_logging_confirmed":false}}`, false, false},
+		{`{"admin_confirmations":{"SITE_DB_LOGGING_CONFIRMED":true}}`, false, false},
+	} {
+		in, err := decodeInput([]byte(tc.input))
+		if (err == nil) != tc.valid || in.Admin.SiteDBLogging != tc.want {
+			t.Errorf("wrong input result for %s", tc.input)
+		}
+	}
+}
+
+func TestSiteControlLoggingGate(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, want   string
+		confirmed, ready bool
+		calls, code      int
+	}{
+		{"no control", "", noControl, false, true, 0, 0},
+		{"missing confirmation", "123", siteLoggingNotConfirmed, false, true, 0, 2},
+		{"missing confirmation and schema", "123", siteLoggingNotConfirmed, false, false, 0, 2},
+		{"confirmed with valid schema", "123", "PASS", true, true, 1, 0},
+		{"confirmed with missing schema", "123", "SKIP_SCHEMA_OR_PRIVILEGES", true, false, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var in diagnosticInput
+			in.Site.ControlID, in.Admin.SiteDBLogging = tc.id, tc.confirmed
+			g := newGroup()
+			calls := 0
+			checkSiteControl(context.Background(), g, in, tc.ready, func(_ context.Context, id int64) (client.SiteClient, error) {
+				calls++
+				if id != 123 {
+					t.Fatal("wrong control ID")
+				}
+				return client.SiteClient{ID: id}, nil
+			})
+			if _, code := outcome(g); g.Checks["control_lookup"] != tc.want || calls != tc.calls || code != tc.code {
+				t.Fatalf("lookup=%s calls=%d code=%d", g.Checks["control_lookup"], calls, code)
+			}
+		})
+	}
+}
+
+func TestSiteControlNotFoundBlocks(t *testing.T) {
+	const controlID = "87654321012"
+	const privateValue = "synthetic-private-control-value"
+	var in diagnosticInput
+	in.Site.ControlID, in.Admin.SiteDBLogging = controlID, true
+	g := newGroup()
+	checkSiteControl(context.Background(), g, in, true, func(_ context.Context, id int64) (client.SiteClient, error) {
+		if id != 87654321012 {
+			t.Fatal("wrong control ID")
+		}
+		return client.SiteClient{ID: id, UnstructuredName: privateValue}, client.ErrSiteNotFound
+	})
+	if got := g.Checks["control_lookup"]; got != "SITE_NOT_FOUND" {
+		t.Errorf("control_lookup = %s", got)
+	}
+	status, code := outcome(g)
+	if status != "BLOCKED" || code != 2 {
+		t.Errorf("outcome = %s, %d", status, code)
+	}
+	raw, err := json.Marshal(report{Site: g, Overall: status})
+	if err != nil || strings.Contains(string(raw), controlID) || strings.Contains(string(raw), privateValue) {
+		t.Fatal("unsafe SITE report")
+	}
+	databaseError(g, "privileges", &pgconn.PgError{Code: "42501"})
+	if status, code := outcome(g); status != "FAIL" || code != 1 {
+		t.Errorf("outcome with technical failure = %s, %d", status, code)
+	}
+}
+
+func TestODPrerequisites(t *testing.T) {
+	for _, tc := range []struct {
+		check, want string
+		deny        func(*odPrerequisites)
+	}{
+		{"connect_privilege", "FAIL_SCHEMA_PRIVILEGES", func(p *odPrerequisites) { p.connect = false }},
+		{"uuid_function", "FAIL_UUID_FUNCTION", func(p *odPrerequisites) { p.uuid = false }},
+		{"migration_builtin_functions", "FAIL_MIGRATION_FUNCTION_PRIVILEGES", func(p *odPrerequisites) { p.builtins = false }},
+		{"plpgsql_usage", "FAIL_PLPGSQL_USAGE", func(p *odPrerequisites) { p.plpgsql = false }},
+		{"migration_operator_functions", "FAIL_MIGRATION_OPERATOR_PRIVILEGES", func(p *odPrerequisites) { p.operators = false }},
+		{"goose_session_locker_functions", "FAIL_GOOSE_LOCK_FUNCTION_PRIVILEGES", func(p *odPrerequisites) { p.locker = false }},
+		{"goose_catalog_access", "FAIL_GOOSE_CATALOG_PRIVILEGES", func(p *odPrerequisites) { p.gooseCatalog = false }},
+	} {
+		t.Run(tc.check, func(t *testing.T) {
+			p := odPrerequisites{true, true, true, true, true, true, true}
+			g := newGroup()
+			p.report(g, true)
+			if got := g.Checks["migration_prerequisites"]; got != "PREREQUISITES_PASS" {
+				t.Fatalf("all prerequisites met: %s", got)
+			}
+			p.report(g, false)
+			if got := g.Checks["migration_prerequisites"]; got != "FAIL_MIGRATION_PREREQUISITES" {
+				t.Fatalf("unstable session: %s", got)
+			}
+			tc.deny(&p)
+			p.report(g, true)
+			if _, code := outcome(g); g.Checks[tc.check] != tc.want || g.Checks["migration_prerequisites"] != "FAIL_MIGRATION_PREREQUISITES" || code != 1 {
+				t.Fatalf("checks=%v code=%d", g.Checks, code)
+			}
+		})
+	}
+}
+
+func TestODStateAndAttestation(t *testing.T) {
+	table, view := "r", "v"
+	if tableState(nil, nil) != "EXPECTED_ABSENT" || tableState(&table, &table) != "EXISTING_SCHEMA" || tableState(&table, nil) != "PARTIAL_OR_UNEXPECTED_STATE" || tableState(&view, &table) != "PARTIAL_OR_UNEXPECTED_STATE" {
+		t.Fatal("wrong initial state")
+	}
+	for _, tc := range []struct {
+		c      odConfirmation
+		stable bool
+		want   string
+	}{
+		{odConfirmation{}, true, "PENDING_DBA"},
+		{odConfirmation{Route: "pgbouncer", Mode: "transaction"}, true, "PENDING_DBA"},
+		{odConfirmation{Route: "pgbouncer", Mode: "statement"}, true, "PENDING_DBA"},
+		{odConfirmation{Route: "direct", Confirmed: true}, true, "DIRECT_ROUTE_CONFIRMED"},
+		{odConfirmation{Route: "direct", Mode: "not_applicable", Confirmed: true}, true, "DIRECT_ROUTE_CONFIRMED"},
+		{odConfirmation{Route: "direct", Mode: "session", Confirmed: true}, true, "PENDING_DBA"},
+		{odConfirmation{Route: "pgbouncer", Mode: "session", Confirmed: true}, true, "SESSION_MODE_CONFIRMED"},
+		{odConfirmation{Route: "pgbouncer", Mode: "transaction", Confirmed: true}, true, "FAIL_SESSION_COMPATIBILITY"},
+		{odConfirmation{Route: "pgbouncer", Mode: "statement", Confirmed: true}, true, "FAIL_SESSION_COMPATIBILITY"},
+		{odConfirmation{}, false, "FAIL_SESSION_COMPATIBILITY"},
+		{odConfirmation{Route: "pgbouncer", Mode: "session", Confirmed: true}, false, "FAIL_SESSION_COMPATIBILITY"},
+		{odConfirmation{Route: "direct", Confirmed: true}, false, "FAIL_SESSION_COMPATIBILITY"},
+	} {
+		if got := odAttestation(tc.c, tc.stable); got != tc.want {
+			t.Errorf("got %s want %s", got, tc.want)
+		}
+	}
+	for _, mode := range []string{"session", "transaction"} {
+		s := siteConfirmation{Mode: mode, Version: "1.25.1", Confirmed: true}
+		if siteAttestation(s, true) != "PASS" || siteAttestation(s, false) != "PENDING_DBA" {
+			t.Fatal("wrong SITE attestation")
+		}
+	}
+	g := newGroup()
+	g.Checks["route"] = "PENDING_DBA"
+	if _, code := outcome(g); code != 2 {
+		t.Fatal("DBA review must block success")
+	}
+}
+
+func TestDatabaseErrorsDoNotExposeValues(t *testing.T) {
+	g := newGroup()
+	databaseError(g, "test", &pgconn.PgError{Message: "private-password", Detail: "private-row", Code: "42501"})
+	raw, _ := json.Marshal(g)
+	if strings.Contains(string(raw), "private-") || g.Checks["test"] != "FAIL_PRIVILEGES" {
+		t.Fatal("unsafe SQL error report")
+	}
+}
+
+type diagnosticRowFunc func(...any) error
+
+func (scan diagnosticRowFunc) Scan(dest ...any) error { return scan(dest...) }
+
+func TestODAfterConnectFailure(t *testing.T) {
+	ctx := context.Background()
+	g := newGroup()
+	g.Checks["tcp"] = "PASS"
+	if !recordPingFailure(ctx, g, db.ErrODAppsSchemaMismatch, true) {
+		t.Fatal("AfterConnect failure did not request schema diagnostics")
+	}
+	assertStatuses := func() {
+		t.Helper()
+		for key, want := range map[string]string{
+			"tcp": "PASS", "connect": "PASS", "authentication": "PASS", "after_connect": "FAIL_SEARCH_PATH",
+		} {
+			if g.Checks[key] != want {
+				t.Errorf("%s = %s, want %s", key, g.Checks[key], want)
+			}
+		}
+		if status, code := outcome(g); status != "FAIL" || code != 1 {
+			t.Errorf("outcome = %s, %d", status, code)
+		}
+	}
+	assertStatuses()
+	if !readODSchema(ctx, diagnosticRowFunc(func(dest ...any) error {
+		for _, field := range dest {
+			*field.(*bool) = true
+		}
+		return nil
+	}), g) || g.Checks["schema_apps"] != "PASS" {
+		t.Fatal("schema diagnostics did not report a successful catalog check")
+	}
+	assertStatuses()
+}
+
+func TestRecordPingFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		err          error
+		afterConnect bool
+		connect      string
+		auth         string
+		after        string
+		diagnose     bool
+	}{
+		{"wrapped schema mismatch", fmt.Errorf("hook: %w", db.ErrODAppsSchemaMismatch), true, "PASS", "PASS", "FAIL_SEARCH_PATH", true},
+		{"hook TCP reset", fmt.Errorf("hook: %w", &net.OpError{Op: "write", Net: "tcp", Err: syscall.ECONNRESET}), true, "TRANSPORT_ERROR", "PASS", "", false},
+		{"hook connection exception", &pgconn.PgError{Code: "08006"}, true, "TRANSPORT_ERROR", "PASS", "", false},
+		{"hook permission error", &pgconn.PgError{Code: "42501"}, true, "FAIL_PRIVILEGES", "PASS", "", false},
+		{"ordinary authentication error", &pgconn.PgError{Code: "28P01"}, false, "FAIL_AUTHENTICATION", "", "", false},
+		{"same text as sentinel", errors.New("OD requires the apps schema"), true, "TRANSPORT_ERROR", "PASS", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGroup()
+			if diagnose := recordPingFailure(context.Background(), g, tc.err, tc.afterConnect); diagnose != tc.diagnose {
+				t.Errorf("schema diagnostics requested = %t, want %t", diagnose, tc.diagnose)
+			}
+			for key, want := range map[string]string{"connect": tc.connect, "authentication": tc.auth, "after_connect": tc.after} {
+				if got, present := g.Checks[key]; got != want || present != (want != "") {
+					t.Errorf("%s = %q (present: %t), want %q", key, got, present, want)
+				}
+			}
+			if status, code := outcome(g); status != "FAIL" || code != 1 {
+				t.Errorf("outcome = %s, %d", status, code)
+			}
+		})
+	}
+}
+
+func TestDatabasePingCancellation(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name         string
+		ctx          context.Context
+		err          error
+		afterConnect bool
+	}{
+		{"ordinary cancellation", context.Background(), context.Canceled, false},
+		{"ordinary timeout", context.Background(), context.DeadlineExceeded, false},
+		{"wrapped hook cancellation", context.Background(), fmt.Errorf("hook: %w", context.Canceled), true},
+		{"wrapped hook timeout", context.Background(), fmt.Errorf("hook: %w", context.DeadlineExceeded), true},
+		{"canceled diagnostic context", canceled, db.ErrODAppsSchemaMismatch, true},
+		{"server canceled hook query", context.Background(), &pgconn.PgError{Code: "57014"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGroup()
+			if recordPingFailure(tc.ctx, g, tc.err, tc.afterConnect) || g.Checks["connect"] != "TIMEOUT_OR_CANCELED" || g.Checks["after_connect"] != "" {
+				t.Errorf("unexpected ping check results: %v", g.Checks)
+			}
+		})
+	}
+}
