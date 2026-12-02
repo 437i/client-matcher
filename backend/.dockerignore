@@ -13,4 +13,3 @@
 !openapi/swagger.yaml
 !openapi/swagger.json
 **/*_test.go
-internal/platform/sshtunnel/sshtest/

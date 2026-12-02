@@ -4,38 +4,84 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/437i/client-matcher/backend/internal/platform/config"
 	"github.com/437i/client-matcher/backend/internal/platform/db"
-	"github.com/437i/client-matcher/backend/internal/platform/sshtunnel"
+)
+
+const (
+	openPoolsTimeout = 30 * time.Second
+	migrationTimeout = 120 * time.Second
+	finalPingTimeout = 5 * time.Second
 )
 
 type productionDBs struct {
-	site, od             *pgxpool.Pool
-	siteTunnel, odTunnel *sshtunnel.Tunnel
+	site, od           *pgxpool.Pool
+	siteOwner, odOwner db.ConnectionOwner
 }
 
-func (p *productionDBs) closeTransports() {
-	if p.siteTunnel != nil {
-		p.siteTunnel.Close()
-	}
-	if p.odTunnel != nil {
-		p.odTunnel.Close()
-	}
+func (p *productionDBs) abort() {
+	p.siteOwner.Close()
+	p.odOwner.Close()
 }
 
 func (p *productionDBs) close() {
-	p.closeTransports()
+	p.abort()
 	if p.site != nil {
 		p.site.Close()
 	}
 	if p.od != nil {
 		p.od.Close()
 	}
+}
+
+type startupError struct {
+	phase, category string
+	cause           error
+}
+
+func (e *startupError) Error() string { return e.phase + ": " + e.category }
+func (e *startupError) Unwrap() error { return e.cause }
+
+func (p *productionDBs) phase(parent context.Context, label string, budget time.Duration, work func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(parent, budget)
+	defer cancel()
+	p.siteOwner.SetPhase(ctx)
+	p.odOwner.SetPhase(ctx)
+	aborted := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { p.abort(); close(aborted) })
+	err := work(ctx)
+	if !stop() {
+		<-aborted
+	}
+	phaseErr := ctx.Err()
+	if err == nil && phaseErr == nil {
+		p.siteOwner.SetPhase(nil)
+		p.odOwner.SetPhase(nil)
+		return nil
+	}
+	category := "failed"
+	name, forbidden := db.ForbiddenPGEnvName(err)
+	switch {
+	case errors.Is(phaseErr, context.DeadlineExceeded):
+		category = "phase deadline"
+	case errors.Is(phaseErr, context.Canceled):
+		category = "canceled"
+	case errors.Is(err, db.ErrMigrationLockWait):
+		category = "lock wait timeout"
+	case errors.Is(err, db.ErrMigrationUnlock):
+		category = "unlock failure"
+	case errors.Is(err, db.ErrODLinkStorageNotReady):
+		category = "storage not ready"
+	case errors.Is(err, context.Canceled):
+		category = "canceled"
+	case forbidden && label == "open pools":
+		category = name + " must be unset"
+	}
+	return &startupError{phase: label, category: category, cause: errors.Join(phaseErr, err)}
 }
 
 func openProduction(ctx context.Context, cfg config.Config) (_ *productionDBs, err error) {
@@ -45,60 +91,27 @@ func openProduction(ctx context.Context, cfg config.Config) (_ *productionDBs, e
 			p.close()
 		}
 	}()
-	startup, failStartup := context.WithCancel(ctx)
-	defer failStartup()
-	initCtx, cancelInit := context.WithTimeout(startup, 30*time.Second)
-	defer cancelInit()
-	p.siteTunnel, err = sshtunnel.New(cfg.SiteSSH, net.JoinHostPort(cfg.SiteDB.Host, cfg.SiteDB.Port), cfg.KnownHostsPath)
-	if err != nil {
-		return nil, fmt.Errorf("initialize SITE tunnel: %w", err)
-	}
-	p.odTunnel, err = sshtunnel.New(cfg.ODSSH, net.JoinHostPort(cfg.DB.Host, cfg.DB.Port), cfg.KnownHostsPath)
-	if err != nil {
-		return nil, fmt.Errorf("initialize OD tunnel: %w", err)
-	}
-	p.site, err = db.NewTunnelPool(context.Background(), cfg.SiteDB, p.siteTunnel, false)
-	if err != nil {
-		return nil, fmt.Errorf("initialize SITE pool: %w", err)
-	}
-	p.od, err = db.NewTunnelPool(context.Background(), cfg.DB, p.odTunnel, true)
-	if err != nil {
-		return nil, fmt.Errorf("initialize OD pool: %w", err)
-	}
-	if err = p.siteTunnel.Start(initCtx, p.site.Reset, failStartup); err != nil {
-		return nil, fmt.Errorf("connect SITE SSH: %w", err)
-	}
-	if err = p.odTunnel.Start(initCtx, p.od.Reset, failStartup); err != nil {
-		return nil, fmt.Errorf("connect OD SSH: %w", err)
-	}
-	if err = p.ping(initCtx); err != nil {
+	if err = p.phase(ctx, "open pools", openPoolsTimeout, func(ctx context.Context) error {
+		var err error
+		p.site, err = db.NewProductionPool(ctx, cfg.SiteDB, &p.siteOwner, false)
+		if err != nil {
+			return err
+		}
+		if err = p.site.Ping(ctx); err != nil {
+			return fmt.Errorf("SITE ping: %w", err)
+		}
+		p.od, err = db.NewProductionPool(ctx, cfg.DB, &p.odOwner, true)
+		if err != nil {
+			return err
+		}
+		return p.od.Ping(ctx)
+	}); err != nil {
 		return nil, err
 	}
-	cancelInit()
-
-	migration, cancelMigration := context.WithTimeout(startup, 2*time.Minute)
-	// Goose may attempt to unlock with a context that ignores cancellation.
-	stopAbort := context.AfterFunc(migration, p.closeTransports)
-	err = db.MigrateOD(migration, p.od)
-	stopped := stopAbort()
-	migrationErr := migration.Err()
-	cancelMigration()
-	if err != nil {
+	if err = p.phase(ctx, "OD migration", migrationTimeout, func(ctx context.Context) error { return db.MigrateOD(ctx, p.od) }); err != nil {
 		return nil, err
 	}
-	if !stopped || migrationErr != nil {
-		return nil, fmt.Errorf("OD migration interrupted: %w", migrationErr)
-	}
-
-	final, cancelFinal := context.WithTimeout(startup, 5*time.Second)
-	defer cancelFinal()
-	if err = p.ping(final); err != nil {
-		return nil, err
-	}
-	if err = sshtunnel.EnableRecovery(p.siteTunnel, p.odTunnel); err != nil {
-		return nil, fmt.Errorf("enable database tunnel recovery: %w", err)
-	}
-	if err = final.Err(); err != nil {
+	if err = p.phase(ctx, "final ping", finalPingTimeout, p.ping); err != nil {
 		return nil, err
 	}
 	return p, nil

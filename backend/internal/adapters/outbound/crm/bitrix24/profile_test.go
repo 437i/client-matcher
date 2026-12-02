@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,8 +34,17 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	for i, name := range []string{"Малинов", "Голубева", "Корнеев", "Березина"} {
 		rows[population-1-i][titleField] = name
 	}
+	normalized := make(map[string][]string, len(nameFields))
+	for _, field := range nameFields {
+		values := make([]string, len(rows))
+		for i, row := range rows {
+			values[i] = strings.ToLower(row[field].(string))
+		}
+		normalized[field] = values
+	}
 	var calls, matched atomic.Int32
 	var serverTime atomic.Int64
+	var matchesByTerm sync.Map
 	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		defer func() { serverTime.Add(int64(time.Since(started))) }()
@@ -60,14 +71,26 @@ func TestSyntheticSearchProfile(t *testing.T) {
 				conditions = append(conditions, predicate{strings.TrimPrefix(field, "%"), word})
 			}
 		}
-		matches := make([]map[string]any, 0)
-		for _, row := range rows {
-			for _, term := range conditions {
-				if strings.Contains(strings.ToLower(row[term.field].(string)), term.value) {
-					matches = append(matches, row)
-					break
+		// The fixture is immutable. Reuse matches across pages and samples.
+		ids := make(map[int]struct{})
+		for _, term := range conditions {
+			cached, ok := matchesByTerm.Load(term)
+			if !ok {
+				var matches []int
+				for i, value := range normalized[term.field] {
+					if strings.Contains(value, term.value) {
+						matches = append(matches, i)
+					}
 				}
+				cached, _ = matchesByTerm.LoadOrStore(term, matches)
 			}
+			for _, i := range cached.([]int) {
+				ids[i] = struct{}{}
+			}
+		}
+		matches := make([]map[string]any, 0, len(ids))
+		for _, i := range slices.Sorted(maps.Keys(ids)) {
+			matches = append(matches, rows[i])
 		}
 		matched.Store(int32(len(matches)))
 		end := min(req.Start+b24.DefaultPageSize, len(matches))
@@ -79,6 +102,10 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	}))
 	defer portal.Close()
 	repo := NewWithClient(b24.NewClient(portal.URL+"/rest/1/synthetic/", b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})))
+	// This profile checks pagination and ranking under instrumentation. Deadline
+	// behavior is covered by the cancellation tests with controlled responses.
+	repo.policy.searchTimeout = time.Minute
+	repo.policy.callTimeout = 15 * time.Second
 	defaultBudget := repo.policy.maxPages
 	records := make(map[string]client.CRMClient)
 	remaining := defaultBudget

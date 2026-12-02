@@ -2,32 +2,31 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net"
 	"os"
-	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
 	linkPG "github.com/437i/client-matcher/backend/internal/adapters/outbound/link/postgres"
 	sitePG "github.com/437i/client-matcher/backend/internal/adapters/outbound/site/postgres"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/internal/platform/config"
-	"github.com/437i/client-matcher/backend/internal/platform/sshtunnel"
-	"github.com/437i/client-matcher/backend/internal/platform/sshtunnel/sshtest"
 	"github.com/437i/client-matcher/backend/migrations"
 )
 
 func TestProductionPostgres(t *testing.T) {
-	if os.Getenv("CLIENT_MATCHER_STAGE3_INTEGRATION") != "1" {
+	if os.Getenv("CLIENT_MATCHER_DIRECT_INTEGRATION") != "1" {
 		t.Skip("requires disposable SITE 10.23 and OD 16.15 on loopback ports 55410 and 55416")
 	}
+	clearPGEnvironment(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
 	defer cancel()
 	siteAdmin := testAdmin(t, ctx, 55410, 100023)
@@ -38,53 +37,46 @@ func TestProductionPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(siteAdmin, "CREATE ROLE stage3_reader LOGIN PASSWORD 'synthetic'; CREATE TABLE public.children(id bigint PRIMARY KEY,title text,birthday timestamp, private_note text); INSERT INTO public.children VALUES (9007199254740993,'Иван Петров','2020-01-01 22:30',NULL),(2,'Анна Петрова',NULL,NULL); GRANT SELECT(id,title,birthday) ON public.children TO stage3_reader")
+	exec(siteAdmin, "CREATE ROLE stage3_reader LOGIN PASSWORD 'synthetic'; CREATE TABLE public.children(id bigint PRIMARY KEY,title text,birthday timestamp, private_note text); INSERT INTO public.children VALUES (9007199254740993,'Иван Петров','2020-01-01 22:30',NULL),(2,'Анна Петрова',NULL,NULL); REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT SELECT(id,title,birthday) ON public.children TO stage3_reader")
 	exec(odAdmin, "CREATE ROLE stage3_od LOGIN PASSWORD 'synthetic'; CREATE TABLE public.client_links(marker text); INSERT INTO public.client_links VALUES ('untouched'); CREATE TABLE public.goose_db_version(marker text); INSERT INTO public.goose_db_version VALUES ('untouched')")
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		if _, err := siteAdmin.Exec(cleanup, "DROP TABLE public.children; DROP ROLE stage3_reader"); err != nil {
+		if _, err := siteAdmin.Exec(cleanup, "DROP TABLE public.children; DROP ROLE stage3_reader; GRANT CREATE ON SCHEMA public TO PUBLIC"); err != nil {
 			t.Error(err)
 		}
 		if _, err := odAdmin.Exec(cleanup, "DROP SCHEMA IF EXISTS apps CASCADE; DROP TABLE public.client_links,public.goose_db_version; DROP ROLE stage3_od"); err != nil {
 			t.Error(err)
 		}
 	})
-	sitePeer := sshtest.New(t, "127.0.0.1:0", "127.0.0.1:55410", false)
-	odPeer := sshtest.New(t, "127.0.0.1:0", "127.0.0.1:55416", true)
-	hosts := filepath.Join(t.TempDir(), "known_hosts")
-	if err := os.WriteFile(hosts, []byte(sitePeer.KnownHost+odPeer.KnownHost), 0600); err != nil {
-		t.Fatal(err)
-	}
-	open := func(peer *sshtest.Peer, user string, apps bool) *pgxpool.Pool {
+	open := func(port, user string, apps bool) *pgxpool.Pool {
 		t.Helper()
-		tunnel, err := sshtunnel.New(peer.Config, "localhost:5432", hosts)
+		owner := &ConnectionOwner{}
+		conf := testDBConfig(user)
+		conf.Port = port
+		switch port {
+		case "56410":
+			conf.Name = "site"
+		case "56420":
+			conf.Name = "od"
+		}
+		phase, done := context.WithCancel(ctx)
+		defer done()
+		owner.SetPhase(phase)
+		pool, err := NewProductionPool(phase, conf, owner, apps)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(tunnel.Close)
-		pool, err := NewTunnelPool(ctx, testDBConfig(user), tunnel, apps)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { tunnel.Close(); pool.Close() })
-		if err := tunnel.Start(ctx, pool.Reset, func() { t.Error("unexpected startup loss") }); err != nil {
-			t.Fatal(err)
-		}
-		if err := sshtunnel.EnableRecovery(tunnel); err != nil {
-			t.Fatal(err)
-		}
-		if err := pool.Ping(ctx); err != nil {
-			t.Fatal(err)
-		}
+		t.Cleanup(func() { owner.Close(); pool.Close() })
+		owner.SetPhase(nil)
 		return pool
 	}
-	site := open(sitePeer, "stage3_reader", false)
-	od := open(odPeer, "stage3_od", true)
+	site := open("55410", "stage3_reader", false)
+	od := open("55416", "stage3_od", true)
 	requireValue[int](t, ctx, site, "SELECT current_setting('server_version_num')::int", 100023)
-	requireValue[int](t, ctx, od, "SELECT current_setting('server_version_num')::int", 160015)
-	siteRepo := sitePG.NewSiteRepo(site)
-	checkSite := func(t *testing.T) {
+
+	checkSite := func(t *testing.T, pool *pgxpool.Pool) {
+		siteRepo := sitePG.NewSiteRepo(pool)
 		t.Helper()
 		dated, err := siteRepo.GetByID(ctx, 9007199254740993)
 		if err != nil || dated.ID != 9007199254740993 || dated.ShortName != "Иван" || dated.LastName != "Петров" || dated.Birthday == nil || dated.Birthday.String() != "2020-01-02" {
@@ -94,15 +86,18 @@ func TestProductionPostgres(t *testing.T) {
 		if err != nil || undated.ID != 2 || undated.ShortName != "Анна" || undated.LastName != "Петрова" || undated.Birthday != nil {
 			t.Fatalf("NULL SITE record: %+v: %v", undated, err)
 		}
+		if _, err := siteRepo.GetByID(ctx, 999); !errors.Is(err, client.ErrSiteNotFound) {
+			t.Fatalf("unknown SITE id: %v", err)
+		}
+		for _, query := range []string{"CREATE TABLE public.unexpected(id int)", "SELECT private_note FROM public.children", "UPDATE public.children SET title='changed'"} {
+			if _, err := pool.Exec(ctx, query); err == nil {
+				t.Fatalf("SITE accepted %s", query)
+			}
+		}
 	}
-	checkSite(t)
-	if _, err := site.Exec(ctx, "SELECT private_note FROM public.children"); err == nil {
-		t.Fatal("SITE can read unrelated columns")
-	}
-	if _, err := site.Exec(ctx, "UPDATE public.children SET title='changed'"); err == nil {
-		t.Fatal("SITE can write")
-	}
-	t.Log("SITE PostgreSQL 10.23 (100023) through SSH: ID, title, date at midnight boundary and NULL verified with SiteReader")
+	checkSite(t, site)
+
+	t.Log("SITE PostgreSQL 10.23 (100023) over direct TCP: ID, title, date at midnight boundary and NULL verified with SiteReader")
 
 	for _, setup := range []string{"", "CREATE SCHEMA apps; GRANT CREATE ON SCHEMA apps TO stage3_od", "REVOKE CREATE ON SCHEMA apps FROM stage3_od; GRANT USAGE ON SCHEMA apps TO stage3_od"} {
 		if setup != "" {
@@ -112,7 +107,8 @@ func TestProductionPostgres(t *testing.T) {
 			t.Fatal("accepted invalid schema permissions")
 		}
 	}
-	exec(odAdmin, "GRANT CREATE ON SCHEMA apps TO stage3_od")
+	exec(odAdmin, "GRANT CREATE ON SCHEMA apps TO stage3_od; GRANT SELECT, INSERT ON public.client_links, public.goose_db_version TO stage3_od")
+	requireValue[int](t, ctx, od, "SELECT current_setting('server_version_num')::int", 160015)
 	requireValue[string](t, ctx, od, "SHOW search_path", "apps")
 	directConfig := testDBConfig("postgres")
 	directConfig.Host = "127.0.0.1"
@@ -123,7 +119,7 @@ func TestProductionPostgres(t *testing.T) {
 	}
 	defer directPool.Close()
 	requireValue[string](t, ctx, directPool, "SHOW search_path", "\"$user\", public")
-	otherOD := open(odPeer, "stage3_od", true)
+	otherOD := open("55416", "stage3_od", true)
 	concurrent := make(chan error, 1)
 	go func() { concurrent <- MigrateOD(ctx, otherOD) }()
 	err = MigrateOD(ctx, od)
@@ -159,202 +155,78 @@ func TestProductionPostgres(t *testing.T) {
 		}
 	}
 	checkOD(t)
-	for _, tc := range []struct {
-		name                   string
-		broken, healthy, admin *pgxpool.Pool
-		peer                   *sshtest.Peer
-		check                  func(*testing.T)
-	}{
-		{"SITE", site, od, siteAdmin, sitePeer, checkSite}, {"OD", od, site, odAdmin, odPeer, checkOD},
-	} {
-		t.Run("recovery_"+tc.name, func(t *testing.T) {
-			idle, busy := acquire(t, ctx, tc.broken), acquire(t, ctx, tc.broken)
-			defer busy.Release()
-			oldIdle, oldBusy := idle.Conn().PgConn().PID(), busy.Conn().PgConn().PID()
-			idle.Release()
-			active := make(chan error, 1)
-			go func() { _, err := busy.Exec(ctx, "SELECT pg_sleep(30)"); active <- err }()
-			eventually(t, ctx, func() bool {
-				var active bool
-				err := tc.admin.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND state='active' AND query='SELECT pg_sleep(30)')", oldBusy).Scan(&active)
-				return err == nil && active
-			})
-			tc.peer.Drop()
-			select {
-			case err := <-active:
-				if err == nil {
-					t.Fatal("interrupted SQL succeeded")
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("SQL remained blocked")
-			}
-			if err := tc.healthy.Ping(ctx); err != nil {
-				t.Fatalf("healthy pool unavailable: %v", err)
-			}
-			eventually(t, ctx, func() bool { return tc.broken.Ping(ctx) == nil })
-			a, b := acquire(t, ctx, tc.broken), acquire(t, ctx, tc.broken)
-			defer a.Release()
-			defer b.Release()
-			for _, c := range []*pgxpool.Conn{a, b} {
-				got := c.Conn().PgConn().PID()
-				if got == oldIdle || got == oldBusy {
-					t.Fatalf("stale backend PID %d", got)
-				}
-				if tc.name == "OD" {
-					requireValue[string](t, ctx, c, "SHOW search_path", "apps")
-				}
-			}
-			tc.check(t)
-		})
+	checkConnections := func(t *testing.T, pool *pgxpool.Pool) {
+		a := acquire(t, ctx, pool)
+		defer a.Release()
+		b := acquire(t, ctx, pool)
+		defer b.Release()
+		for _, conn := range []*pgxpool.Conn{a, b} {
+			requireValue[string](t, ctx, conn, "SHOW search_path", "apps")
+			requireValue[string](t, ctx, conn, "SELECT current_schema()::text", "apps")
+			requireValue[string](t, ctx, conn, "SELECT current_user::text", "stage3_od")
+		}
 	}
-	t.Run("late_CreateResource", func(t *testing.T) { testLateResource(t, ctx, sitePeer, hosts, od) })
-	t.Run("partial_Up_and_session_lock_transfer", func(t *testing.T) {
+	checkConnections(t, od)
+	od.Reset()
+	checkConnections(t, od)
+	checkOD(t)
+	if os.Getenv("CLIENT_MATCHER_DIRECT_PGBOUNCER") == "1" {
+		transaction := open("56410", "stage3_reader", false)
+		requireValue[int](t, ctx, transaction, "SELECT current_setting('server_version_num')::int", 100023)
+		checkSite(t, transaction)
+		session := open("56420", "stage3_od", true)
+		checkConnections(t, session)
+		requireValue[int](t, ctx, session, "SELECT count(*) FROM client_links", 1)
+		session.Reset()
+		checkConnections(t, session)
+	}
+	exec(odAdmin, "CREATE ROLE direct_no_journal LOGIN PASSWORD 'synthetic'; GRANT USAGE, CREATE ON SCHEMA apps TO direct_no_journal")
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := odAdmin.Exec(cleanup, "REVOKE USAGE, CREATE ON SCHEMA apps FROM direct_no_journal; DROP ROLE direct_no_journal"); err != nil {
+			t.Error(err)
+		}
+	})
+	limited := open("55416", "direct_no_journal", true)
+	var pgErr *pgconn.PgError
+	if err := MigrateOD(ctx, limited); !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Fatalf("expected original insufficient privilege error, got %v", err)
+	}
+	t.Run("pending_migration_waits_for_lock", func(t *testing.T) {
 		exec(odAdmin, "DROP SCHEMA apps CASCADE; CREATE SCHEMA apps AUTHORIZATION stage3_od")
 		od.Reset()
-		otherOD.Reset()
-		direct := stdlib.OpenDBFromPool(od)
-		defer direct.Close()
-		provider, err := goose.NewProvider(goose.DialectPostgres, direct, migrations.Files, goose.WithTableName("apps.goose_db_version"))
+		sqlDB := stdlib.OpenDBFromPool(od)
+		defer sqlDB.Close()
+		provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.Files, goose.WithTableName("apps.goose_db_version"), goose.WithLogger(goose.NopLogger()))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := provider.UpTo(ctx, 20261121180000); err != nil {
 			t.Fatal(err)
 		}
-		requireValue[int](t, ctx, od, "SELECT count(*) FROM apps.goose_db_version WHERE is_applied AND version_id>0", 2)
-		held := acquire(t, ctx, od)
+		const count = "SELECT count(*) FROM apps.goose_db_version WHERE version_id > 0 AND is_applied"
+		held := acquire(t, ctx, odAdmin)
 		defer held.Release()
-		tx, err := held.Begin(ctx)
-		if err != nil {
+		requireValue[bool](t, ctx, held, "SELECT pg_try_advisory_lock(4097083626)", true)
+		defer func() { _, _ = held.Exec(ctx, "SELECT pg_advisory_unlock_all()") }()
+		if err := migrateOD(ctx, od, 200*time.Millisecond); !errors.Is(err, ErrMigrationLockWait) || ctx.Err() != nil {
+			t.Fatalf("expected lock wait timeout with live phase: %v", err)
+		}
+		requireValue[int](t, ctx, od, count, 2)
+		const siteIDType = "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'apps.client_links'::regclass AND attname = 'site_id' AND NOT attisdropped"
+		requireValue[string](t, ctx, odAdmin, siteIDType, "text")
+		requireValue[bool](t, ctx, held, "SELECT pg_advisory_unlock(4097083626)", true)
+		if err := MigrateOD(ctx, od); err != nil {
 			t.Fatal(err)
 		}
-		defer tx.Rollback(ctx)
-		if _, err := tx.Exec(ctx, "LOCK TABLE apps.client_links IN ACCESS EXCLUSIVE MODE"); err != nil {
-			t.Fatal(err)
-		}
-		result := make(chan error, 1)
-		go func() { result <- MigrateOD(ctx, od) }()
-		eventually(t, ctx, func() bool {
-			var held bool
-			err := odAdmin.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted)").Scan(&held)
-			return err == nil && held
-		})
-		odPeer.Drop()
-		select {
-		case err := <-result:
-			if err == nil {
-				t.Fatal("interrupted Up succeeded")
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Up hung after SSH loss")
-		}
-		eventually(t, ctx, func() bool { return otherOD.Ping(ctx) == nil })
-		if err := MigrateOD(ctx, otherOD); err != nil {
-			t.Fatal(err)
-		}
-		requireValue[int](t, ctx, otherOD, "SELECT count(*) FROM apps.goose_db_version WHERE is_applied AND version_id>0", 3)
+		requireValue[int](t, ctx, od, count, 3)
+		requireValue[string](t, ctx, odAdmin, siteIDType, "bigint")
 	})
-}
-
-func testLateResource(t *testing.T, ctx context.Context, peer *sshtest.Peer, hosts string, healthy *pgxpool.Pool) {
-	tunnel, err := sshtunnel.New(peer.Config, "localhost:5432", hosts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tunnel.Close()
-	cfg, err := tunnelPoolConfig(testDBConfig("stage3_reader"), tunnel, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.MinConns = 1
-	cfg.HealthCheckPeriod = time.Hour
-	cfg.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return false }
-	entered := make(chan uint32, 1)
-	release := make(chan struct{})
-	var attempts, rejected, resets atomic.Int32
-	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-		if attempts.Add(1) == 1 {
-			entered <- c.PgConn().PID()
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		return nil
-	}
-	prepare := cfg.PrepareConn
-	cfg.PrepareConn = func(ctx context.Context, c *pgx.Conn) (bool, error) {
-		ok, err := prepare(ctx, c)
-		if !ok && err == nil {
-			rejected.Add(1)
-		}
-		return ok, err
-	}
-	startDial := make(chan struct{})
-	dial := cfg.ConnConfig.DialFunc
-	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
-		select {
-		case <-startDial:
-			return dial(ctx, network, address)
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { tunnel.Close(); pool.Close() }()
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
-	if err := tunnel.Start(ctx, func() { pool.Reset(); resets.Add(1) }, func() {}); err != nil {
-		t.Fatal(err)
-	}
-	if err := sshtunnel.EnableRecovery(tunnel); err != nil {
-		t.Fatal(err)
-	}
-	close(startDial)
-	var old uint32
-	select {
-	case old = <-entered:
-	case <-ctx.Done():
-		t.Fatal("background constructor did not reach AfterConnect")
-	}
-	repo := sitePG.NewSiteRepo(pool)
-	peer.Drop()
-	eventually(t, ctx, func() bool { return resets.Load() == 1 })
-	eventually(t, ctx, func() bool {
-		c, err := tunnel.DialContext(ctx, "tcp", tunnel.Address())
-		if err != nil {
-			return false
-		}
-		c.Close()
-		return true
-	})
-	if err := healthy.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	eventually(t, ctx, func() bool { return pool.Stat().IdleConns() > 0 })
-	conn := acquire(t, ctx, pool)
-	got := conn.Conn().PgConn().PID()
-	conn.Release()
-	if got == old || rejected.Load() != 1 {
-		t.Fatalf("PrepareConn rejected=%d; PIDs %d -> %d", rejected.Load(), old, got)
-	}
-	if got, err := repo.GetByID(ctx, 2); err != nil || got.ID != 2 {
-		t.Fatalf("SiteReader after late constructor: %+v %v", got, err)
-	}
 }
 
 func testDBConfig(user string) config.DBConfig {
-	return config.DBConfig{Host: "localhost", Port: "5432", User: user, Password: "synthetic", Name: "postgres", SSLMode: "disable"}
+	return config.DBConfig{Host: "127.0.0.1", Port: "5432", User: user, Password: "synthetic", Name: "postgres", SSLMode: "disable"}
 }
 func testAdmin(t *testing.T, ctx context.Context, port, version int) *pgxpool.Pool {
 	t.Helper()

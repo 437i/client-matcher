@@ -114,6 +114,6 @@ SITE_DB_PASSWORD, SITE_DB_NAME и SITE_DB_SSLMODE. Пример значений
 Goose вернёт каноничные десятичные строки. Исходное форматирование можно
 восстановить из резервной копии.
 
-Локальный режим `CRM_SOURCE=csv` используется по умолчанию и требует `CRM_PATH`. Режим `CRM_SOURCE=bitrix24` требует `BITRIX24_WEBHOOK_URL` из защищённого окружения. При недоступности Bitrix24 запрос завершается технической ошибкой. Переход на CSV выполняется явным выбором режима.
+Локальный режим `CRM_SOURCE=csv` используется по умолчанию и требует `CRM_PATH`. Режим `CRM_SOURCE=bitrix24` требует `WEBHOOK_URL` из защищённого окружения. При недоступности Bitrix24 запрос завершается технической ошибкой. Переход на CSV выполняется явным выбором режима.
 
-Production Compose (`docker-compose.prod.yml`) выбирает Bitrix24 для CRM и использует `DB_TRANSPORT=ssh` и `SITE_SOURCE=postgres`. Backend применяет встроенные миграции перед открытием HTTP. Требования к OD и порядок запуска описаны в [руководстве Stage 3](docs/stage3-production.md).
+Production Compose (`docker-compose.prod.yml`) выбирает Bitrix24 для CRM и использует `DB_TRANSPORT=production-direct` и `SITE_SOURCE=postgres`. Backend применяет встроенные миграции перед открытием HTTP. Требования к OD и порядок запуска описаны в [руководстве production](docs/production.md).

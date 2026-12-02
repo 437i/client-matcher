@@ -28,11 +28,11 @@ func TestOpenCRM(t *testing.T) {
 	if _, err := bitrix.GetByID(t.Context(), "001"); !errors.Is(err, client.ErrInvalidCRMID) {
 		t.Fatalf("unexpected CRM reader: %v", err)
 	}
-	portal := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, "synthetic outage")
 	}))
-	url := portal.URL + "/rest/1/synthetic/"
+	url := portal.URL + "/"
 	portal.Close()
 	bitrix, err = openCRM(config.Config{CRMSource: config.CRMBitrix24, Bitrix24WebhookURL: url, CSV: config.CSVConfig{CRMPath: dataset}})
 	if err != nil {

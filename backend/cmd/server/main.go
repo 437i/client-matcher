@@ -32,21 +32,37 @@ import (
 const shutdownTimeout = 10 * time.Second
 
 func main() {
-	if err := run(); err != nil {
-		slog.Error("server stopped with error", "error", err)
-		os.Exit(1)
+	if err := runWith(loadServerConfig, runtimeDeps{}); err != nil {
+		reportServerFailure(err, os.Exit)
 	}
 }
 
-func run() error {
-	_ = godotenv.Load() // .env нужен только для локального запуска; в Docker переменные задаёт compose
+func reportServerFailure(err error, exit func(int)) {
+	if !errors.Is(err, errCoordinatorReported) {
+		slog.Error("server stopped with error", "error", err)
+	}
+	exit(1)
+}
 
-	cfg, err := config.Load()
+func loadServerConfig() (config.Config, error) {
+	transport := os.Getenv("DB_TRANSPORT")
+	if transport != config.TransportProduction {
+		_ = godotenv.Load()
+		if os.Getenv("DB_TRANSPORT") == config.TransportProduction {
+			return config.Config{}, errors.New("DB_TRANSPORT=production-direct must be set in the process environment")
+		}
+	}
+	return config.Load()
+}
+
+func runWith(load func() (config.Config, error), deps runtimeDeps) error {
+	cfg, err := load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-
-	// ctx отменяется по Ctrl+C / SIGTERM (docker stop) — запускает graceful shutdown
+	if cfg.DBTransport == config.TransportProduction {
+		return runProduction(cfg, deps)
+	}
 	ctx, stop := signalContext()
 	defer stop()
 	return runConfigured(ctx, cfg)
@@ -59,7 +75,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 	}
 	var siteRepo ports.SiteReader
 	var pool *pgxpool.Pool
-	if cfg.DBTransport == config.TransportSSH {
+	if cfg.DBTransport == config.TransportProduction {
 		production, err := openProduction(ctx, cfg)
 		if err != nil {
 			return err
@@ -83,22 +99,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		defer pool.Close()
 	}
 
-	linkRepo := linkPG.NewPGLinkRepo(pool)
-
-	searchService := services.NewClientSearchService(crmRepo, siteRepo)
-	tokenKey, err := tokenOutbound.GenerateTokenKey()
-	if err != nil {
-		return fmt.Errorf("generate assessment token key: %w", err)
-	}
-	tokenCodec := tokenOutbound.NewHMACToken(tokenKey, ports.SystemClock{})
-	linkService := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenCodec, ports.SystemClock{})
-
-	router, err := web.NewRouter(
-		handlers.NewClientHandler(searchService),
-		handlers.NewLinkHandler(linkService),
-		handlers.NewAssessmentHandler(linkService),
-		handlers.NewHealthHandler(pool.Ping),
-	)
+	router, err := newServerRouter(crmRepo, siteRepo, pool)
 	if err != nil {
 		return err
 	}
@@ -106,15 +107,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
 
-	srv := &http.Server{
-		Addr:              cfg.Server.Addr,
-		Handler:           router,
-		BaseContext:       func(net.Listener) context.Context { return requestCtx },
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	srv := newHTTPServer(cfg.Server.Addr, router, requestCtx)
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -141,6 +134,35 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		return errors.Join(fmt.Errorf("shutdown: %w", err), srv.Close())
 	}
 	return nil
+}
+
+func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *pgxpool.Pool) (http.Handler, error) {
+	linkRepo := linkPG.NewPGLinkRepo(pool)
+	searchService := services.NewClientSearchService(crmRepo, siteRepo)
+	tokenKey, err := tokenOutbound.GenerateTokenKey()
+	if err != nil {
+		return nil, fmt.Errorf("generate assessment token key: %w", err)
+	}
+	tokenCodec := tokenOutbound.NewHMACToken(tokenKey, ports.SystemClock{})
+	linkService := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenCodec, ports.SystemClock{})
+	return web.NewRouter(
+		handlers.NewClientHandler(searchService),
+		handlers.NewLinkHandler(linkService),
+		handlers.NewAssessmentHandler(linkService),
+		handlers.NewHealthHandler(pool.Ping),
+	)
+}
+
+func newHTTPServer(addr string, handler http.Handler, requestCtx context.Context) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		BaseContext:       func(net.Listener) context.Context { return requestCtx },
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }
 
 func openCRM(cfg config.Config) (ports.CRMReader, error) {

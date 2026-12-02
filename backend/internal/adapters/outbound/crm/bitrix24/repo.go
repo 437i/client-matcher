@@ -46,15 +46,23 @@ type Repo struct {
 
 var _ ports.CRMReader = (*Repo)(nil)
 
-func New(webhook string) (*Repo, error) {
-	return newHTTPS(webhook, &http.Client{})
+var loopbackTransport = &http.Transport{
+	DialContext:     (&net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	IdleConnTimeout: 90 * time.Second,
 }
 
-func newHTTPS(webhook string, transportClient *http.Client) (*Repo, error) {
+func New(webhook string) (*Repo, error) {
+	return newWebhookRepo(webhook, &http.Client{})
+}
+
+func newWebhookRepo(webhook string, transportClient *http.Client) (*Repo, error) {
 	if err := config.ValidateBitrix24WebhookURL(webhook); err != nil {
 		return nil, err
 	}
 	httpClient := *transportClient
+	if strings.EqualFold(webhook[:5], "http:") && httpClient.Transport == nil {
+		httpClient.Transport = loopbackTransport
+	}
 	httpClient.Timeout = 3 * time.Second
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return NewWithClient(b24.NewClient(webhook, b24.WithHTTPClient(&httpClient), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))), nil

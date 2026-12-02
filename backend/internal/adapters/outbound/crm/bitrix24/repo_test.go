@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -127,7 +128,7 @@ func TestGetByIDDecodeErrorContext(t *testing.T) {
 						}
 					},
 				}
-				repo, err := newHTTPS("https://example.invalid/rest/1/synthetic/", &http.Client{Transport: transport})
+				repo, err := newWebhookRepo("https://example.invalid/rest/1/synthetic/", &http.Client{Transport: transport})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -311,7 +312,7 @@ func TestHTTPSAndSafeErrors(t *testing.T) {
 			}))
 			defer server.Close()
 			webhook := server.URL + "/rest/1/synthetic/"
-			repo, err := newHTTPS(webhook, server.Client())
+			repo, err := newWebhookRepo(webhook, server.Client())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -332,7 +333,7 @@ func TestHTTPSAndSafeErrors(t *testing.T) {
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
 	defer redirect.Close()
-	repo, err := newHTTPS(redirect.URL+"/rest/1/synthetic/", redirect.Client())
+	repo, err := newWebhookRepo(redirect.URL+"/rest/1/synthetic/", redirect.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,3 +401,95 @@ type cancelOnClose struct {
 }
 
 func (c cancelOnClose) Close() error { err := c.ReadCloser.Close(); c.cancel(); return err }
+
+func TestLoopbackProxy(t *testing.T) {
+	requests := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.URL.Path
+		switch r.URL.Path {
+		case "/crm.item.get.json":
+			_, _ = w.Write(cardReply(42, "Иванов"))
+		case "/crm.item.list.json":
+			_, _ = io.WriteString(w, "{\"result\":{\"items\":[]}}")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	repo, err := New(server.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetByID(t.Context(), "42"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Search(t.Context(), "Иванов", 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 2 || <-requests != "POST /crm.item.get.json" || <-requests != "POST /crm.item.list.json" {
+		t.Fatal("unexpected proxy calls")
+	}
+}
+
+func TestLoopbackProxyRedirect(t *testing.T) {
+	var forwarded atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/crm.item.get.json" {
+			forwarded.Add(1)
+			return
+		}
+		w.Header().Set("Location", "/synthetic-token")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		_, _ = io.WriteString(w, "synthetic-body")
+	}))
+	defer server.Close()
+	repo, err := New(server.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.GetByID(t.Context(), "42")
+	if !errors.Is(err, errUnavailable) || forwarded.Load() != 0 || strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), server.URL) {
+		t.Fatalf("unexpected redirect result: %v", err)
+	}
+}
+
+func TestWebhookRedirectDiagnostics(t *testing.T) {
+	var logs strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	for _, tls := range []bool{false, true} {
+		var followed atomic.Int32
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/redirect-marker" {
+				followed.Add(1)
+				return
+			}
+			w.Header().Set("Location", "/redirect-marker")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			_, _ = io.WriteString(w, "response-marker")
+		}))
+		path := "/"
+		if tls {
+			server.StartTLS()
+			path = "/rest/1/token-marker/"
+		} else {
+			server.Start()
+		}
+		t.Cleanup(server.Close)
+		endpoint := server.URL + path
+		repo, err := newWebhookRepo(endpoint, server.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = repo.GetByID(t.Context(), "42")
+		if !errors.Is(err, errUnavailable) || followed.Load() != 0 {
+			t.Fatalf("unexpected redirect result: %v", err)
+		}
+		for _, marker := range []string{endpoint, "token-marker", "response-marker", "redirect-marker"} {
+			if strings.Contains(err.Error(), marker) || strings.Contains(logs.String(), marker) {
+				t.Fatal("redirect exposed details in diagnostics")
+			}
+		}
+	}
+}

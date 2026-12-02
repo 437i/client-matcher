@@ -9,11 +9,9 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/437i/client-matcher/backend/internal/platform/config"
-	"github.com/437i/client-matcher/backend/internal/platform/sshtunnel"
 )
 
 func connString(cfg config.DBConfig) string {
@@ -65,39 +63,6 @@ func newPoolConfig(cfg config.DBConfig) (*pgxpool.Config, error) {
 	poolConfig.MaxConnIdleTime = 30 * time.Minute
 	poolConfig.HealthCheckPeriod = time.Minute
 
-	return poolConfig, nil
-}
-
-func NewTunnelPool(ctx context.Context, cfg config.DBConfig, tunnel *sshtunnel.Tunnel, useApps bool) (*pgxpool.Pool, error) {
-	poolConfig, err := tunnelPoolConfig(cfg, tunnel, useApps)
-	if err != nil {
-		return nil, err
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
-	if err != nil {
-		return nil, errors.New("create tunnel database pool failed")
-	}
-	return pool, nil
-}
-
-func tunnelPoolConfig(cfg config.DBConfig, tunnel *sshtunnel.Tunnel, useApps bool) (*pgxpool.Config, error) {
-	host, port, err := net.SplitHostPort(tunnel.Address())
-	if err != nil {
-		return nil, errors.New("invalid tunnel listener address")
-	}
-	cfg.Host, cfg.Port = host, port
-	poolConfig, err := newPoolConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
-	poolConfig.ConnConfig.ConnectTimeout = 5 * time.Second
-	poolConfig.ConnConfig.DialFunc = tunnel.DialContext
-	poolConfig.PrepareConn = func(_ context.Context, conn *pgx.Conn) (bool, error) {
-		return tunnel.CheckConn(conn.PgConn().Conn())
-	}
-	if useApps {
-		poolConfig.ConnConfig.RuntimeParams["search_path"] = "apps"
-	}
 	return poolConfig, nil
 }
 

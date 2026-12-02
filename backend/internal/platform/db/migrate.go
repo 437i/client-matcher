@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -15,6 +17,10 @@ import (
 var ErrODLinkStorageNotReady = errors.New("OD link storage is not ready")
 
 func MigrateOD(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrateOD(ctx, pool, migrationLockTimeout)
+}
+
+func migrateOD(ctx context.Context, pool *pgxpool.Pool, lockBudget time.Duration) error {
 	var valid bool
 	err := pool.QueryRow(ctx, "SELECT COALESCE(current_schema() = 'apps' AND has_schema_privilege(current_schema(), 'USAGE') AND has_schema_privilege(current_schema(), 'CREATE'), false)").Scan(&valid)
 	if err != nil || !valid {
@@ -22,17 +28,17 @@ func MigrateOD(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
-	locker, err := lock.NewPostgresSessionLocker()
+	locker, err := lock.NewPostgresSessionLocker(lock.WithUnlockTimeout(1, 1))
 	if err != nil {
 		return errors.New("initialize OD migration lock failed")
 	}
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.Files,
-		goose.WithTableName("apps.goose_db_version"), goose.WithSessionLocker(locker))
+		goose.WithTableName("apps.goose_db_version"), goose.WithSessionLocker(&migrationLocker{locker: locker, up: ctx, lockBudget: lockBudget, unlockBudget: migrationUnlockTimeout}), goose.WithLogger(goose.NopLogger()))
 	if err != nil {
 		return errors.New("initialize OD migrations failed")
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		return errors.New("apply OD migrations failed")
+		return fmt.Errorf("apply OD migrations: %w", err)
 	}
 	// SELECT also covers the columns returned by PGLinkRepo.Create's RETURNING.
 	err = pool.QueryRow(ctx, `

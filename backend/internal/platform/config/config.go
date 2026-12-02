@@ -3,7 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -11,12 +11,12 @@ import (
 )
 
 const (
-	CRMCSV          = "csv"
-	CRMBitrix24     = "bitrix24"
-	SiteCSV         = "csv"
-	SitePostgres    = "postgres"
-	TransportDirect = "direct"
-	TransportSSH    = "ssh"
+	CRMCSV              = "csv"
+	CRMBitrix24         = "bitrix24"
+	SiteCSV             = "csv"
+	SitePostgres        = "postgres"
+	TransportDirect     = "direct"
+	TransportProduction = "production-direct"
 )
 
 type Config struct {
@@ -24,20 +24,10 @@ type Config struct {
 	Bitrix24WebhookURL string
 	SiteSource         string
 	DBTransport        string
-	SiteSSH            SSHConfig
-	ODSSH              SSHConfig
-	KnownHostsPath     string
 	SiteDB             DBConfig
 	DB                 DBConfig
 	Server             ServerConfig
 	CSV                CSVConfig
-}
-
-type SSHConfig struct {
-	Address  string
-	User     string
-	Password string
-	KeyPath  string
 }
 
 type DBConfig struct {
@@ -91,7 +81,7 @@ func Load() (Config, error) {
 	case CRMCSV:
 		cfg.CSV.CRMPath = r.required("CRM_PATH")
 	case CRMBitrix24:
-		cfg.Bitrix24WebhookURL = r.required("BITRIX24_WEBHOOK_URL")
+		cfg.Bitrix24WebhookURL = r.required("WEBHOOK_URL")
 		if cfg.Bitrix24WebhookURL != "" {
 			if err := ValidateBitrix24WebhookURL(cfg.Bitrix24WebhookURL); err != nil {
 				r.errs = append(r.errs, err)
@@ -105,28 +95,27 @@ func Load() (Config, error) {
 	}
 	switch cfg.DBTransport {
 	case TransportDirect:
-		cfg.DB = r.database("DB_", false)
+		cfg.DB = r.database("DB_")
 		cfg.DB.SSLMode = r.optional("DB_SSLMODE", "prefer")
 		switch source {
 		case SiteCSV:
 			cfg.CSV.SitePath = r.required("SITE_PATH")
 		case SitePostgres:
-			cfg.SiteDB = r.database("SITE_DB_", false)
+			cfg.SiteDB = r.database("SITE_DB_")
 			cfg.SiteDB.SSLMode = r.required("SITE_DB_SSLMODE")
 		}
-	case TransportSSH:
-		if source == SiteCSV {
-			r.errs = append(r.errs, errors.New("DB_TRANSPORT=ssh requires SITE_SOURCE=postgres"))
+	case TransportProduction:
+		cfg.Server.Addr = "127.0.0.1:8080"
+		if cfg.CRMSource != CRMBitrix24 {
+			r.errs = append(r.errs, errors.New("DB_TRANSPORT=production-direct requires CRM_SOURCE=bitrix24"))
 		}
-		cfg.SiteDB = r.database("SITE_", true)
-		cfg.DB = r.database("OD_", true)
-		cfg.KnownHostsPath = r.required("SSH_KNOWN_HOSTS_PATH")
-		cfg.SiteSSH = r.ssh("SITE_SSH_")
-		cfg.SiteSSH.Password = r.required("SITE_SSH_PASSWORD")
-		cfg.ODSSH = r.ssh("OD_SSH_")
-		cfg.ODSSH.KeyPath = r.required("OD_SSH_KEY")
+		if source != SitePostgres {
+			r.errs = append(r.errs, errors.New("DB_TRANSPORT=production-direct requires SITE_SOURCE=postgres"))
+		}
+		cfg.SiteDB = r.productionDatabase("SITE_")
+		cfg.DB = r.productionDatabase("OD_")
 	default:
-		r.errs = append(r.errs, errors.New("DB_TRANSPORT must be direct or ssh"))
+		r.errs = append(r.errs, errors.New("DB_TRANSPORT must be direct or production-direct"))
 	}
 	if err := errors.Join(r.errs...); err != nil {
 		return Config{}, err
@@ -136,10 +125,20 @@ func Load() (Config, error) {
 }
 
 func ValidateBitrix24WebhookURL(raw string) error {
-	invalid := errors.New("BITRIX24_WEBHOOK_URL must be an HTTPS classic webhook URL")
+	invalid := errors.New("WEBHOOK_URL must be a classic HTTPS webhook or an HTTP loopback IP URL with path /")
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+	if err != nil || !validHost(u.Hostname()) || strings.HasSuffix(u.Host, ":") || (u.Port() != "" && !validPort(u.Port())) || u.User != nil ||
 		strings.ContainsAny(raw, "%?#\\") {
+		return invalid
+	}
+	if u.Scheme == "http" {
+		ip, err := netip.ParseAddr(u.Hostname())
+		if err == nil && ip.IsLoopback() && u.Path == "/" {
+			return nil
+		}
+		return invalid
+	}
+	if u.Scheme != "https" {
 		return invalid
 	}
 	parts := strings.Split(u.Path, "/")
@@ -153,26 +152,49 @@ func ValidateBitrix24WebhookURL(raw string) error {
 	return nil
 }
 
-func (r *envReader) database(prefix string, tunnel bool) DBConfig {
+func (r *envReader) database(prefix string) DBConfig {
 	cfg := DBConfig{
 		Host: r.required(prefix + "HOST"), Name: r.required(prefix + "NAME"),
 		User: r.required(prefix + "USER"), Password: r.required(prefix + "PASSWORD"),
 	}
-	if tunnel {
-		cfg.Port, cfg.SSLMode = "5432", "disable"
-		if cfg.Host != "" && cfg.Host != "localhost" {
-			r.errs = append(r.errs, fmt.Errorf("%sHOST must be localhost", prefix))
-		}
-	} else {
-		cfg.Port = r.required(prefix + "PORT")
+	cfg.Port = r.required(prefix + "PORT")
+	return cfg
+}
+
+func (r *envReader) productionDatabase(prefix string) DBConfig {
+	cfg := r.database(prefix)
+	cfg.SSLMode = "disable"
+	if cfg.Host != "" && !validHost(cfg.Host) {
+		r.errs = append(r.errs, fmt.Errorf("%sHOST must be a DNS name or IP address", prefix))
+	}
+	if cfg.Port != "" && !validPort(cfg.Port) {
+		r.errs = append(r.errs, fmt.Errorf("%sPORT must be a decimal port from 1 to 65535", prefix))
 	}
 	return cfg
 }
 
-func (r *envReader) ssh(prefix string) SSHConfig {
-	host := r.required(prefix + "HOST")
-	if host != "" && (strings.ContainsAny(host, "[]/ \t\r\n") || strings.Contains(host, ":") && net.ParseIP(host) == nil) {
-		r.errs = append(r.errs, fmt.Errorf("%sHOST must be a host without a port", prefix))
+func validHost(host string) bool {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Zone() == ""
 	}
-	return SSHConfig{Address: net.JoinHostPort(host, "22"), User: r.required(prefix + "USER")}
+	host = strings.TrimSuffix(host, ".")
+	if len(host) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, ch := range label {
+			if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validPort(raw string) bool {
+	port, err := strconv.ParseUint(raw, 10, 16)
+	return err == nil && port > 0
 }
