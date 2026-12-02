@@ -1,6 +1,56 @@
 # Фактическое состояние Client Matcher
 
-Дата проверки: 2026-11-25. Долгосрочный план: [roadmap.md](roadmap.md).
+Дата обновления 2026-12-02. [Дорожная карта](roadmap.md)
+
+## Apply direct-postgres-production-connectivity
+
+Apply выполнен на ветке `feat/crm-name-search` от `35c51dc37a99c2ab08e4fb6cafeaed6c46dd8afb` после разрешения владельца. Выполнены 15 задач Apply. [Задачи](../openspec/changes/direct-postgres-production-connectivity/tasks.md)
+
+- SITE подтвердил `server_version_num=100023`, чтение ID, имени и календарной даты с переходом суток, NULL и неизвестный ID. Тот же контракт прошёл через PgBouncer 1.25.1 в transaction pooling с `max_prepared_statements=0`. На синтетической OD 16.15 проверены миграции, права и изоляция `apps` на прямых и замещающих соединениях, включая PgBouncer session pooling.
+- Goose v3.27.1 прошёл проверки retry при снятии блокировки, зависшего I/O, отмены и SIGTERM. Процесс с занятой блокировкой завершил запуск за 30,09 с при закрытом HTTP и сохранил журнал. Завершение при заблокированном HTTP-запросе заняло около 10,13 с.
+- Compose v2.24.0 и v2.40.3-desktop.1 прошли проверки обязательных параметров и отключения неявного dotenv. Собраны backend и frontend с целями local, production и по умолчанию. Проверены build contexts и production-образы. Локальный Compose прошёл запуск мигратора и чтение обоих CSV через Nginx. Production smoke прошёл в Linux VM Docker Desktop. Подтверждены владельцы loopback-сокетов, отказ соединений через внешний IPv4, чтение SITE, OD и Bitrix и остановка обоих контейнеров с кодом 0. Синтетический откат через SSH на образы из исходного HEAD сохранил журнал Goose и доступ к UI и API чтения.
+- Прошли полный Go-прогон, race-прогоны затронутых пакетов и интеграций, vet, build и git diff --check. Сверены последовательность будущего Sync и заголовки требований в design.md.
+
+Подтверждение фактических endpoints и эффективных прав, режимов, ёмкости и reset пулов, времени восстановления сессий, сетевого профиля целевого Ubuntu и пути отката входит в допуск P-1…P-6. [Руководство production](production.md)
+
+### 2.5-1A.2 — production runtime shutdown integration
+
+На 2026-12-01 production-direct использует `runWith` и координатор завершения. Unit-тесты подтверждают порядок обработки сигнала, HTTP drain, принудительное закрытие, независимое завершение SITE и OD, отсечение поздних результатов и возврат ошибки при заблокированном выводе диагностики. Прошли целевой shutdown race-прогон, race-прогон всего `cmd/server`, целевой DB race-прогон, `go test ./...`, `go vet ./...`, `go build ./...` и `git diff --check`.
+
+### 2.5-1A.3 — Final Verify Stage 1A
+
+На Darwin arm64 с Go 1.26.1 завершены интеграционные прогоны с race detector и без него. [Final Verify](/tmp/cm-final-verify-1a3.GPlTHq/results)
+
+- 1A.3a — SIGTERM Delivery harness. Доставка сигнала подтверждена ACK. Race-прогон и замеры без race detector прошли по 10/10.
+- 1A.3b — production `runWith` IO. Graceful и forced завершение проверены в составе IO-прогонов по 10/10 с race detector и без него. Graceful-процесс завершился с кодом 0, forced — с кодом 1. После полного drain допустим транспортный обрыв или HTTP 499 `request_canceled`.
+- 1A.3c — forced-cleanup coordinator. Подтверждено закрытие HTTP и обоих пулов. OD fixture sessions исчезают до `Rollback`. В зафиксированных прогонах drain занял около 10,001 с, выход forced-процесса — около 10,004–10,014 с.
+- 1A.3d — SITE/OD pool independence. В IO-прогонах с удержанием по очереди SITE и OD подтверждено независимое закрытие пулов.
+- 1A.3e — отдельный production Binary. Пройдено 10/10 запусков, подтверждены остановка процесса и исчезновение fixture sessions SITE и OD.
+- В составе Final Verify прошли `go test ./...`, `go vet ./...`, `go build ./...` и `git diff --check`.
+
+В отдельном сохранённом повторном прогоне forced-сценария прошли IO с race detector и без него, а также проверка допустимости HTTP 499 `request_canceled` после полного drain. [Повторная проверка](/tmp/cm-final-1a3-fix.nOTep2h1/retry/results.txt)
+
+В Final Verify тесты `TestPgBouncerSessionReset` и `TestODLockAfterTCPAbort` отмечены `SKIP`. Скрипт `run.sh` сбрасывал и не выставлял `CLIENT_MATCHER_DIRECT_RESET_INTEGRATION`. Проверки PgBouncer reset (`DISCARD ALL`, пустой, неполный и ошибочный reset), блокировки OD после TCP abort, `go mod verify` и `openspec validate --strict` не входят в подтверждённый набор Final Verify 1A.3. В доступных более ранних артефактах отдельного подтверждения их успешного выполнения нет.
+
+Stage 1A не проверялся на Linux. Отдельная проверка Stage 1A в Compose отсутствует.
+
+### Code Review Stage 1A
+
+Владелец принял независимый Code Review DeepSeek с вердиктом `READY WITH NOTES` и явно разрешил учитывать применённые read-only Bash-команды, которые прежний регламент ограничивал. Повторное ревью не запускалось. Подтверждённых Critical, High и Medium нет. Low-1 и Low-2 устранены в этом документе. Low-3–Low-6 и два Nit остаются необязательными замечаниями. Допуск к публикации сохраняет гейты P-1…P-6.
+
+### Close Stage 1A
+
+Stage 1A закрыт по сохранённым результатам Verify и принятому Code Review. В задаче 2.5 подтверждено завершение работающего production backend по SIGTERM на Darwin arm64. Backend прекращает приём новых запросов, даёт активным запросам до 10 с, затем при исчерпании окна отменяет запросы и принудительно закрывает HTTP и соединения. Подтверждены фактическое завершение очистки, независимое закрытие SITE и OD в пределах 5 с и выход процесса в пределах 15 с от SIGTERM. Это shutdown-часть сценария «Запущенный backend» требования «Ограниченный запуск и штатное завершение». [Задача 2.5](../openspec/changes/direct-postgres-production-connectivity/tasks.md) · [Требование OpenSpec](../openspec/changes/direct-postgres-production-connectivity/specs/production-postgres-connectivity/spec.md)
+
+- 1A.1 — примитивы завершения и их unit-тесты.
+- 1A.2 — интеграция завершения в production runtime.
+- 1A.3a — доставка SIGTERM и подтверждение ACK.
+- 1A.3b — проверка I/O в production `runWith`, включая результат forced-сценария после полного окна завершения HTTP.
+- 1A.3c — принудительное завершение с подтверждённым закрытием ресурсов.
+- 1A.3d — независимое закрытие пулов SITE и OD.
+- 1A.3e — завершение отдельного production-бинарника и исчезновение тестовых сессий SITE и OD.
+
+Stage 1B и пакет 2 остаются открытыми. Sync блокируется на границе Stage 1A. Отдельной дельты shutdown нет, а design задаёт последовательность Sync после Close всего change. Archive отложен до завершения Stage 1B и пакета 2. [Порядок Sync](../openspec/changes/direct-postgres-production-connectivity/design.md#будущий-sync-и-вывод-из-эксплуатации-ssh-capability)
 
 ## Stage 4 — Bitrix24 Adapter
 
