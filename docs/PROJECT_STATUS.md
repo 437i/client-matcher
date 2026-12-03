@@ -2,6 +2,10 @@
 
 Дата обновления 2026-12-02. [Дорожная карта](roadmap.md)
 
+## Пакет 0.2 — правила предметной области
+
+Зафиксированы согласованные требования к именам SITE и CRM, автоматическому поиску, дате рождения и целевому сценарию SITE-first. Пакет документационный. Этапы и gates разработки определяются действующим планом. [Правила предметной области](../rules/domain.md)
+
 ## Apply direct-postgres-production-connectivity
 
 Apply выполнен на ветке `feat/crm-name-search` от `35c51dc37a99c2ab08e4fb6cafeaed6c46dd8afb` после разрешения владельца. Выполнены 15 задач Apply. [Задачи](../openspec/changes/direct-postgres-production-connectivity/tasks.md)
