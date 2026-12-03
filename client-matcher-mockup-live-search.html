@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Связи клиентов — макет</title>
+<style>
+:root{--ink:#333;--muted:#605957;--red:#ad3229;--pink:#faf2f0;--line:#e8deda;--green:#216144;--green-bg:#eaf5ed}
+*{box-sizing:border-box}
+body{margin:0;background:white;color:var(--ink);font:16px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+main{max-width:1200px;margin:auto;padding:36px 28px 64px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.045em}h2{font-size:24px}h3{font-size:19px}
+.lead{margin:8px 0 28px;color:var(--muted)}
+.workspace{display:grid;grid-template-columns:minmax(265px,320px) minmax(0,1fr);gap:clamp(24px,5vw,64px);align-items:start}
+.search-panel{background:var(--pink);border-radius:16px;padding:24px}
+form,.manual,details{margin-top:20px}
+label{display:block;font-weight:650;margin-bottom:6px}
+input,button{font:inherit;min-height:44px;border-radius:8px}
+input{width:100%;border:1px solid #9b8882;padding:9px 12px;background:white;color:var(--ink)}
+button{cursor:pointer;border:1px solid #9b8882;background:white;color:var(--ink);padding:8px 14px;font-weight:650}
+button:hover{background:var(--pink)}
+.primary{background:var(--red);color:white;border-color:var(--red)}
+.primary:hover{background:#8e281f}
+form button{margin-top:10px}
+:focus-visible{outline:3px solid #8a271f;outline-offset:3px}
+.hint,.meta{font-size:14px;color:var(--muted);margin:6px 0}
+summary{cursor:pointer;font-weight:650}
+.demo-buttons{display:grid;gap:8px;margin-top:8px}
+.demo-buttons button{text-align:left;font-size:14px}
+.results section+section{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+.record,.candidate,.review{margin-top:10px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.record,.review{background:var(--pink)}
+.candidate{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.candidate.selected{border-color:var(--red)}
+.tags,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.tag{font-size:14px;padding:3px 8px;border-radius:6px}
+.good{color:var(--green);background:var(--green-bg)}
+.different{color:var(--red);background:var(--pink)}
+.review p{margin-top:6px}
+@media(max-width:720px){.workspace{grid-template-columns:1fr}main{padding:24px 16px 40px}}
+@media(max-width:420px){.candidate{grid-template-columns:1fr}.candidate button{justify-self:start}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Связи клиентов</h1>
+  <p class="lead">Демонстрационный макет на тестовых данных.</p>
+  <div class="workspace">
+    <section class="search-panel" aria-labelledby="searchTitle">
+      <h2 id="searchTitle">Поиск</h2>
+      <form id="siteForm">
+        <label for="siteId">Номер записи на сайте</label>
+        <p class="hint" id="siteHint">Введите номер, полученный при добавлении клиента на сайт.</p>
+        <input id="siteId" inputmode="numeric" value="3586" aria-describedby="siteHint">
+        <button class="primary">Найти запись на сайте</button>
+      </form>
+      <div class="manual">
+        <label for="manualQuery">ФИО в CRM</label>
+        <input id="manualQuery" type="search" placeholder="Например, Иванов Сергей" aria-describedby="crmHint">
+        <p class="hint" id="crmHint">Введите имя, фамилию или часть ФИО.</p>
+      </div>
+      <details>
+        <summary>Примеры для проверки</summary>
+        <div class="demo-buttons">
+          <button data-id="3586">3586 · Есть кандидаты</button>
+          <button data-id="2041">2041 · Ручной поиск</button>
+          <button data-id="7777">7777 · Автопоиск без результатов</button>
+          <button data-id="9999">9999 · Запись сайта отсутствует</button>
+        </div>
+      </details>
+    </section>
+    <div class="results">
+      <section aria-labelledby="siteTitle">
+        <h2 id="siteTitle">База сайта</h2>
+        <div id="siteResult" aria-live="polite"></div>
+      </section>
+      <section aria-labelledby="crmTitle">
+        <h2 id="crmTitle">Основная база (CRM)</h2>
+        <p id="crmStatus" class="hint" role="status"></p>
+        <div id="candidates"></div>
+        <div id="assessment"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+const demo = {
+  "3586": {
+    name:"Иванов Сергей Петрович", birthday:"14.03.1982", clinic:"Городская клиническая больница № 1", kind:"auto",
+    candidates:[
+      {id:"crm-10482",name:"Иванов Сергей Петрович",birth:"14.03.1982",clinic:"Клиника «Север»",tags:["Совпадение ФИО","Дата рождения совпадает"]},
+      {id:"crm-08317",name:"Иванов Сергей Александрович",birth:"14.03.1982",clinic:"Медицинский центр № 4",tags:["Отчество отличается","Дата рождения совпадает"]},
+      {id:"crm-10904",name:"Иванов Сергей Петрович",birth:"21.11.1981",clinic:"Клиника «Здоровье»",tags:["Совпадение ФИО","Дата рождения отличается"]}
+    ]
+  },
+  "2041": {
+    name:"Сергей Иванов",birthday:"08.07.1976",clinic:"Поликлиника № 8",kind:"manual",candidates:[]
+  },
+  "7777": {
+    name:"Мария Александровна Кузнецова",birthday:"29.09.1990",clinic:"Центр семейной медицины",kind:"empty",candidates:[]
+  }
+};
+const manualCandidates = {
+  "2041": [
+    {id:"crm-07125",name:"Иванов Сергей Викторович",birth:"08.07.1976",clinic:"Городская поликлиника",tags:["Совпадение по имени","Дата рождения совпадает"]},
+    {id:"crm-07126",name:"Сергей Иванов",birth:"17.02.1978",clinic:"Медицинский центр «Вита»",tags:["Совпадение по имени","Дата рождения отличается"]}
+  ],
+  "7777": [
+    {id:"crm-09113",name:"Кузнецова Мария Александровна",birth:"29.09.1990",clinic:"Клиника «Медлайн»",tags:["Совпадение ФИО","Дата рождения совпадает"]}
+  ],
+};
+const siteField = document.getElementById("siteId");
+const queryField = document.getElementById("manualQuery");
+const siteResult = document.getElementById("siteResult");
+const crmStatus = document.getElementById("crmStatus");
+const candidates = document.getElementById("candidates");
+const assessment = document.getElementById("assessment");
+const records = [...demo["3586"].candidates, ...Object.values(manualCandidates).flat()];
+let siteId = "";
+let searchTimer;
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
+}
+
+function normalize(value) {
+  return value.toLocaleLowerCase("ru").replaceAll("ё", "е").trim();
+}
+
+function nameKey(value) {
+  return normalize(value).split(/\s+/).sort().join(" ");
+}
+
+function comparisonTags(site, record) {
+  const sample = [...site.candidates, ...(manualCandidates[siteId] ?? [])].find(candidate => candidate.id === record.id);
+  if (sample) return sample.tags;
+  return [nameKey(site.name) === nameKey(record.name) ? "ФИО совпадает" : "ФИО отличается",
+    site.birthday === record.birth ? "Дата рождения совпадает" : "Дата рождения отличается"];
+}
+
+function showCandidates(matches, message) {
+  const site = demo[siteId];
+  assessment.replaceChildren();
+  crmStatus.textContent = message;
+  candidates.innerHTML = matches.map(record => {
+    const tags = site ? comparisonTags(site, record).map(tag => {
+      const tone = tag.includes("отличается") ? "different" : "good";
+      return `<span class="tag ${tone}">${escapeHTML(tag)}</span>`;
+    }).join("") : "";
+    return `<article class="candidate">
+      <div><h3>${escapeHTML(record.name)}</h3>
+        <p class="meta">Дата рождения: ${escapeHTML(record.birth)} · ${escapeHTML(record.clinic)}</p>
+        <p class="meta">Номер записи: ${escapeHTML(record.id)}</p>
+        ${tags ? `<div class="tags">${tags}</div>` : ""}
+      </div>
+      ${site ? `<button aria-label="Выбрать: ${escapeHTML(record.name)}, ${escapeHTML(record.birth)}">Выбрать</button>` : ""}
+    </article>`;
+  }).join("");
+  candidates.querySelectorAll("button").forEach((button, index) => {
+    button.onclick = () => selectCandidate(button, site, matches[index]);
+  });
+}
+
+function clearSelection() {
+  const selected = candidates.querySelector(".selected");
+  if (selected) {
+    selected.classList.remove("selected");
+    const button = selected.querySelector("button");
+    button.textContent = "Выбрать";
+    button.removeAttribute("aria-current");
+  }
+  assessment.replaceChildren();
+}
+
+function selectCandidate(button, site, record) {
+  clearSelection();
+  button.closest(".candidate").classList.add("selected");
+  button.textContent = "Выбран";
+  button.setAttribute("aria-current", "true");
+  assessment.innerHTML = `<section class="review" aria-labelledby="reviewTitle">
+    <h3 id="reviewTitle" tabindex="-1">Проверка выбранной пары</h3>
+    <p><strong>База сайта</strong> · ${escapeHTML(site.name)} · ${escapeHTML(site.birthday)} · № ${escapeHTML(siteId)}</p>
+    <p><strong>Основная база (CRM)</strong> · ${escapeHTML(record.name)} · ${escapeHTML(record.birth)} · № ${escapeHTML(record.id)}</p>
+    <div class="actions"><button id="confirm" class="primary">Подтвердить связь (демо)</button><button id="cancel">Снять выбор</button></div>
+    <p id="confirmation" role="status"></p>
+  </section>`;
+  document.getElementById("reviewTitle").focus();
+  const confirm = document.getElementById("confirm");
+  confirm.onclick = () => {
+    document.getElementById("confirmation").textContent = `В макете подтверждена связь № ${siteId} и № ${record.id}.`;
+    confirm.disabled = true;
+  };
+  document.getElementById("cancel").onclick = () => {
+    clearSelection();
+    button.focus();
+  };
+}
+
+function updateCRM() {
+  const site = demo[siteId];
+  const query = normalize(queryField.value);
+  if (!query) {
+    const automatic = site?.candidates ?? [];
+    const message = automatic.length ? `Автоматический поиск. Найдено: ${automatic.length}.` :
+      site?.kind === "empty" ? "Автоматический поиск ничего не нашёл. Попробуйте поиск по ФИО." :
+      "Введите ФИО или его часть в поле поиска CRM.";
+    showCandidates(automatic, message);
+    return;
+  }
+  const terms = query.split(/\s+/);
+  const matches = records.filter(record => {
+    const name = normalize(record.name);
+    return terms.every(term => name.includes(term));
+  });
+  showCandidates(matches, matches.length ? `Ручной поиск. Найдено: ${matches.length}.` :
+    "Ничего не найдено. Проверьте написание или попробуйте часть имени.");
+}
+
+function loadSite() {
+  clearTimeout(searchTimer);
+  const id = siteField.value.trim();
+  const valid = /^\d+$/.test(id);
+  const site = valid ? demo[id] : undefined;
+  siteId = site ? id : "";
+  siteField.setAttribute("aria-invalid", String(!valid));
+  siteResult.innerHTML = site ? `<div class="record"><h3>${escapeHTML(site.name)}</h3>
+    <p class="meta">Дата рождения: ${escapeHTML(site.birthday)} · ${escapeHTML(site.clinic)}</p>
+    <p class="meta">Номер записи: ${escapeHTML(id)}</p></div>` :
+    `<p class="hint">${valid ? "Запись не найдена. Проверьте номер и попробуйте ещё раз." : "Введите номер записи цифрами."}</p>`;
+  updateCRM();
+}
+
+queryField.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  showCandidates([], "Ищем в CRM…");
+  searchTimer = setTimeout(updateCRM, 250);
+});
+siteField.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  siteId = "";
+  siteField.removeAttribute("aria-invalid");
+  siteResult.innerHTML = '<p class="hint">Нажмите «Найти запись на сайте» для поиска по этому номеру.</p>';
+  updateCRM();
+});
+document.getElementById("siteForm").addEventListener("submit", event => {
+  event.preventDefault();
+  loadSite();
+});
+document.querySelectorAll("[data-id]").forEach(button => {
+  button.onclick = () => {
+    siteField.value = button.dataset.id;
+    queryField.value = "";
+    loadSite();
+  };
+});
+loadSite();
+</script>
+</body>
+</html>
