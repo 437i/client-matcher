@@ -1,10 +1,11 @@
 # Frontend rules — client-matcher
 
 Read and follow `rules/non-technical-ux.md`. Its requirements are mandatory product requirements, not optional polish.
+Apply the [product principles](product-principles.md) when designing, implementing or reviewing changes.
 
 ## Product scope
 
-Frontend — небольшое русскоязычное SPA для сотрудника фонда. Основной сценарий:
+Frontend — небольшое русскоязычное SPA для сотрудника фонда. Текущий реализованный сценарий:
 1. Ввести имя/фамилию или фрагмент ФИО и найти кандидатов в CRM.
 2. Выбрать конкретного CRM-клиента.
 3. Ввести известный `site_id` и получить данные записи сайта для визуальной сверки.
@@ -68,7 +69,7 @@ Avoid: Next.js/SSR, React Router for this one-screen app, Redux, Zustand, Axios,
 
 - The target users are fund staff with mixed and often low computer confidence. Design for a first-time user who should not need training or developer help.
 - Follow `rules/non-technical-ux.md` for Russian plain-language copy, guided workflow, visual hierarchy, safe actions, recovery states, accessibility and novice walkthrough.
-- Keep one focused screen and a clearly visible normal flow: search the main database → select a person → enter and look up the site record number → review both records → explicitly save.
+- Keep one focused screen and a clearly visible path to reviewing both records and explicitly saving the link. Evaluate the order of search and lookup steps against the product principles when proposing workflow changes.
 - Show a separate saved-links section with a clear empty state and CSV export.
 - Do not use unexplained technical vocabulary, icon-only controls, dense dashboards, unnecessary tabs, nested navigation or decorative metrics.
 - Make the selected CRM record and loaded site record unmistakable. Never auto-select a candidate or save a relationship without explicit action.

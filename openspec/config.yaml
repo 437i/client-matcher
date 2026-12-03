@@ -1,7 +1,8 @@
 schema: spec-driven
 
 context: |
-  Проект: client-matcher — небольшое веб-приложение для ручного сопоставления ID клиента в CRM и ID клиента на сайте.
+  Проект client-matcher помогает сотруднику найти карточку Bitrix CRM для записи SITE PostgreSQL и сохранить правильную связь.
+  Прочитай и применяй обязательные продуктовые принципы из rules/product-principles.md относительно корня репозитория.
   Репозиторий содержит Go backend в backend/; Go module: github.com/437i/client-matcher/backend; версия Go из go.mod — 1.26.1.
   Backend построен на Gin и использует Ports & Adapters: Domain, Application (ports/services), inbound HTTP и outbound adapters.
   CRM читается из синтетического CSV локально или Bitrix24 в production. Оба адаптера относятся к outbound и отделены от OD. См. docs/bitrix24-adapter.md. Сайт читается из CSV или отдельной PostgreSQL. Доступны direct + csv, direct + postgres и production-direct + postgres. Настройки production описаны в docs/production.md.
@@ -23,6 +24,8 @@ rules:
       ports, adapters и существующие тесты.
     - Не включай несвязанный рефакторинг и изменение API-контрактов без прямого
       требования.
+    - Для существенного изменения обоснуй решение по продуктовым принципам в
+      proposal или design, включая влияние на время сотрудника и риск ошибочной связи.
   design:
     - Сохраняй направление зависимостей Ports & Adapters; Domain не зависит от
       Gin, PostgreSQL или CSV.
@@ -44,6 +47,8 @@ rules:
     - Для каждой задачи указывай конкретные файлы/пакеты и проверяемый результат.
     - Включай тесты и команды проверки; не отмечай тест выполненным без
       фактического запуска.
+    - Для затронутого пользовательского сценария укажи, как проверить критерии
+      из rules/product-principles.md.
     - Используй синтетические fixtures; не публикуй секреты и реальные клиентские данные.
 
 operations:

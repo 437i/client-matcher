@@ -1,10 +1,11 @@
 # UX rules — staff with low computer confidence
 
 These requirements are product requirements, not optional visual polish. The application will be used by fund staff with different levels of computer confidence. Assume some users rarely work with unfamiliar software and may be worried about making an irreversible mistake.
+Apply the [product principles](product-principles.md) to the order of steps, the work the system can do for staff and the information staff need to choose the right pair.
 
 ## Primary outcome
 
-A first-time user should be able to complete the normal task without reading technical documentation, knowing what an API is, or asking a colleague which button to press:
+A first-time user should be able to complete the task without reading technical documentation, knowing what an API is, or asking a colleague which button to press. The current interface follows these steps:
 
 1. Find a person in the main database.
 2. Choose the correct record using full name, date of birth and organization.
@@ -42,14 +43,14 @@ Do not claim that real users tested the interface unless actual sessions with su
 - For Stage 5, CRM search starts automatically after about 300 ms of pause once the query reaches the minimum length. Do not send a request for every keystroke. Enter and the clearly labelled button can start the search immediately.
 - Search results must be easy to distinguish. Show full name prominently, then date of birth and organization. Keep the record ID visible but secondary. Never select a candidate automatically.
 - Make the selected CRM record unmistakable and provide a simple “Изменить выбор” action.
-- Site lookup requires an explicit click or Enter. Show the returned record before saving.
+- In the current interface, a click or Enter starts site lookup. When proposing lookup changes, evaluate the need for that action against the product principles. Show the returned record before saving.
 - Before saving, show a compact review with both records and both IDs. Use clear labels (“Основная база” and “База сайта”) so the user can see exactly which records will be linked.
 - Never create a relationship automatically, based only on a search result, or on a frontend-side guess. The user explicitly saves; the backend remains the authority for validation.
 - Prevent duplicate submissions while saving. Show progress text such as “Сохраняем связь…” and disable the save action until the request completes.
 - Do not clear inputs or selections when a request fails. Preserve the user's work so they can correct a value and retry.
 - After changing an input that invalidates a previously loaded record, visibly mark that record as needing lookup again. Do not leave stale data appearing current.
 - After success, show a persistent, understandable confirmation that names the two saved IDs. Refresh the saved-links list. Do not rely only on a short-lived toast.
-- Avoid confirmation dialogs for routine, reversible navigation. For the create action, a clear review of the pair immediately above the “Сохранить связь” button is the confirmation step.
+- Avoid confirmation dialogs for routine, reversible navigation. For a pair that can be saved without discrepancy confirmation, show the pair immediately above the “Сохранить связь” button. Follow the existing API requirements when a discrepancy requires explicit confirmation and a reason.
 
 ## States and recovery
 
