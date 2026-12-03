@@ -225,12 +225,15 @@ func checkSiteControl(ctx context.Context, g *group, in diagnosticInput, ready b
 	switch {
 	case id == 0:
 		g.Checks["control_lookup"] = noControl
-	case !in.Admin.SiteDBLogging:
+	case !in.Admin.SiteDBLogging && !in.Admin.SiteDBLoggingRiskAccepted:
 		g.Checks["control_lookup"] = siteLoggingNotConfirmed
 	case !ready:
 		g.Checks["control_lookup"] = "SKIP_SCHEMA_OR_PRIVILEGES"
 	default:
 		g.Checks["control_lookup"] = "PASS"
+		if !in.Admin.SiteDBLogging {
+			g.Observations["site_db_logging_risk_accepted"] = true
+		}
 		if _, err := getByID(ctx, id); err != nil {
 			databaseError(g, "control_lookup", err)
 		}

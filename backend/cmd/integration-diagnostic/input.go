@@ -48,11 +48,12 @@ type bitrixInput struct {
 }
 
 type confirmations struct {
-	SiteDBLogging       bool             `json:"site_db_logging_confirmed"`
-	Ingress             bool             `json:"bitrix_ingress_logging_confirmed"`
-	IngressRiskAccepted bool             `json:"bitrix_ingress_logging_risk_accepted"`
-	Site                siteConfirmation `json:"site_pgbouncer"`
-	OD                  odConfirmation   `json:"od_route"`
+	SiteDBLogging             bool             `json:"site_db_logging_confirmed"`
+	SiteDBLoggingRiskAccepted bool             `json:"site_db_logging_risk_accepted"`
+	Ingress                   bool             `json:"bitrix_ingress_logging_confirmed"`
+	IngressRiskAccepted       bool             `json:"bitrix_ingress_logging_risk_accepted"`
+	Site                      siteConfirmation `json:"site_pgbouncer"`
+	OD                        odConfirmation   `json:"od_route"`
 }
 
 type siteConfirmation struct {

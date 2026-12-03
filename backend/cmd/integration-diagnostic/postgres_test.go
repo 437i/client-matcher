@@ -150,51 +150,80 @@ func TestDiagnosticSQLIsReadOnly(t *testing.T) {
 
 func TestSiteDBLoggingInput(t *testing.T) {
 	for _, tc := range []struct {
-		input       string
-		want, valid bool
+		input                          string
+		confirmed, riskAccepted, valid bool
 	}{
-		{`{}`, false, true},
-		{`{"admin_confirmations":{}}`, false, true},
-		{`{"admin_confirmations":{"site_db_logging_confirmed":false}}`, false, true},
-		{`{"admin_confirmations":{"site_db_logging_confirmed":true}}`, true, true},
-		{`{"admin_confirmations":{"site_db_logging_confirmed":"true"}}`, false, false},
-		{`{"admin_confirmations":{"site_db_logging_confirmed":null}}`, false, false},
-		{`{"admin_confirmations":{"site_db_logging_confirmed":true,"site_db_logging_confirmed":false}}`, false, false},
-		{`{"admin_confirmations":{"SITE_DB_LOGGING_CONFIRMED":true}}`, false, false},
+		{`{}`, false, false, true},
+		{`{"admin_confirmations":{}}`, false, false, true},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":false}}`, false, false, true},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":true}}`, true, false, true},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":"true"}}`, false, false, false},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":null}}`, false, false, false},
+		{`{"admin_confirmations":{"site_db_logging_confirmed":true,"site_db_logging_confirmed":false}}`, false, false, false},
+		{`{"admin_confirmations":{"SITE_DB_LOGGING_CONFIRMED":true}}`, false, false, false},
+		{`{"admin_confirmations":{"site_db_logging_risk_accepted":false}}`, false, false, true},
+		{`{"admin_confirmations":{"site_db_logging_risk_accepted":true}}`, false, true, true},
+		{`{"admin_confirmations":{"site_db_logging_risk_accepted":"true"}}`, false, false, false},
+		{`{"admin_confirmations":{"site_db_logging_risk_accepted":null}}`, false, false, false},
+		{`{"admin_confirmations":{"site_db_logging_risk_accepted":true,"site_db_logging_risk_accepted":false}}`, false, false, false},
+		{`{"admin_confirmations":{"SITE_DB_LOGGING_RISK_ACCEPTED":true}}`, false, false, false},
 	} {
 		in, err := decodeInput([]byte(tc.input))
-		if (err == nil) != tc.valid || in.Admin.SiteDBLogging != tc.want {
+		if (err == nil) != tc.valid || in.Admin.SiteDBLogging != tc.confirmed || in.Admin.SiteDBLoggingRiskAccepted != tc.riskAccepted {
 			t.Errorf("wrong input result for %s", tc.input)
 		}
 	}
 }
 
 func TestSiteControlLoggingGate(t *testing.T) {
+	const controlID = "87654321012"
+	const privateValue = "synthetic-private-control-value"
+	const privateError = "synthetic-private-postgres-error"
 	for _, tc := range []struct {
-		name, id, want   string
-		confirmed, ready bool
-		calls, code      int
+		name, id, lookup, overall      string
+		confirmed, riskAccepted, ready bool
+		calls, code                    int
+		riskUsed                       bool
+		lookupErr                      error
 	}{
-		{"no control", "", noControl, false, true, 0, 0},
-		{"missing confirmation", "123", siteLoggingNotConfirmed, false, true, 0, 2},
-		{"missing confirmation and schema", "123", siteLoggingNotConfirmed, false, false, 0, 2},
-		{"confirmed with valid schema", "123", "PASS", true, true, 1, 0},
-		{"confirmed with missing schema", "123", "SKIP_SCHEMA_OR_PRIVILEGES", true, false, 0, 0},
+		{"no control with risk accepted", "", noControl, "PASS_WITH_SKIPS", false, true, true, 0, 0, false, nil},
+		{"neither flag", controlID, siteLoggingNotConfirmed, "BLOCKED", false, false, true, 0, 2, false, nil},
+		{"neither flag and schema not ready", controlID, siteLoggingNotConfirmed, "BLOCKED", false, false, false, 0, 2, false, nil},
+		{"risk accepted", controlID, "PASS", "PASS", false, true, true, 1, 0, true, nil},
+		{"risk accepted and schema not ready", controlID, "SKIP_SCHEMA_OR_PRIVILEGES", "PASS_WITH_SKIPS", false, true, false, 0, 0, false, nil},
+		{"logging confirmed", controlID, "PASS", "PASS", true, false, true, 1, 0, false, nil},
+		{"logging confirmed and schema not ready", controlID, "SKIP_SCHEMA_OR_PRIVILEGES", "PASS_WITH_SKIPS", true, false, false, 0, 0, false, nil},
+		{"both flags", controlID, "PASS", "PASS", true, true, true, 1, 0, false, nil},
+		{
+			name: "risk accepted and PostgreSQL error", id: controlID,
+			lookup: "FAIL_PRIVILEGES", overall: "FAIL", riskAccepted: true, ready: true, calls: 1, code: 1,
+			riskUsed: true, lookupErr: &pgconn.PgError{Code: "42501", Message: privateError},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var in diagnosticInput
-			in.Site.ControlID, in.Admin.SiteDBLogging = tc.id, tc.confirmed
+			in.Site.ControlID = tc.id
+			in.Admin.SiteDBLogging = tc.confirmed
+			in.Admin.SiteDBLoggingRiskAccepted = tc.riskAccepted
 			g := newGroup()
 			calls := 0
 			checkSiteControl(context.Background(), g, in, tc.ready, func(_ context.Context, id int64) (client.SiteClient, error) {
 				calls++
-				if id != 123 {
+				if id != 87654321012 {
 					t.Fatal("wrong control ID")
 				}
-				return client.SiteClient{ID: id}, nil
+				return client.SiteClient{ID: id, UnstructuredName: privateValue}, tc.lookupErr
 			})
-			if _, code := outcome(g); g.Checks["control_lookup"] != tc.want || calls != tc.calls || code != tc.code {
-				t.Fatalf("lookup=%s calls=%d code=%d", g.Checks["control_lookup"], calls, code)
+			status, code := outcome(g)
+			if g.Checks["control_lookup"] != tc.lookup || calls != tc.calls || status != tc.overall || code != tc.code {
+				t.Errorf("lookup=%s calls=%d outcome=%s code=%d", g.Checks["control_lookup"], calls, status, code)
+			}
+			if value, present := g.Observations["site_db_logging_risk_accepted"]; present != tc.riskUsed || (present && value != true) {
+				t.Errorf("risk observation = %v, present = %v, want present = %v", value, present, tc.riskUsed)
+			}
+			raw, err := json.Marshal(report{Site: g, Overall: status})
+			if err != nil || strings.Contains(string(raw), controlID) || strings.Contains(string(raw), privateValue) || strings.Contains(string(raw), privateError) {
+				t.Fatal("unsafe SITE report")
 			}
 		})
 	}
