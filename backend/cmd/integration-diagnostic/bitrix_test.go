@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -358,6 +359,130 @@ func TestBitrixResponseLimits(t *testing.T) {
 			data, err := io.ReadAll(resp.Body)
 			if err != nil || string(data) != payload {
 				t.Fatal("accepted response body did not preserve the full JSON payload")
+			}
+		})
+	}
+}
+
+func TestBitrixIngressPermission(t *testing.T) {
+	for _, tc := range []struct {
+		name, flags  string
+		allowListGet bool
+		riskUsed     bool
+	}{
+		{"omitted", `{}`, false, false},
+		{"both false", `{"bitrix_ingress_logging_confirmed":false,"bitrix_ingress_logging_risk_accepted":false}`, false, false},
+		{"confirmed", `{"bitrix_ingress_logging_confirmed":true}`, true, false},
+		{"risk accepted", `{"bitrix_ingress_logging_risk_accepted":true}`, true, true},
+		{"both true", `{"bitrix_ingress_logging_confirmed":true,"bitrix_ingress_logging_risk_accepted":true}`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input, err := decodeInput([]byte(`{"bitrix":{"control_item_id":"123","field_fragments":{"title":"sample"}},"admin_confirmations":` + tc.flags + `}`))
+			if err != nil {
+				t.Fatalf("decode input: %v", err)
+			}
+			var calls []string
+			transport := fakeTransport(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.URL.Path)
+				switch r.URL.Path {
+				case "/crm.item.fields.json":
+					return response(200, metadataJSON())
+				case "/crm.item.list.json":
+					return response(200, `{"result":{"items":[{"id":123,"title":"sample"}]},"total":1}`)
+				case "/crm.item.get.json":
+					return response(200, `{"result":{"item":{"id":123,"title":"sample"}}}`)
+				default:
+					t.Fatalf("unexpected REST operation: %s", r.URL.Path)
+					return nil, nil
+				}
+			})
+			g := checkBitrix(context.Background(), testProxy, input, transport)
+			wantCalls := []string{"/crm.item.fields.json"}
+			wantCheck, wantCode := "SKIP_INGRESS_LOGGING_NOT_CONFIRMED", 2
+			if tc.allowListGet {
+				wantCalls = append(wantCalls, "/crm.item.list.json", "/crm.item.get.json")
+				wantCheck, wantCode = "PASS", 0
+			}
+			if !slices.Equal(calls, wantCalls) || g.Checks["fields"] != "PASS" ||
+				g.Checks["substring_title"] != wantCheck || g.Checks["get"] != wantCheck {
+				t.Fatalf("calls = %v, checks = %v", calls, g.Checks)
+			}
+			if value, present := g.Observations["ingress_logging_risk_accepted"]; present != tc.riskUsed || present && value != true {
+				t.Fatalf("risk acceptance observation = %v, present = %v", value, present)
+			}
+			if _, code := outcome(g); code != wantCode {
+				t.Errorf("exit code = %d, want %d", code, wantCode)
+			}
+		})
+	}
+}
+
+func TestBitrixIngressRiskWithoutListGet(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, fields, optional string
+		statusCode                   int
+	}{
+		{"no control", metadataJSON(), "PASS", noControl, 200},
+		{"fields error", `{"error":"ACCESS_DENIED"}`, "ACCESS_DENIED", "SKIP_FIELDS_FAILED", 403},
+		{"oversized fields", strings.Repeat("x", maxFieldsResponse+1), "RESPONSE_TOO_LARGE", "SKIP_FIELDS_FAILED", 200},
+		{"fields quota", `{"error":"QUERY_LIMIT_EXCEEDED"}`, "QUERY_LIMIT_EXCEEDED", "SKIP_BITRIX_QUOTA", 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var input diagnosticInput
+			input.Admin.IngressRiskAccepted = true
+			if tc.optional != noControl {
+				input.Bitrix.ControlID = "123"
+				input.Bitrix.Fragments.Title = "sample"
+			}
+			var calls []string
+			transport := fakeTransport(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.URL.Path)
+				return response(tc.statusCode, tc.body)
+			})
+			g := checkBitrix(context.Background(), testProxy, input, transport)
+			if !slices.Equal(calls, []string{"/crm.item.fields.json"}) {
+				t.Fatalf("unexpected REST calls: %v", calls)
+			}
+			if g.Checks["fields"] != tc.fields || len(g.Checks) != 11 {
+				t.Fatalf("unexpected checks: %v", g.Checks)
+			}
+			for step, status := range g.Checks {
+				if step != "fields" && status != tc.optional {
+					t.Errorf("%s = %s, want %s", step, status, tc.optional)
+				}
+			}
+			if value, present := g.Observations["ingress_logging_risk_accepted"]; present {
+				t.Errorf("unexpected risk acceptance observation: %v", value)
+			}
+		})
+	}
+}
+
+func TestBitrixIngressRiskWithFailedList(t *testing.T) {
+	for _, wantStatus := range []string{"TRANSPORT_ERROR", "ACCESS_DENIED"} {
+		t.Run(wantStatus, func(t *testing.T) {
+			var input diagnosticInput
+			input.Admin.IngressRiskAccepted = true
+			input.Bitrix.ControlID = "123"
+			input.Bitrix.Fragments.Title = "sample"
+			var calls []string
+			transport := fakeTransport(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.URL.Path)
+				if r.URL.Path == "/crm.item.fields.json" {
+					return response(200, metadataJSON())
+				}
+				if wantStatus == "TRANSPORT_ERROR" {
+					return nil, errors.New("synthetic transport error")
+				}
+				return response(403, `{"error":"ACCESS_DENIED"}`)
+			})
+			g := checkBitrix(context.Background(), testProxy, input, transport)
+			if !slices.Equal(calls, []string{"/crm.item.fields.json", "/crm.item.list.json"}) ||
+				g.Checks["fields"] != "PASS" || g.Checks["substring_title"] != wantStatus || g.Checks["get"] != noControl {
+				t.Fatalf("calls = %v, checks = %v", calls, g.Checks)
+			}
+			if value := g.Observations["ingress_logging_risk_accepted"]; value != true {
+				t.Errorf("risk acceptance observation = %v, want true", value)
 			}
 		})
 	}

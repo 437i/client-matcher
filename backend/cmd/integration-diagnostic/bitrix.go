@@ -378,7 +378,7 @@ func checkBitrix(parent context.Context, url string, input diagnosticInput, tran
 	if o.quota {
 		return g
 	}
-	if !input.Admin.Ingress {
+	if !input.Admin.Ingress && !input.Admin.IngressRiskAccepted {
 		for _, step := range optional {
 			g.Checks[step] = "SKIP_INGRESS_LOGGING_NOT_CONFIRMED"
 		}
@@ -389,6 +389,11 @@ func checkBitrix(parent context.Context, url string, input diagnosticInput, tran
 			g.Checks[step] = "SKIP_FIELDS_FAILED"
 		}
 		return g
+	}
+	if !input.Admin.Ingress {
+		// The observer forwards only requests that pass its request and quota checks.
+		next := o.transport
+		o.transport = bitrixRiskTransport{next: next, observations: g.Observations}
 	}
 	var listControl recordShape
 	var listControlID int64
@@ -450,6 +455,18 @@ func checkBitrix(parent context.Context, url string, input diagnosticInput, tran
 		checkAdapterSearch(ctx, sdk, o, g, b)
 	}
 	return g
+}
+
+type bitrixRiskTransport struct {
+	next         http.RoundTripper
+	observations map[string]any
+}
+
+func (t bitrixRiskTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if oneOf(req.URL.Path, "/crm.item.list.json", "/crm.item.get.json") {
+		t.observations["ingress_logging_risk_accepted"] = true
+	}
+	return t.next.RoundTrip(req)
 }
 
 func controlStatus(status string, shape recordShape, o *observer) string {
