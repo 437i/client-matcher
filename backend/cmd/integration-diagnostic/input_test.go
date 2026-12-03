@@ -31,6 +31,35 @@ func TestStrictInput(t *testing.T) {
 	}
 }
 
+func TestSiteBackendIdentityInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields string
+		valid        bool
+	}{
+		{"omitted", `"control_site_id":"123"`, true},
+		{"pair", `"expected_backend_database":"podari","expected_backend_user":"podari"`, true},
+		{"database only", `"expected_backend_database":"podari"`, false},
+		{"user only", `"expected_backend_user":"podari"`, false},
+		{"empty pair", `"expected_backend_database":"","expected_backend_user":""`, false},
+		{"whitespace", `"expected_backend_database":"podari","expected_backend_user":"  "`, false},
+		{"leading space", `"expected_backend_database":" podari","expected_backend_user":"podari"`, false},
+		{"trailing space", `"expected_backend_database":"podari","expected_backend_user":"podari "`, false},
+		{"control character", `"expected_backend_database":"podari\n","expected_backend_user":"podari"`, false},
+		{"63 bytes", `"expected_backend_database":"podari","expected_backend_user":"` + strings.Repeat("я", 31) + `x"`, true},
+		{"64 bytes", `"expected_backend_database":"` + strings.Repeat("я", 32) + `","expected_backend_user":"podari"`, false},
+		{"null", `"expected_backend_database":null,"expected_backend_user":null`, false},
+		{"wrong type", `"expected_backend_database":"podari","expected_backend_user":123`, false},
+		{"duplicate", `"expected_backend_database":"podari","expected_backend_user":"podari","expected_backend_user":"podari"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeInput([]byte(`{"site":{` + tc.fields + `}}`))
+			if tc.valid && err != nil || !tc.valid && err != errInput {
+				t.Fatalf("decode error = %v, valid = %t", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestPrivateFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "input")

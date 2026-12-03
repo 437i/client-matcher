@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/437i/client-matcher/backend/internal/platform/config"
@@ -113,18 +112,22 @@ func execute(ctx context.Context, args []string) (r report, code int) {
 }
 
 func outcome(groups ...*group) (string, int) {
-	fail, blocked, skipped := false, false, false
+	var fail, blocked, warned, skipped bool
 	for _, g := range groups {
 		if g == nil {
 			continue
 		}
 		for _, status := range g.Checks {
-			switch {
-			case oneOf(status, "PENDING_DBA", "SKIP_INGRESS_LOGGING_NOT_CONFIRMED", siteLoggingNotConfirmed, "INVALID_CONFIGURATION", "SITE_NOT_FOUND"):
+			switch status {
+			case "PENDING_DBA", "SKIP_INGRESS_LOGGING_NOT_CONFIRMED", siteLoggingNotConfirmed, "INVALID_CONFIGURATION", "SITE_NOT_FOUND":
 				blocked = true
-			case strings.HasPrefix(status, "SKIP_"):
+			case noControl, "SKIP_NO_NEXT", "SKIP_BITRIX_QUOTA", "SKIP_FIELDS_FAILED",
+				"SKIP_CONTROL_NOT_IN_FIRST_PAGE", "SKIP_TOO_BROAD", "SKIP_SCHEMA_OR_PRIVILEGES":
 				skipped = true
-			case !oneOf(status, "PASS", "EXPECTED_ABSENT", "EXISTING_SCHEMA", "PREREQUISITES_PASS", "DIRECT_ROUTE_CONFIRMED", "SESSION_MODE_CONFIRMED", "NEXT_VALID"):
+			case "WARN_EXCESS_PRIVILEGES":
+				warned = true
+			case "PASS", "EXPECTED_ABSENT", "EXISTING_SCHEMA", "PREREQUISITES_PASS", "DIRECT_ROUTE_CONFIRMED", "SESSION_MODE_CONFIRMED", "NEXT_VALID":
+			default:
 				fail = true
 			}
 		}
@@ -134,6 +137,12 @@ func outcome(groups ...*group) (string, int) {
 	}
 	if blocked {
 		return "BLOCKED", 2
+	}
+	if warned && skipped {
+		return "PASS_WITH_WARNINGS_AND_SKIPS", 0
+	}
+	if warned {
+		return "PASS_WITH_WARNINGS", 0
 	}
 	if skipped {
 		return "PASS_WITH_SKIPS", 0

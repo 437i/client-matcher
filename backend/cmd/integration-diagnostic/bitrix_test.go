@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -299,6 +300,69 @@ func TestBitrixORGetAndPrivacy(t *testing.T) {
 	}
 }
 
+type trackedResponseBody struct {
+	*strings.Reader
+	closed bool
+}
+
+func (b *trackedResponseBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestBitrixResponseLimits(t *testing.T) {
+	const mib = 1 << 20
+	const listJSON = `{"result":{"items":[]}}`
+	const getJSON = `{"result":{"item":{"id":1}}}`
+	fieldsJSON := metadataJSON()
+	for _, tc := range []struct {
+		name, endpoint, body string
+		size, wantRead       int
+		status               string
+	}{
+		{"fields between limits", "fields", fieldsJSON, 1653479, 1653479, "PASS"},
+		{"fields at limit", "fields", fieldsJSON, 2 * mib, 2 * mib, "PASS"},
+		{"fields over limit", "fields", fieldsJSON, 2*mib + 16, 2*mib + 1, "RESPONSE_TOO_LARGE"},
+		{"list at limit", "list", listJSON, mib, mib, "PASS"},
+		{"list over limit", "list", listJSON, mib + 16, mib + 1, "RESPONSE_TOO_LARGE"},
+		{"get at limit", "get", getJSON, mib, mib, "PASS"},
+		{"get over limit", "get", getJSON, mib + 16, mib + 1, "RESPONSE_TOO_LARGE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := tc.body + strings.Repeat(" ", tc.size-len(tc.body))
+			body := &trackedResponseBody{Reader: strings.NewReader(payload)}
+			o := &observer{transport: fakeTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+			})}
+			req, err := http.NewRequest(http.MethodPost, testProxy+"crm.item."+tc.endpoint+".json", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := o.RoundTrip(req)
+			if status := o.status(err); status != tc.status {
+				t.Fatalf("status = %s, want %s", status, tc.status)
+			}
+			if got := tc.size - body.Len(); got != tc.wantRead || !body.closed {
+				t.Fatalf("original body: read %d bytes, closed = %t, want %d bytes and closed", got, body.closed, tc.wantRead)
+			}
+			if tc.status == "RESPONSE_TOO_LARGE" {
+				if !errors.Is(err, errTooLarge) || resp != nil || len(o.responses) != 0 {
+					t.Fatal("oversize response was not rejected before envelope inspection")
+				}
+				return
+			}
+			if err != nil || resp == nil {
+				t.Fatalf("accepted response missing: %v", err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil || string(data) != payload {
+				t.Fatal("accepted response body did not preserve the full JSON payload")
+			}
+		})
+	}
+}
+
 func TestBitrixIngressAndQuota(t *testing.T) {
 	for _, mode := range []string{"ingress", "quota", "empty-error", "oversize"} {
 		calls := 0
@@ -311,7 +375,7 @@ func TestBitrixIngressAndQuota(t *testing.T) {
 			calls++
 			switch mode {
 			case "oversize":
-				return response(200, strings.Repeat("x", maxResponse+1))
+				return response(200, strings.Repeat("x", (2<<20)+1))
 			case "empty-error":
 				return response(200, `{"error":"","error_description":"private marker https://invalid/token","result":{}}`)
 			case "quota":

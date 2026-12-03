@@ -17,7 +17,10 @@ import (
 	b24 "github.com/bitrix24/b24gosdk"
 )
 
-const maxResponse = 1 << 20
+const (
+	maxResponse       = 1 << 20
+	maxFieldsResponse = 2 << 20
+)
 
 var errTooLarge = errors.New("RESPONSE_TOO_LARGE")
 var errUnexpectedRequest = errors.New("UNEXPECTED_REQUEST")
@@ -92,9 +95,13 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 		o.failure = transportFailure(err)
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	limit := maxResponse
+	if req.URL.Path == "/crm.item.fields.json" {
+		limit = maxFieldsResponse
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	resp.Body.Close()
-	if len(data) > maxResponse {
+	if len(data) > limit {
 		o.failure = "RESPONSE_TOO_LARGE"
 		return nil, errTooLarge
 	}

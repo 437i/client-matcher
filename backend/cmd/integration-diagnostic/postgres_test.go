@@ -14,23 +14,123 @@ import (
 	"testing"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
+	"github.com/437i/client-matcher/backend/internal/platform/config"
 	"github.com/437i/client-matcher/backend/internal/platform/db"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func TestSiteEffectivePrivileges(t *testing.T) {
+func TestExpectedDatabaseIdentity(t *testing.T) {
+	in, err := decodeInput([]byte(`{"site":{"expected_backend_database":"podari","expected_backend_user":"podari"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := config.DBConfig{Name: "site", User: "ext_gress"}
+	od := config.DBConfig{Name: "od", User: "od_role"}
 	for _, tc := range []struct {
-		tableSelect, otherSelect, tableWrite, columnWrite bool
-		extraOK, writeOK                                  bool
+		name           string
+		cfg            config.DBConfig
+		input          diagnosticInput
+		od             bool
+		database, user string
 	}{
-		{false, false, false, false, true, true}, {true, false, false, false, false, true}, {false, true, false, false, false, true},
-		{false, false, true, false, true, false}, {false, false, false, true, true, false},
+		{"site without override", site, diagnosticInput{}, false, "site", "ext_gress"},
+		{"site with override", site, in, false, "podari", "podari"},
+		{"od with site override", od, in, true, "od", "od_role"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, user := expectedDatabaseIdentity(tc.cfg, tc.input, tc.od)
+			if database != tc.database || user != tc.user {
+				t.Fatal("unexpected expected identity")
+			}
+		})
+	}
+}
+
+func TestSiteEffectivePrivileges(t *testing.T) {
+	const warn = "WARN_EXCESS_PRIVILEGES"
+	for _, tc := range []struct {
+		create, tableSelect, otherSelect, tableWrite, columnWrite bool
+		createStatus, selectStatus, writeStatus                   string
+	}{
+		{false, false, false, false, false, "PASS", "PASS", "PASS"},
+		{true, false, false, false, false, warn, "PASS", "PASS"},
+		{false, true, false, false, false, "PASS", warn, "PASS"},
+		{false, false, true, false, false, "PASS", warn, "PASS"},
+		{false, false, false, true, false, "PASS", "PASS", warn},
+		{false, false, false, false, true, "PASS", "PASS", warn},
 	} {
 		g := newGroup()
-		sitePrivileges{exists: true, usage: true, types: true, requiredSelect: true, tableSelect: tc.tableSelect, extraSelect: tc.otherSelect, tableWrite: tc.tableWrite, columnWrite: tc.columnWrite}.report(g)
-		if (g.Checks["extra_select_denied"] == "PASS") != tc.extraOK || (g.Checks["write_privileges_denied"] == "PASS") != tc.writeOK {
-			t.Fatal("wrong privilege verdict")
+		sitePrivileges{exists: true, usage: true, types: true, requiredSelect: true, create: tc.create, tableSelect: tc.tableSelect, extraSelect: tc.otherSelect, tableWrite: tc.tableWrite, columnWrite: tc.columnWrite}.report(g)
+		if g.Checks["schema_create_denied"] != tc.createStatus || g.Checks["extra_select_denied"] != tc.selectStatus || g.Checks["write_privileges_denied"] != tc.writeStatus {
+			t.Fatalf("wrong privilege verdict: %v", g.Checks)
 		}
+	}
+}
+
+func TestOutcomeWithSiteWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		additional []string
+		code       int
+	}{
+		{"warning", "PASS_WITH_WARNINGS", nil, 0},
+		{"warning and skip", "PASS_WITH_WARNINGS_AND_SKIPS", []string{noControl}, 0},
+		{"unattested PgBouncer", "BLOCKED", []string{siteAttestation(siteConfirmation{}, true)}, 2},
+		{"site not found", "BLOCKED", []string{"SITE_NOT_FOUND"}, 2},
+		{"invalid configuration", "BLOCKED", []string{"INVALID_CONFIGURATION"}, 2},
+		{"technical failure", "FAIL", []string{"FAIL_PRIVILEGES", "PENDING_DBA", noControl}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGroup()
+			sitePrivileges{exists: true, usage: true, types: true, requiredSelect: true, create: true}.report(g)
+			other := newGroup()
+			for i, status := range tc.additional {
+				other.Checks[fmt.Sprint(i)] = status
+			}
+			if got, code := outcome(g, other); got != tc.want || code != tc.code {
+				t.Fatalf("outcome = %s, %d, want %s, %d", got, code, tc.want, tc.code)
+			}
+		})
+	}
+}
+
+func TestOutcomeKnownAndUnknownStatuses(t *testing.T) {
+	const warning = "WARN_EXCESS_PRIVILEGES"
+	const unknownWarning = "WARN_EXCESS_PRIVILEGES_TYPO"
+	const unknownSkip = "SKIP_UNKNOWN_STATUS"
+	for _, tc := range []struct {
+		name     string
+		statuses []string
+		want     string
+		code     int
+	}{
+		{"known warning", []string{warning}, "PASS_WITH_WARNINGS", 0},
+		{"no control", []string{"SKIP_NO_CONTROL"}, "PASS_WITH_SKIPS", 0},
+		{"no next page", []string{"SKIP_NO_NEXT"}, "PASS_WITH_SKIPS", 0},
+		{"Bitrix quota", []string{"SKIP_BITRIX_QUOTA"}, "PASS_WITH_SKIPS", 0},
+		{"fields failed", []string{"SKIP_FIELDS_FAILED"}, "PASS_WITH_SKIPS", 0},
+		{"control not on first page", []string{"SKIP_CONTROL_NOT_IN_FIRST_PAGE"}, "PASS_WITH_SKIPS", 0},
+		{"search too broad", []string{"SKIP_TOO_BROAD"}, "PASS_WITH_SKIPS", 0},
+		{"schema or privileges", []string{"SKIP_SCHEMA_OR_PRIVILEGES"}, "PASS_WITH_SKIPS", 0},
+		{"ingress logging unconfirmed", []string{"SKIP_INGRESS_LOGGING_NOT_CONFIRMED"}, "BLOCKED", 2},
+		{"SITE logging unconfirmed", []string{"SKIP_SITE_DB_LOGGING_NOT_CONFIRMED"}, "BLOCKED", 2},
+		{"unknown warning", []string{unknownWarning}, "FAIL", 1},
+		{"unknown skip", []string{unknownSkip}, "FAIL", 1},
+		{"unknown warning with known warning and skip", []string{unknownWarning, warning, noControl}, "FAIL", 1},
+		{"unknown skip with known warning and skip", []string{unknownSkip, warning, noControl}, "FAIL", 1},
+		{"unknown status outranks blocked", []string{unknownSkip, siteLoggingNotConfirmed}, "FAIL", 1},
+		{"blocked outranks warning and skip", []string{siteLoggingNotConfirmed, warning, noControl}, "BLOCKED", 2},
+		{"failure outranks blocked, warning and skip", []string{"FAIL_PRIVILEGES", siteLoggingNotConfirmed, warning, noControl}, "FAIL", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGroup()
+			for i, status := range tc.statuses {
+				g.Checks[fmt.Sprint(i)] = status
+			}
+			if got, code := outcome(g); got != tc.want || code != tc.code {
+				t.Fatalf("outcome = %s, %d, want %s, %d", got, code, tc.want, tc.code)
+			}
+		})
 	}
 }
 

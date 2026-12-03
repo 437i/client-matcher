@@ -26,7 +26,9 @@ var errInput = errors.New("INVALID_INPUT")
 type diagnosticInput struct {
 	Bitrix bitrixInput `json:"bitrix"`
 	Site   struct {
-		ControlID string `json:"control_site_id"`
+		ControlID               string  `json:"control_site_id"`
+		ExpectedBackendDatabase *string `json:"expected_backend_database"`
+		ExpectedBackendUser     *string `json:"expected_backend_user"`
 	} `json:"site"`
 	Admin confirmations `json:"admin_confirmations"`
 }
@@ -121,7 +123,7 @@ func checkInputValue(decoder *json.Decoder, expected reflect.Type) bool {
 	}
 	if expected.Kind() == reflect.Pointer {
 		if token == nil {
-			return true
+			return expected.Elem().Kind() != reflect.String
 		}
 		expected = expected.Elem()
 	}
@@ -175,6 +177,10 @@ func (in diagnosticInput) valid() bool {
 			return false
 		}
 	}
+	database, user := in.Site.ExpectedBackendDatabase, in.Site.ExpectedBackendUser
+	if (database != nil || user != nil) && (!validBackendIdentifier(database) || !validBackendIdentifier(user)) {
+		return false
+	}
 	for _, value := range []string{b.Fragments.Title, b.Fragments.LastName, b.Fragments.FirstName, b.Fragments.Patronymic, b.Search, b.Pagination} {
 		if len(value) > 256 || (value != "" && strings.TrimSpace(value) == "") || strings.ContainsFunc(value, unicode.IsControl) {
 			return false
@@ -194,6 +200,11 @@ func (in diagnosticInput) valid() bool {
 		oneOf(o.Route, "", "direct", "pgbouncer", "unknown") &&
 		(oneOf(s.Version, "", "unknown") || versionPattern.MatchString(s.Version)) &&
 		(s.MaxPrepared == nil || *s.MaxPrepared >= 0)
+}
+
+func validBackendIdentifier(value *string) bool {
+	return value != nil && *value != "" && len(*value) <= 63 &&
+		strings.TrimSpace(*value) == *value && !strings.ContainsFunc(*value, unicode.IsControl)
 }
 
 func canonicalID(s string) int64 {

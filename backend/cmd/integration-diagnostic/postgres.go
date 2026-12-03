@@ -56,7 +56,8 @@ func checkDatabase(parent context.Context, cfg config.DBConfig, input diagnostic
 	}
 	var dbMatches, roleMatches bool
 	var version int
-	err = pool.QueryRow(ctx, databaseIdentitySQL, cfg.Name, cfg.User).Scan(&dbMatches, &roleMatches, &version)
+	expectedDatabase, expectedUser := expectedDatabaseIdentity(cfg, input, od)
+	err = pool.QueryRow(ctx, databaseIdentitySQL, expectedDatabase, expectedUser).Scan(&dbMatches, &roleMatches, &version)
 	if err != nil {
 		databaseError(g, "identity", err)
 		return g
@@ -73,6 +74,13 @@ func checkDatabase(parent context.Context, cfg config.DBConfig, input diagnostic
 		checkSite(ctx, pool, g, input)
 	}
 	return g
+}
+
+func expectedDatabaseIdentity(cfg config.DBConfig, input diagnosticInput, od bool) (database, user string) {
+	if !od && input.Site.ExpectedBackendDatabase != nil && input.Site.ExpectedBackendUser != nil {
+		return *input.Site.ExpectedBackendDatabase, *input.Site.ExpectedBackendUser
+	}
+	return cfg.Name, cfg.User
 }
 
 const databaseIdentitySQL = `SELECT current_database() = $1, current_user = $2 AND session_user = $2,
@@ -181,10 +189,10 @@ type sitePrivileges struct {
 func (p sitePrivileges) report(g *group) {
 	g.Checks["schema"] = resultOf(p.exists && p.types, "FAIL_SCHEMA")
 	g.Checks["schema_usage"] = resultOf(p.usage, "FAIL_PRIVILEGES")
-	g.Checks["schema_create_denied"] = resultOf(!p.create, "FAIL_EXCESS_PRIVILEGES")
+	g.Checks["schema_create_denied"] = resultOf(!p.create, "WARN_EXCESS_PRIVILEGES")
 	g.Checks["required_select"] = resultOf(p.requiredSelect, "FAIL_PRIVILEGES")
-	g.Checks["extra_select_denied"] = resultOf(!p.tableSelect && !p.extraSelect, "FAIL_EXCESS_PRIVILEGES")
-	g.Checks["write_privileges_denied"] = resultOf(!p.tableWrite && !p.columnWrite, "FAIL_EXCESS_PRIVILEGES")
+	g.Checks["extra_select_denied"] = resultOf(!p.tableSelect && !p.extraSelect, "WARN_EXCESS_PRIVILEGES")
+	g.Checks["write_privileges_denied"] = resultOf(!p.tableWrite && !p.columnWrite, "WARN_EXCESS_PRIVILEGES")
 }
 
 func checkSite(ctx context.Context, pool *pgxpool.Pool, g *group, in diagnosticInput) {
