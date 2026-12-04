@@ -70,30 +70,37 @@ type odConfirmation struct {
 }
 
 func readInput(path string) (diagnosticInput, error) {
-	var input diagnosticInput
+	data, err := readPrivateInput(path)
+	if err != nil {
+		return diagnosticInput{}, err
+	}
+	return decodeInput(data)
+}
+
+func readPrivateInput(path string) ([]byte, error) {
 	before, err := os.Lstat(path)
 	if err != nil || !privateFile(before) {
-		return input, errInput
+		return nil, errInput
 	}
 	// O_NOFOLLOW rejects a substituted symlink. O_NONBLOCK avoids a substituted FIFO hanging open.
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return input, errInput
+		return nil, errInput
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !privateFile(opened) || !os.SameFile(before, opened) {
-		return input, errInput
+		return nil, errInput
 	}
 	current, err := os.Lstat(path)
 	if err != nil || !privateFile(current) || !os.SameFile(opened, current) {
-		return input, errInput
+		return nil, errInput
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxInput+1))
 	if err != nil || len(data) > maxInput {
-		return input, errInput
+		return nil, errInput
 	}
-	return decodeInput(data)
+	return data, nil
 }
 
 func privateFile(info os.FileInfo) bool {
@@ -103,33 +110,52 @@ func privateFile(info os.FileInfo) bool {
 
 func decodeInput(data []byte) (diagnosticInput, error) {
 	var input diagnosticInput
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if !utf8.Valid(data) || !checkInputValue(decoder, reflect.TypeFor[diagnosticInput]()) {
-		return input, errInput
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return input, errInput
-	}
-	if json.Unmarshal(data, &input) != nil || !input.valid() {
+	if !decodeStrictInput(data, &input) || !input.valid() {
 		return diagnosticInput{}, errInput
 	}
 	return input, nil
 }
 
+func decodeStrictInput(data []byte, input any) bool {
+	return decodeStrictInputWithNullStrings(data, input, false)
+}
+
+func decodeStrictInputWithNullStrings(data []byte, input any, nullableStrings bool) bool {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if !utf8.Valid(data) || !checkInputValue(decoder, reflect.TypeOf(input).Elem(), nullableStrings) {
+		return false
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return false
+	}
+	return json.Unmarshal(data, input) == nil
+}
+
 // Check exact field names, types and duplicates before encoding/json fills the structs.
-func checkInputValue(decoder *json.Decoder, expected reflect.Type) bool {
+func checkInputValue(decoder *json.Decoder, expected reflect.Type, nullableStrings bool) bool {
 	token, err := decoder.Token()
 	if err != nil {
 		return false
 	}
 	if expected.Kind() == reflect.Pointer {
 		if token == nil {
-			return expected.Elem().Kind() != reflect.String
+			return nullableStrings || expected.Elem().Kind() != reflect.String
 		}
 		expected = expected.Elem()
 	}
 	switch expected.Kind() {
+	case reflect.Slice:
+		if token != json.Delim('[') {
+			return false
+		}
+		for decoder.More() {
+			if !checkInputValue(decoder, expected.Elem(), nullableStrings) {
+				return false
+			}
+		}
+		closeToken, err := decoder.Token()
+		return err == nil && closeToken == json.Delim(']')
 	case reflect.Struct:
 		if token != json.Delim('{') {
 			return false
@@ -150,7 +176,7 @@ func checkInputValue(decoder *json.Decoder, expected reflect.Type) bool {
 					break
 				}
 			}
-			if fieldType == nil || !checkInputValue(decoder, fieldType) {
+			if fieldType == nil || !checkInputValue(decoder, fieldType, nullableStrings) {
 				return false
 			}
 		}

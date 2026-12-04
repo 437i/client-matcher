@@ -49,17 +49,22 @@ type envelope struct {
 }
 
 type observer struct {
-	transport http.RoundTripper
-	responses []envelope
-	starts    []numberMeta
-	failure   string
-	quota     bool
+	transport  http.RoundTripper
+	responses  []envelope
+	starts     []numberMeta
+	failure    string
+	quota      bool
+	budget     *anomalyLimiter
+	httpStatus int
+	retryAfter string
 }
 
 func (o *observer) reset() {
 	o.responses = nil
 	o.starts = nil
 	o.failure = ""
+	o.httpStatus = 0
+	o.retryAfter = ""
 }
 
 func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -90,10 +95,20 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		o.starts = append(o.starts, parseNumber(params["start"]))
 	}
+	if o.budget != nil {
+		if reason := o.budget.before(req.Context(), req.URL.Path == "/crm.item.get.json"); reason != "" {
+			o.failure = reason
+			return nil, errUnexpectedRequest
+		}
+	}
 	resp, err := o.transport.RoundTrip(req)
 	if err != nil {
 		o.failure = transportFailure(err)
 		return nil, err
+	}
+	o.httpStatus, o.retryAfter = resp.StatusCode, resp.Header.Get("Retry-After")
+	if o.budget != nil && o.httpStatus == http.StatusTooManyRequests {
+		o.budget.stop = "HTTP_429"
 	}
 	limit := maxResponse
 	if req.URL.Path == "/crm.item.fields.json" {

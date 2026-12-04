@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -22,26 +23,36 @@ type group struct {
 func newGroup() *group { return &group{Checks: map[string]string{}, Observations: map[string]any{}} }
 
 type report struct {
-	Scope     string `json:"scope"`
-	Overall   string `json:"overall_status"`
-	Error     string `json:"error,omitempty"`
-	Parameter string `json:"parameter,omitempty"`
-	Bitrix    *group `json:"bitrix,omitempty"`
-	Site      *group `json:"site,omitempty"`
-	OD        *group `json:"od,omitempty"`
+	Scope     string             `json:"scope"`
+	Overall   string             `json:"overall_status"`
+	Error     string             `json:"error,omitempty"`
+	Parameter string             `json:"parameter,omitempty"`
+	Bitrix    *group             `json:"bitrix,omitempty"`
+	Site      *group             `json:"site,omitempty"`
+	OD        *group             `json:"od,omitempty"`
+	Rows      []anomalyRowReport `json:"rows,omitempty"`
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	r, code := execute(ctx, os.Args[1:])
+	code := runDiagnostic(ctx, os.Args[1:], nil, os.Stdout)
 	stop()
-	if json.NewEncoder(os.Stdout).Encode(r) != nil {
-		code = 1
-	}
 	os.Exit(code)
 }
 
+func runDiagnostic(ctx context.Context, args []string, transport http.RoundTripper, output io.Writer) int {
+	r, code := executeWithBitrixTransport(ctx, args, transport)
+	if json.NewEncoder(output).Encode(r) != nil {
+		return 1
+	}
+	return code
+}
+
 func execute(ctx context.Context, args []string) (r report, code int) {
+	return executeWithBitrixTransport(ctx, args, nil)
+}
+
+func executeWithBitrixTransport(ctx context.Context, args []string, transport http.RoundTripper) (r report, code int) {
 	scope := "all"
 	defer func() {
 		if recover() != nil {
@@ -52,11 +63,25 @@ func execute(ctx context.Context, args []string) (r report, code int) {
 	fs.SetOutput(io.Discard)
 	only := fs.String("only", "all", "")
 	path := fs.String("input", "", "")
-	if fs.Parse(args) != nil || fs.NArg() != 0 || !oneOf(*only, "all", "bitrix", "site", "od") {
+	var budget anomalyBudget
+	budget.flags(fs)
+	if fs.Parse(args) != nil || fs.NArg() != 0 || !oneOf(*only, "all", "bitrix", "site", "od", anomalyScope) {
 		return report{Scope: scope, Overall: "BLOCKED", Error: "INVALID_ARGUMENTS"}, 2
 	}
 	scope = *only
 	r.Scope = scope
+	if scope == anomalyScope {
+		return executeAnomalies(ctx, *path, budget, transport)
+	}
+	invalidScopeFlag := false
+	fs.Visit(func(f *flag.Flag) {
+		if !oneOf(f.Name, "only", "input") {
+			invalidScopeFlag = true
+		}
+	})
+	if invalidScopeFlag {
+		return report{Scope: scope, Overall: "BLOCKED", Error: "INVALID_ARGUMENTS"}, 2
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		r.Overall, r.Error = "BLOCKED", "INVALID_CONFIGURATION"
@@ -75,7 +100,7 @@ func execute(ctx context.Context, args []string) (r report, code int) {
 		r.Parameter = "CRM_SOURCE"
 	case cfg.SiteSource != config.SitePostgres:
 		r.Parameter = "SITE_SOURCE"
-	case cfg.Bitrix24WebhookURL != "http://127.0.0.1:8081/":
+	case cfg.Bitrix24WebhookURL != bitrixLoopbackURL:
 		r.Parameter = "WEBHOOK_URL"
 	case cfg.SiteDB.Host != "127.0.0.1":
 		r.Parameter = "SITE_HOST"
