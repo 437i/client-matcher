@@ -16,7 +16,7 @@ export const missingValue = '—'
  * полночь по UTC и в часовых поясах со смещением назад сдвинул бы дату
  * на сутки.
  */
-export function formatCalendarDate(value: string | undefined): string {
+export function formatCalendarDate(value: string | null | undefined): string {
   if (!value) {
     return missingValue
   }
@@ -62,7 +62,7 @@ export function formatLinkDateTime(value: string | undefined): string {
 }
 
 /** Значение поля для показа: само значение или обозначение его отсутствия. */
-export function fieldText(value: string | undefined): string {
+export function fieldText(value: string | null | undefined): string {
   const trimmed = value?.trim()
   return trimmed ? trimmed : missingValue
 }

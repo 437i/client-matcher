@@ -1,7 +1,13 @@
-import { useReducer, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 
-import { useCrmClientSearch, useCreateLink, useLinks, useSiteClientLookup } from '@/api/client'
-import { messageForError } from '@/api/errors'
+import {
+  useCrmClientSearch,
+  useCreateLink,
+  useLinkAssessment,
+  useLinks,
+  useSiteClientLookup,
+} from '@/api/client'
+import { ApiError, messageForError } from '@/api/errors'
 import { StepSection } from '@/components/StepSection'
 import { CrmCandidates, type CrmCandidate } from '@/features/crm-search/CrmCandidates'
 import { CrmSearchForm } from '@/features/crm-search/CrmSearchForm'
@@ -9,22 +15,38 @@ import { LinkReviewStep } from '@/features/link-review/LinkReviewStep'
 import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
 import {
-  canSave,
+  confirmationExpiry,
+  currentSiteRecord,
   initialWorkflowState,
   isPairAlreadySaved,
   isPairCurrent,
   savedPairMessage,
+  saveRequest,
+  siteRecordMatches,
   staleNotice,
   workflowReducer,
   type SelectedCrmClient,
   type SiteRecord,
 } from '@/lib/workflow'
 
+const expiredNotice = 'Срок проверки истёк. Проверяем пару ещё раз.'
+const reassessmentCodes = new Set([
+  'assessment_expired',
+  'assessment_stale',
+  'invalid_assessment_token',
+  'confirmation_required',
+  'invalid_confirmation',
+])
+
 export default function App() {
   const [state, dispatch] = useReducer(workflowReducer, initialWorkflowState)
-  const [submittedQuery, setSubmittedQuery] = useState('')
+  const [{ query: submittedQuery, requestId: searchRequestId }, setSubmittedSearch] = useState({
+    query: '',
+    requestId: 0,
+  })
+  const searchRequestIdRef = useRef(0)
   const [queryInput, setQueryInput] = useState('')
-  const [saveError, setSaveError] = useState<string | undefined>(undefined)
+  const assessmentVersionRef = useRef<number | undefined>(undefined)
   // Повторное нажатие не должно создавать вторую связь: пока запрос не
   // завершён, новые запросы не отправляются.
   const savingRef = useRef(false)
@@ -34,26 +56,81 @@ export default function App() {
   // Поле поиска: на него возвращается фокус, когда выбирать клиента нечего.
   const searchInputRef = useRef<HTMLInputElement>(null)
 
-  const search = useCrmClientSearch(submittedQuery)
+  const search = useCrmClientSearch(submittedQuery, searchRequestId)
   const lookup = useSiteClientLookup()
+  const { mutate: assessPair } = useLinkAssessment()
   const createLink = useCreateLink()
   const links = useLinks()
 
   const isSaving = createLink.isPending
+  const isSearching = submittedQuery !== '' && search.isPending
+  const isSearchLoading = isSearching || search.isFetching
   const isQueryStale = queryInput.trim() !== submittedQuery
   const hasSearchError = search.isError
-  // Старые результаты нельзя предлагать как результаты изменённого запроса,
-  // а после ошибки показывать прошлый список как пустой успешный поиск.
+  // Кандидатов для нового выбора показывает только завершившийся поиск.
   const candidates: CrmCandidate[] =
-    hasSearchError || isQueryStale ? [] : (search.data ?? [])
+    isSearching || hasSearchError || isQueryStale ? [] : (search.data ?? [])
   const pairIsCurrent = isPairCurrent(state)
+  const siteRecord = currentSiteRecord(state)
+  const crmId = pairIsCurrent ? state.selected?.id.trim() : undefined
+  const siteId = siteRecord?.id
+  const canLookupSite = Boolean(state.selected || state.site.numberChanged)
+  const version = state.version
+  const expiry = confirmationExpiry(state.assessment)
   const notice = staleNotice(state)
   const successMessage = savedPairMessage(state)
   const pairAlreadySaved = isPairAlreadySaved(state)
 
+  useEffect(() => {
+    if (!crmId || !siteId || pairAlreadySaved || assessmentVersionRef.current === version) {
+      return
+    }
+    // Повторный запуск эффекта не должен отправлять ещё одну проверку.
+    assessmentVersionRef.current = version
+    assessPair({ crm_id: crmId, site_id: siteId }, {
+      onSuccess: (result) => {
+        const { status } = result
+        if (status === 'ready' || status === 'blocked') {
+          dispatch({ type: 'assessment-finished', version, assessment: { status, result } })
+          return
+        }
+        if (status === 'requires_confirmation') {
+          const assessment = { status, result } as const
+          const expiresAt = confirmationExpiry(assessment)
+          if (expiresAt !== undefined && expiresAt > Date.now()) {
+            dispatch({ type: 'assessment-finished', version, assessment })
+            return
+          }
+        }
+        dispatch({
+          type: 'assessment-finished', version,
+          assessment: { status: 'failed', message: 'Не удалось получить результат проверки. Повторите проверку пары.' },
+        })
+      },
+      onError: (error) => {
+        dispatch({
+          type: 'assessment-finished', version,
+          assessment: { status: 'failed', message: messageForError(error) },
+        })
+      },
+    })
+  }, [assessPair, crmId, siteId, pairAlreadySaved, version])
+
+  useEffect(() => {
+    if (expiry === undefined || isSaving || pairAlreadySaved) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (!savingRef.current) {
+        dispatch({ type: 'retry-assessment', version, notice: expiredNotice })
+      }
+    }, Math.max(0, expiry - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [expiry, isSaving, pairAlreadySaved, version])
+
   const searchStatusText = getSearchStatusText({
     submittedQuery,
-    isFetching: search.isFetching,
+    isFetching: isSearchLoading,
     hasSearchError,
     foundCount: candidates.length,
     isQueryStale,
@@ -65,64 +142,52 @@ export default function App() {
 
   function handleSearch(query: string) {
     const trimmed = query.trim()
-    if (trimmed === '') {
+    if (trimmed === '' || (trimmed === submittedQuery && isSearching)) {
       return
     }
 
     setQueryInput(trimmed)
-
-    if (trimmed === submittedQuery) {
-      // Тот же текст запроса: повторяем поиск, а не меняем условия. Иначе
-      // после ошибки сотрудник не смог бы повторить поиск, не изменив введённое.
-      if (!search.isFetching) {
-        void search.refetch()
-      }
-      return
-    }
-
-    setSubmittedQuery(trimmed)
+    dispatch({ type: 'crm-search-started' })
+    const requestId = searchRequestIdRef.current + 1
+    searchRequestIdRef.current = requestId
+    setSubmittedSearch({ query: trimmed, requestId })
   }
 
   function handleSelectCrm(client: SelectedCrmClient) {
     // Пока идёт сохранение, менять клиента нельзя: запрос уходит с той парой,
     // которую сотрудник уже проверил.
-    if (isSaving) {
+    if (savingRef.current || isSaving || isSearching || isQueryStale || hasSearchError) {
       return
     }
-    setSaveError(undefined)
     dispatch({ type: 'select-crm', client })
   }
 
   function handleStartChangingCrm() {
-    if (isSaving) {
+    if (savingRef.current || isSaving) {
       return
     }
-    setSaveError(undefined)
     dispatch({ type: 'start-changing-crm' })
   }
 
   function handleSiteIdChange(value: string) {
-    if (isSaving) {
+    if (savingRef.current || isSaving) {
       return
     }
-    setSaveError(undefined)
     dispatch({ type: 'change-site-id', value })
   }
 
   function handleSiteLookup() {
     // Пока идёт сохранение, поиск записи запускать нельзя: запрос уходит с той
     // парой, которую сотрудник уже проверил.
-    if (isSaving) {
+    if (savingRef.current || isSaving) {
       return
     }
 
     const siteId = state.siteIdInput.trim()
-    const crmId = state.selected?.id?.trim() ?? ''
-    if (siteId === '' || crmId === '') {
+    if (!siteId || !canLookupSite || siteRecord || state.site.status === 'loading') {
       return
     }
 
-    setSaveError(undefined)
     const requestId = lookupRequestIdRef.current + 1
     lookupRequestIdRef.current = requestId
     dispatch({ type: 'site-lookup-started', requestId })
@@ -150,7 +215,7 @@ export default function App() {
             })
             return
           }
-          if (recordId !== siteId) {
+          if (!siteRecordMatches(siteId, recordId)) {
             dispatch({
               type: 'site-lookup-failed',
               requestId,
@@ -166,7 +231,7 @@ export default function App() {
             lastName: record.last_name,
             birthday: record.birthday,
           }
-          dispatch({ type: 'site-lookup-succeeded', requestId, crmId, siteId, record: siteRecord })
+          dispatch({ type: 'site-lookup-succeeded', requestId, siteId, record: siteRecord })
         },
         onError: (error: unknown) => {
           dispatch({ type: 'site-lookup-failed', requestId, message: messageForError(error) })
@@ -176,34 +241,41 @@ export default function App() {
   }
 
   function handleSave() {
-    // Повторная проверка актуальности пары перед отправкой: без неё можно
-    // было бы сохранить связь для другой записи или сохранить её дважды.
-    if (!canSave(state)) {
+    if (savingRef.current || isSaving) {
       return
     }
-    if (savingRef.current) {
+    const now = Date.now()
+    if (expiry !== undefined && now >= expiry) {
+      dispatch({ type: 'retry-assessment', version, notice: expiredNotice })
+      return
+    }
+    const request = saveRequest(state, now)
+    if (!request) {
       return
     }
 
-    const crmId = state.selected?.id?.trim() ?? ''
-    const siteId = state.site.record?.id?.trim() ?? ''
-    setSaveError(undefined)
     savingRef.current = true
-
-    createLink.mutate(
-      { crm_id: crmId, site_id: siteId },
-      {
-        onSuccess: () => {
-          dispatch({ type: 'link-saved', crmId, siteId })
-        },
-        onError: (error: unknown) => {
-          setSaveError(messageForError(error))
-        },
-        onSettled: () => {
-          savingRef.current = false
-        },
+    dispatch({ type: 'link-save-started' })
+    createLink.mutate(request, {
+      onSuccess: () => {
+        dispatch({ type: 'link-saved', version, crmId: request.crm_id, siteId: request.site_id })
       },
-    )
+      onError: (error) => {
+        if (error instanceof ApiError && reassessmentCodes.has(error.code)) {
+          dispatch({
+            type: 'retry-assessment', version,
+            notice: error.code === 'assessment_expired'
+              ? expiredNotice
+              : 'Нужна новая проверка пары. Проверяем данные ещё раз.',
+          })
+          return
+        }
+        dispatch({ type: 'link-save-failed', version, message: messageForError(error) })
+      },
+      onSettled: () => {
+        savingRef.current = false
+      },
+    })
   }
 
   return (
@@ -230,7 +302,7 @@ export default function App() {
             errorMessage={
               hasSearchError ? 'Не удалось получить список клиентов. Попробуйте ещё раз.' : undefined
             }
-            isLoading={search.isFetching}
+            isLoading={isSearchLoading}
             inputRef={searchInputRef}
             onQueryChange={handleQueryChange}
             onSearch={handleSearch}
@@ -261,22 +333,29 @@ export default function App() {
             onSubmit={handleSiteLookup}
             isLoading={state.site.status === 'loading'}
             isSaving={isSaving}
-            record={state.site.record}
+            record={siteRecord}
             errorMessage={state.site.status === 'failed' ? state.site.errorMessage : undefined}
             staleNotice={notice}
-            hasSelectedCrm={Boolean(state.selected)}
+            canLookup={canLookupSite}
           />
         </StepSection>
 
         <StepSection step={4} title="Проверьте данные и сохраните связь">
           <LinkReviewStep
             crmClient={state.selected}
-            siteRecord={pairIsCurrent ? state.site.record : undefined}
-            isSaveEnabled={canSave(state)}
+            siteRecord={siteRecord}
+            assessment={state.assessment}
+            reassessmentNotice={state.reassessmentNotice}
+            confirmed={state.confirmed}
+            reason={state.reason}
+            onConfirm={(checked) => dispatch({ type: 'set-confirmed', checked })}
+            onReasonChange={(value) => dispatch({ type: 'set-reason', value })}
+            onRetryAssessment={() => dispatch({ type: 'retry-assessment', version })}
+            isSaveEnabled={Boolean(saveRequest(state))}
             isAlreadySaved={pairAlreadySaved}
             isSaving={isSaving}
             onSave={handleSave}
-            saveError={saveError}
+            saveError={state.saveError}
             successMessage={successMessage}
           />
         </StepSection>

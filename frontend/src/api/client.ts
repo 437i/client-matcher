@@ -32,6 +32,8 @@ export const api = createClient<paths>({
 export type CrmClient = components['schemas']['handlers.CRMClientResponse']
 export type SiteClient = components['schemas']['handlers.SiteClientResponse']
 export type Link = components['schemas']['handlers.LinkResponse']
+export type Assessment = components['schemas']['handlers.AssessmentResponse']
+export type CreateLinkRequest = components['schemas']['handlers.CreateRequest']
 export type ApiErrorBody = components['schemas']['handlers.ErrorResponse']
 
 /**
@@ -51,9 +53,9 @@ function toApiError(status: number, body: ApiErrorBody | undefined, response: Re
   return new ApiError(body?.code ?? 'internal_error', status)
 }
 
-export function useCrmClientSearch(query: string) {
+export function useCrmClientSearch(query: string, requestId: number) {
   return useQuery({
-    queryKey: ['crm-clients', query],
+    queryKey: ['crm-clients', query, requestId],
     enabled: query.trim().length > 0,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET('/api/v1/crm-clients', {
@@ -99,15 +101,33 @@ export function useLinks() {
   })
 }
 
+export function useLinkAssessment() {
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (pair: components['schemas']['handlers.AssessmentRequest']) => {
+      const { data, error, response } = await api.POST('/api/v1/link-assessments', { body: pair })
+      if (!response.ok || !data) {
+        throw toApiError(response.status, error, response)
+      }
+      return data
+    },
+  })
+}
+
 export function useCreateLink() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (pair: { crm_id: string; site_id: string }) => {
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (pair: CreateLinkRequest) => {
       const { data, error, response } = await api.POST('/api/v1/links', {
         body: pair,
       })
-      if (error !== undefined) {
+      if (!response.ok || !data) {
         throw toApiError(response.status, error, response)
       }
       return data

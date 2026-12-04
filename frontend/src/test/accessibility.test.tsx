@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
 
-import { installFetchMock, jsonResponse, renderApp } from '@/test/utils'
+import { baseRoutes, installFetchMock, jsonResponse, lookupSiteRecord, renderApp, searchForCrm, selectFirstCandidate } from '@/test/utils'
 
 const crmClient = {
   id: '1352',
@@ -82,6 +82,32 @@ describe('доступность рабочего экрана', () => {
     await user.click(screen.getByRole('button', { name: 'Найти запись на сайте' }))
     await screen.findAllByText('База сайта')
 
+    await expectNoSeriousViolations(container)
+  })
+
+  it('форма подтверждения имеет доступные подписи, подсказку и связанные ошибки', async () => {
+    const user = userEvent.setup()
+    installFetchMock(baseRoutes([{
+      method: 'POST', path: '/api/v1/link-assessments',
+      handler: () => jsonResponse({
+        status: 'requires_confirmation', token: 'synthetic-token',
+        expires_at: new Date(Date.now() + 300_000).toISOString(),
+        checks: [{ field: 'birthday', code: 'mismatch' }],
+      }),
+    }]))
+    const { container } = renderApp()
+    await searchForCrm(user)
+    await selectFirstCandidate(user)
+    await lookupSiteRecord(user)
+
+    expect(await screen.findByRole('checkbox', { name: /Подтверждаю/ })).not.toBeChecked()
+    const reason = screen.getByRole('textbox', { name: 'Причина подтверждения' })
+    expect(reason).toBeRequired()
+    expect(reason).toHaveAccessibleDescription(/До 1000 символов/)
+    await user.click(reason)
+    await user.paste('я'.repeat(1001))
+    expect(reason).toHaveAccessibleDescription(/Сократите причину/)
+    expect(reason).toBeInvalid()
     await expectNoSeriousViolations(container)
   })
 

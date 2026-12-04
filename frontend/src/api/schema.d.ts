@@ -13,14 +13,14 @@ export interface paths {
         };
         /**
          * Поиск клиентов в CRM
-         * @description Ищет клиентов CRM по имени. Возвращает не более 50 записей.
+         * @description Ищет по любой части ФИО, порядок слов не важен. Поддерживает нормализацию, варианты имён, частичные совпадения и ограниченный поиск опечаток. Возвращает не более 50 кандидатов; результат не подтверждает личность.
          */
         get: {
             parameters: {
                 query: {
                     /**
-                     * @description Фрагмент имени или фамилии
-                     * @example иванов
+                     * @description Любая часть ФИО; порядок слов не важен
+                     * @example артем семенов
                      */
                     q: string;
                 };
@@ -79,6 +79,104 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/link-assessments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Оценить пару CRM и сайта
+         * @description Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки пусты, токен и срок действия равны null.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description Идентификаторы пары */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handlers.AssessmentRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.AssessmentResponse"];
+                    };
+                };
+                /** @description invalid_body для отсутствующих полей или JSON-числа, invalid_id для некорректной строки ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Запрос отменён клиентом */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Bad Gateway */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -146,7 +244,7 @@ export interface paths {
         put?: never;
         /**
          * Создать связь CRM и сайта
-         * @description Создаёт связь между клиентом CRM и клиентом сайта после проверки совпадения фамилии и даты рождения.
+         * @description Повторно получает обе записи. Для ready достаточно двух ID. Для requires_confirmation передайте актуальный assessment_token, confirmed=true и причину длиной 1–1000 символов после обрезки пробелов. Не указывайте ФИО и даты рождения в причине.
          */
         post: {
             parameters: {
@@ -171,7 +269,7 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.LinkResponse"];
                     };
                 };
-                /** @description Bad Request */
+                /** @description invalid_body для отсутствующих полей или JSON-числа, invalid_id для некорректной строки ID */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -191,6 +289,15 @@ export interface paths {
                 };
                 /** @description Conflict */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Тело запроса превышает 16 КиБ */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -334,7 +441,7 @@ export interface paths {
                 header?: never;
                 path: {
                     /**
-                     * @description ID клиента на сайте
+                     * @description Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. Некорректная строка возвращает invalid_id.
                      * @example 3586
                      */
                     id: string;
@@ -381,6 +488,15 @@ export interface paths {
                 };
                 /** @description Internal Server Error */
                 500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Источник вернул некорректные данные клиента */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -463,9 +579,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        "handlers.AssessmentCheckResponse": {
+            /** @enum {string} */
+            code?: "exact" | "normalized_match" | "alias_match" | "probable_match" | "mismatch" | "missing";
+            crm_value?: string | null;
+            /** @enum {string} */
+            field?: "last_name" | "first_name" | "birthday";
+            site_value?: string | null;
+        };
+        "handlers.AssessmentRequest": {
+            crm_id: string;
+            /** @description SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. */
+            site_id: string;
+        };
+        "handlers.AssessmentResponse": {
+            blocked_reasons?: string[];
+            checks?: components["schemas"]["handlers.AssessmentCheckResponse"][];
+            confirmation_required?: boolean;
+            expires_at?: string | null;
+            /** @enum {string} */
+            status?: "ready" | "requires_confirmation" | "blocked";
+            token?: string | null;
+        };
         "handlers.CRMClientResponse": {
             /** @description YYYY-MM-DD */
-            birthday?: string;
+            birthday?: string | null;
             clinic?: string;
             first_name?: string;
             full_name?: string;
@@ -474,7 +612,11 @@ export interface components {
             patronymic?: string;
         };
         "handlers.CreateRequest": {
+            assessment_token?: string | null;
+            confirmed?: boolean;
             crm_id: string;
+            reason?: string;
+            /** @description SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. */
             site_id: string;
         };
         "handlers.ErrorResponse": {
@@ -493,7 +635,7 @@ export interface components {
         };
         "handlers.SiteClientResponse": {
             /** @description YYYY-MM-DD */
-            birthday?: string;
+            birthday?: string | null;
             id?: string;
             last_name?: string;
             short_name?: string;

@@ -335,7 +335,7 @@ describe('поиск записи на сайте', () => {
 })
 
 describe('смена выбранного клиента', () => {
-  it('делает загруженную запись сайта недействительной и не даёт сохранить', async () => {
+  it('сохраняет загруженную запись сайта и заново проверяет выбранную пару', async () => {
     const user = userEvent.setup()
     const { calls } = installFetchMock(baseRoutes())
     renderApp()
@@ -350,17 +350,11 @@ describe('смена выбранного клиента', () => {
     const buttons = await screen.findAllByRole('button', { name: 'Выбрать этого клиента' })
     await user.click(buttons[1] as HTMLElement)
 
-    expect(
-      await screen.findByText(
-        'Клиент основной базы изменён. Найдите запись на сайте заново — прежняя запись уже не подходит.',
-      ),
-    ).toBeInTheDocument()
-
-    const saveButton = screen.getByRole('button', { name: 'Сохранить связь' })
-    expect(saveButton).toBeDisabled()
-
-    await user.click(saveButton)
-    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
+    await screen.findByText(/Проверка пройдена/)
+    expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeEnabled()
+    expect(calls.filter((call) => call.pathname.startsWith('/api/v1/site-clients/'))).toHaveLength(1)
+    expect(calls.filter((call) => call.pathname === '/api/v1/link-assessments')).toHaveLength(2)
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(0)
   })
 })
 
@@ -440,7 +434,7 @@ describe('сохранение связи', () => {
 
     // Пока запрос не завершён, кнопка недоступна и второй запрос не уходит.
     expect(await screen.findByRole('button', { name: 'Сохраняем связь…' })).toBeDisabled()
-    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(1)
 
     releaseSave()
 
@@ -505,14 +499,14 @@ describe('сохранение связи', () => {
     ).toBeInTheDocument()
   })
 
-  it('объясняет несовпадение данных и сохраняет введённое', async () => {
+  it('объясняет ошибку получения данных для сохранения и сохраняет введённое', async () => {
     const user = userEvent.setup()
     installFetchMock(
       baseRoutes([
         {
           method: 'POST',
           path: '/api/v1/links',
-          handler: () => jsonResponse({ code: 'birthday_mismatch', message: 'x' }, 422),
+          handler: () => jsonResponse({ code: 'invalid_source_client_data', message: 'x' }, 502),
         },
       ]),
     )
@@ -527,7 +521,7 @@ describe('сохранение связи', () => {
 
     expect(
       await screen.findByText(
-        'Даты рождения в основной базе и на сайте не совпадают. Проверьте, что номер записи на сайте принадлежит этому человеку.',
+        'В основной базе или на сайте некорректные данные клиента. Сообщите об этом администратору.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Номер записи на сайте')).toHaveValue('3586')
@@ -732,7 +726,7 @@ describe('неполный ответ сервиса', () => {
     const step = stepCard(/Найдите его запись на сайте/)
     expect(within(step).queryByText('База сайта')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeDisabled()
-    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(0)
   })
 
   it('не показывает запись, номер которой не совпадает с введённым', async () => {
@@ -761,7 +755,7 @@ describe('неполный ответ сервиса', () => {
     const step = stepCard(/Найдите его запись на сайте/)
     expect(within(step).queryByText('База сайта')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeDisabled()
-    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(0)
   })
 })
 

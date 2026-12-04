@@ -1,21 +1,9 @@
-/**
- * Состояние рабочего сценария и правила актуальности пары.
- *
- * Ключевое правило: пара «клиент основной базы + запись сайта» актуальна,
- * только если совпадают обе её части. Запись сайта помнит, для какого клиента
- * и для какого номера она была загружена, поэтому смена клиента или правка
- * номера делают её недействительной — и визуально, и перед отправкой
- * запроса на сохранение.
- *
- * Асинхронный поиск защищён идентификатором запроса: результат, который
- * пришёл после смены клиента или номера, не восстанавливает актуальность
- * пары.
- */
+import type { Assessment, CreateLinkRequest } from '@/api/client'
 
 export type SelectedCrmClient = {
   id: string
   fullName?: string | undefined
-  birthday?: string | undefined
+  birthday?: string | null | undefined
   clinic?: string | undefined
 }
 
@@ -23,133 +11,126 @@ export type SiteRecord = {
   id: string
   shortName?: string | undefined
   lastName?: string | undefined
-  birthday?: string | undefined
+  birthday?: string | null | undefined
 }
 
-/** Почему загруженная запись сайта перестала быть действительной. */
-export type StaleReason = 'site-id-changed' | 'crm-changed' | 'crm-selection-open'
-
-/** Пара клиента и записи, которая уже сохранена. */
-export type SavedPair = {
-  crmId: string
-  siteId: string
-}
-
-export type SiteLookupState = {
+type Pair = { crmId: string; siteId: string }
+type SiteLookupState = {
   status: 'idle' | 'loading' | 'loaded' | 'failed'
-  record?: SiteRecord | undefined
-  /** Клиент основной базы, для которого запись была загружена. */
-  loadedForCrmId?: string | undefined
-  /** Номер записи, который был введён при загрузке. */
-  loadedForSiteId?: string | undefined
-  /** Идентификатор запроса, результат которого сейчас в силе. */
-  requestId?: number | undefined
-  stale?: StaleReason | undefined
-  errorMessage?: string | undefined
+  record?: SiteRecord
+  requestedId?: string
+  requestId?: number
+  numberChanged?: boolean | undefined
+  errorMessage?: string
 }
+
+export type PairAssessment =
+  | { status: 'failed'; message: string }
+  | { status: 'ready' | 'requires_confirmation' | 'blocked'; result: Assessment }
 
 export type WorkflowState = {
   selected?: SelectedCrmClient | undefined
-  /** Открыт ли выбор другого клиента основной базы. */
   choosingCrm: boolean
   siteIdInput: string
   site: SiteLookupState
-  /** Пара, которую уже сохранили: повторно её сохранять нельзя. */
-  savedPair?: SavedPair | undefined
+  // Версия меняется даже при повторном выборе той же пары.
+  version: number
+  assessment?: PairAssessment | undefined
+  confirmed: boolean
+  reason: string
+  savedPairs: Pair[]
+  savedConfirmation?: Pair | undefined
+  saveError?: string | undefined
+  reassessmentNotice?: string | undefined
 }
 
 export const initialWorkflowState: WorkflowState = {
   choosingCrm: false,
   siteIdInput: '',
   site: { status: 'idle' },
+  version: 0,
+  confirmed: false,
+  reason: '',
+  savedPairs: [],
 }
 
 export type WorkflowAction =
+  | { type: 'crm-search-started' }
   | { type: 'start-changing-crm' }
   | { type: 'select-crm'; client: SelectedCrmClient }
   | { type: 'change-site-id'; value: string }
   | { type: 'site-lookup-started'; requestId: number }
-  | {
-      type: 'site-lookup-succeeded'
-      requestId: number
-      crmId: string
-      siteId: string
-      record: SiteRecord
-    }
+  | { type: 'site-lookup-succeeded'; requestId: number; siteId: string; record: SiteRecord }
   | { type: 'site-lookup-failed'; requestId: number; message: string }
-  | { type: 'link-saved'; crmId: string; siteId: string }
+  | { type: 'assessment-finished'; version: number; assessment: PairAssessment }
+  | { type: 'retry-assessment'; version: number; notice?: string }
+  | { type: 'set-confirmed'; checked: boolean }
+  | { type: 'set-reason'; value: string }
+  | ({ type: 'link-saved'; version: number } & Pair)
+  | { type: 'link-save-failed'; version: number; message: string }
+  | { type: 'link-save-started' }
 
-export const staleMessages: Record<StaleReason, string> = {
-  'site-id-changed':
-    'Номер изменился. Найдите запись на сайте заново, чтобы сохранить связь.',
-  'crm-changed':
-    'Клиент основной базы изменён. Найдите запись на сайте заново — прежняя запись уже не подходит.',
-  'crm-selection-open':
-    'Вы выбираете другого клиента основной базы. Найдите запись на сайте заново — прежняя запись уже не подходит.',
-}
-
-/**
- * Загруженная запись сайта становится недействительной: прежние данные не
- * должны молча использоваться для новой связи. Вместе с записью
- * обнуляется идентификатор запроса — запоздавший ответ больше не применим.
- */
-function invalidateSite(site: SiteLookupState, reason: StaleReason): SiteLookupState {
-  if (site.status === 'idle' && site.record === undefined && site.requestId === undefined) {
-    // Запись ещё не загружалась — сбрасывать нечего.
-    return site.stale ? { ...site, stale: reason } : site
+function invalidateAssessment(state: WorkflowState): WorkflowState {
+  return {
+    ...state,
+    version: state.version + 1,
+    assessment: undefined,
+    confirmed: false,
+    reason: '',
+    savedConfirmation: undefined,
+    saveError: undefined,
+    reassessmentNotice: undefined,
   }
-  return { status: 'idle', stale: reason, requestId: undefined }
 }
 
 export function workflowReducer(state: WorkflowState, action: WorkflowAction): WorkflowState {
   switch (action.type) {
+    case 'crm-search-started':
     case 'start-changing-crm':
-      return {
+      return invalidateAssessment({
         ...state,
-        choosingCrm: true,
-        site: invalidateSite(state.site, 'crm-selection-open'),
-      }
+        selected: undefined,
+        choosingCrm: action.type === 'start-changing-crm',
+      })
 
     case 'select-crm':
-      return {
-        ...state,
-        selected: action.client,
-        choosingCrm: false,
-        site: invalidateSite(state.site, 'crm-changed'),
-      }
+      return invalidateAssessment({ ...state, selected: action.client, choosingCrm: false })
 
     case 'change-site-id': {
-      const trimmed = action.value.trim()
-      // Номер изменился — прежний ответ (и текущий запрос) больше не подходят.
-      const site =
-        state.site.loadedForSiteId !== trimmed
-          ? invalidateSite(state.site, 'site-id-changed')
-          : state.site
-      return { ...state, siteIdInput: action.value, site }
+      const next = { ...state, siteIdInput: action.value }
+      if (state.siteIdInput.trim() === action.value.trim()) {
+        return next
+      }
+      // Первый ввод номера входит в обычный сценарий после выбора CRM.
+      const replacingSite = state.site.status !== 'idle' || state.site.numberChanged
+      return invalidateAssessment({
+        ...next,
+        site: replacingSite ? { status: 'idle', numberChanged: true } : state.site,
+      })
     }
 
     case 'site-lookup-started':
-      return { ...state, site: { status: 'loading', requestId: action.requestId } }
+      return invalidateAssessment({
+        ...state,
+        site: { status: 'loading', requestId: action.requestId, numberChanged: state.site.numberChanged },
+      })
 
     case 'site-lookup-succeeded':
-      // Ответ устаревшего запроса не должен восстанавливать актуальность пары.
-      if (state.site.requestId !== action.requestId) {
+      if (
+        state.site.requestId !== action.requestId ||
+        state.site.status !== 'loading' ||
+        state.siteIdInput.trim() !== action.siteId ||
+        !siteRecordMatches(action.siteId, action.record.id)
+      ) {
         return state
       }
       return {
         ...state,
-        site: {
-          status: 'loaded',
-          record: action.record,
-          loadedForCrmId: action.crmId,
-          loadedForSiteId: action.siteId,
-          requestId: action.requestId,
-        },
+        site: { status: 'loaded', record: action.record, requestedId: action.siteId },
       }
 
     case 'site-lookup-failed':
-      // Ошибка устаревшего запроса не должна заменять состояние нового поиска.
-      if (state.site.requestId !== action.requestId) {
+      if (state.site.requestId !== action.requestId || state.site.status !== 'loading') {
         return state
       }
       return {
@@ -157,90 +138,123 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
         site: {
           status: 'failed',
           errorMessage: action.message,
-          requestId: action.requestId,
+          numberChanged: state.site.numberChanged,
         },
       }
 
-    case 'link-saved':
+    case 'assessment-finished':
+      return state.version === action.version && !state.assessment && isPairCurrent(state)
+        ? { ...state, assessment: action.assessment }
+        : state
+
+    case 'retry-assessment':
+      return state.version === action.version && isPairCurrent(state) && !isPairAlreadySaved(state)
+        ? {
+            ...invalidateAssessment(state),
+            reason: state.reason,
+            saveError: state.saveError,
+            reassessmentNotice: action.notice,
+          }
+        : state
+
+    case 'set-confirmed':
+      return { ...state, confirmed: action.checked }
+
+    case 'set-reason':
+      return { ...state, reason: action.value }
+
+    case 'link-saved': {
+      const pair = { crmId: action.crmId, siteId: action.siteId }
+      const current = action.version === state.version
       return {
-        ...state,
-        savedPair: { crmId: action.crmId, siteId: action.siteId },
+        ...(current ? invalidateAssessment(state) : state),
+        savedPairs: [...state.savedPairs, pair],
+        savedConfirmation: current ? pair : state.savedConfirmation,
       }
+    }
+
+    case 'link-save-failed':
+      return state.version === action.version ? { ...state, saveError: action.message } : state
+
+    case 'link-save-started':
+      return { ...state, saveError: undefined }
   }
 }
 
-/** Пара актуальна: выбранный клиент и загруженная запись относятся друг к другу. */
+// SITE возвращает каноническую десятичную строку. BigInt сохраняет точность int64.
+export function siteRecordMatches(siteId: string, recordId: string): boolean {
+  return /^[+-]?\d+$/.test(siteId) && BigInt(siteId).toString() === recordId.trim()
+}
+
+export function currentSiteRecord(state: WorkflowState): SiteRecord | undefined {
+  return state.site.status === 'loaded' && state.site.requestedId === state.siteIdInput.trim()
+    ? state.site.record
+    : undefined
+}
+
 export function isPairCurrent(state: WorkflowState): boolean {
-  const { selected, site, siteIdInput } = state
-
-  if (!selected || selected.id.trim() === '') {
-    return false
-  }
-  if (state.choosingCrm) {
-    return false
-  }
-  if (site.status !== 'loaded' || !site.record) {
-    return false
-  }
-  if (site.loadedForCrmId !== selected.id) {
-    return false
-  }
-  if (site.loadedForSiteId !== siteIdInput.trim()) {
-    return false
-  }
-  // Запись должна быть той же, по номеру которой искали.
-  if (site.record.id.trim() !== site.loadedForSiteId) {
-    return false
-  }
-  return true
+  return Boolean(!state.choosingCrm && state.selected?.id.trim() && currentSiteRecord(state))
 }
 
-/** Пара уже сохранена — повторно сохранять её нельзя. */
 export function isPairAlreadySaved(state: WorkflowState): boolean {
-  const saved = state.savedPair
-  if (!saved) {
-    return false
-  }
-  const crmId = state.selected?.id?.trim() ?? ''
-  const siteId = state.site.record?.id?.trim() ?? ''
-  return saved.crmId === crmId && saved.siteId === siteId && crmId !== '' && siteId !== ''
+  const siteId = currentSiteRecord(state)?.id
+  const crmId = state.selected?.id.trim()
+  return state.savedPairs.some((pair) => pair.crmId === crmId && pair.siteId === siteId)
 }
 
-/** Сохранение доступно только для актуальной пары с обоими номерами. */
-export function canSave(state: WorkflowState): boolean {
-  if (!isPairCurrent(state)) {
-    return false
+export function confirmationExpiry(assessment: PairAssessment | undefined): number | undefined {
+  if (assessment?.status !== 'requires_confirmation' || !assessment.result.token?.trim()) {
+    return undefined
   }
-  const siteId = state.site.record?.id?.trim() ?? ''
-  if (siteId === '') {
-    return false
+  const expiresAt = assessment.result.expires_at ?? ''
+  // Backend передаёт RFC 3339. Date.parse также принимает неполные даты и нормализует некоторые несуществующие даты.
+  if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(expiresAt)) {
+    return undefined
   }
-  return !isPairAlreadySaved(state)
+  const calendarDate = expiresAt.slice(0, 10)
+  const date = new Date(calendarDate)
+  if (!Number.isFinite(date.getTime()) || !date.toISOString().startsWith(calendarDate)) {
+    return undefined
+  }
+  const expiry = Date.parse(expiresAt)
+  return Number.isFinite(expiry) ? expiry : undefined
 }
 
-/**
- * Подтверждение сохранения показывается только для той пары, которая сейчас
- * на экране и действительно сохранена.
- */
+// Таймер обновляет состояние формы. Перед отправкой дополнительно проверяем текущее время.
+export function saveRequest(state: WorkflowState, now?: number): CreateLinkRequest | undefined {
+  const crm_id = state.selected?.id.trim()
+  const site_id = currentSiteRecord(state)?.id
+  if (!crm_id || !site_id || !isPairCurrent(state) || isPairAlreadySaved(state)) {
+    return undefined
+  }
+  if (state.assessment?.status === 'ready') {
+    return { crm_id, site_id }
+  }
+  if (state.assessment?.status !== 'requires_confirmation' || !state.confirmed) {
+    return undefined
+  }
+  const expiry = confirmationExpiry(state.assessment)
+  const token = state.assessment.result.token
+  const reason = state.reason.trim()
+  if (
+    !token || expiry === undefined || (now !== undefined && now >= expiry) ||
+    !reason || Array.from(reason).length > 1000 || reason.includes('\0')
+  ) {
+    return undefined
+  }
+  return { crm_id, site_id, assessment_token: token, confirmed: true, reason }
+}
+
 export function savedPairMessage(state: WorkflowState): string | undefined {
-  const saved = state.savedPair
-  if (!saved) {
+  const pair = state.savedConfirmation
+  if (!pair) {
     return undefined
   }
-  if (!isPairCurrent(state)) {
-    return undefined
-  }
-  if (saved.crmId !== state.selected?.id?.trim()) {
-    return undefined
-  }
-  if (saved.siteId !== state.siteIdInput.trim()) {
-    return undefined
-  }
-  return `Готово. Связь сохранена: клиент основной базы № ${saved.crmId} и запись на сайте № ${saved.siteId}.`
+  return `Готово. Связь сохранена: клиент основной базы № ${pair.crmId} и запись на сайте № ${pair.siteId}.`
 }
 
-/** Причина, по которой запись сайта требует повторной проверки. */
 export function staleNotice(state: WorkflowState): string | undefined {
-  const reason = state.site.stale
-  return reason ? staleMessages[reason] : undefined
+  return state.site.status === 'idle' && state.site.numberChanged
+    ? 'Номер изменился. Найдите запись на сайте заново, чтобы сохранить связь.'
+    : undefined
 }

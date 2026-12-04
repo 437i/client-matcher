@@ -53,9 +53,7 @@ describe('последовательная клавиатурная навига
     await within(stepCard(/Найдите его запись на сайте/)).findByText('База сайта')
 
     // Шаги 3–4 и раздел сохранённых связей — дальше по порядку.
-    await user.tab()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Найти запись на сайте' }))
-
+    await screen.findByText(/Проверка пройдена/)
     await user.tab()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Сохранить связь' }))
 
@@ -91,9 +89,7 @@ describe('последовательная клавиатурная навига
 
     await within(stepCard(/Найдите его запись на сайте/)).findByText('База сайта')
 
-    await user.tab()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Найти запись на сайте' }))
-
+    await screen.findByText(/Проверка пройдена/)
     await user.tab()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Сохранить связь' }))
     await user.keyboard('{Enter}')

@@ -38,13 +38,8 @@ describe('messageForError', () => {
     expect(siteConflict).toContain('список сохранённых связей')
   })
 
-  it('различает несовпадение фамилии и даты рождения', () => {
-    const lastName = messageForError(new ApiError('last_name_mismatch', 422))
-    const birthday = messageForError(new ApiError('birthday_mismatch', 422))
-
-    expect(lastName).toContain('Фамилии')
-    expect(birthday).toContain('Даты рождения')
-    expect(lastName).not.toBe(birthday)
+  it('объясняет, как исправить некорректный номер', () => {
+    expect(messageForError(new ApiError('invalid_id', 400))).toBe('Введите номер записи цифрами.')
   })
 
   it('переводит известные коды в понятный текст', () => {
@@ -70,11 +65,9 @@ describe('messageForError', () => {
       'invalid_query',
       'query_empty',
       'invalid_body',
-      'id_empty',
+      'invalid_id',
       'crm_client_not_found',
       'site_client_not_found',
-      'last_name_mismatch',
-      'birthday_mismatch',
       'crm_already_linked',
       'site_already_linked',
       'invalid_source_client_data',

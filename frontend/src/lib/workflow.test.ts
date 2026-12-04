@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  canSave,
+  saveRequest,
+  siteRecordMatches,
+  currentSiteRecord,
   initialWorkflowState,
   isPairAlreadySaved,
   isPairCurrent,
@@ -22,11 +24,21 @@ function stateWithLoadedPair(): WorkflowState {
   state = workflowReducer(state, {
     type: 'site-lookup-succeeded',
     requestId: 1,
-    crmId: '1352',
     siteId: '3586',
     record: siteRecord,
   })
-  return state
+  return withReadyAssessment(state)
+}
+
+function withReadyAssessment(state: WorkflowState): WorkflowState {
+  return workflowReducer(state, {
+    type: 'assessment-finished', version: state.version,
+    assessment: { status: 'ready', result: { status: 'ready' } },
+  })
+}
+
+function canSave(state: WorkflowState): boolean {
+  return Boolean(saveRequest(state, 0))
 }
 
 describe('актуальность пары', () => {
@@ -36,33 +48,34 @@ describe('актуальность пары', () => {
     expect(canSave(state)).toBe(true)
   })
 
-  it('смена клиента основной базы делает запись сайта недействительной', () => {
-    const state = workflowReducer(stateWithLoadedPair(), { type: 'select-crm', client: clientC })
-
-    expect(isPairCurrent(state)).toBe(false)
+  it('сохраняет карточку сайта и сбрасывает оценку при смене клиента', () => {
+    const previous = stateWithLoadedPair()
+    const state = workflowReducer(previous, { type: 'select-crm', client: clientC })
+    expect(currentSiteRecord(state)).toEqual(siteRecord)
+    expect(isPairCurrent(state)).toBe(true)
     expect(canSave(state)).toBe(false)
-    expect(state.site.record).toBeUndefined()
-    expect(staleNotice(state)).toContain('Клиент основной базы изменён')
+    expect(state.version).toBeGreaterThan(previous.version)
   })
 
-  it('повторный выбор того же клиента тоже делает запись недействительной', () => {
+  it('повторный выбор того же клиента требует новой оценки', () => {
     const state = workflowReducer(stateWithLoadedPair(), { type: 'select-crm', client: clientA })
-
-    expect(isPairCurrent(state)).toBe(false)
+    expect(currentSiteRecord(state)).toEqual(siteRecord)
     expect(canSave(state)).toBe(false)
   })
 
-  it('возврат к выбору показывает, что запись нужно проверить заново', () => {
+  it('возврат к выбору сохраняет карточку сайта и сбрасывает выбранного клиента', () => {
     const state = workflowReducer(stateWithLoadedPair(), { type: 'start-changing-crm' })
-
-    expect(isPairCurrent(state)).toBe(false)
+    expect(state.selected).toBeUndefined()
+    expect(currentSiteRecord(state)).toEqual(siteRecord)
     expect(canSave(state)).toBe(false)
-    expect(staleNotice(state)).toContain('Вы выбираете другого клиента основной базы')
   })
 
-  it('изменение номера записи делает запись сайта недействительной', () => {
+  it('изменение номера сохраняет CRM и делает прежнюю запись сайта и оценку недействительными', () => {
     const state = workflowReducer(stateWithLoadedPair(), { type: 'change-site-id', value: '3587' })
 
+    expect(state.selected).toEqual(clientA)
+    expect(currentSiteRecord(state)).toBeUndefined()
+    expect(state.assessment).toBeUndefined()
     expect(isPairCurrent(state)).toBe(false)
     expect(canSave(state)).toBe(false)
     expect(staleNotice(state)).toContain('Номер изменился')
@@ -82,7 +95,6 @@ describe('актуальность пары', () => {
     state = workflowReducer(state, {
       type: 'site-lookup-succeeded',
       requestId: 1,
-      crmId: '1352',
       siteId: '3586',
       record: { id: '', shortName: 'Ваня' },
     })
@@ -98,7 +110,6 @@ describe('актуальность пары', () => {
     state = workflowReducer(state, {
       type: 'site-lookup-succeeded',
       requestId: 1,
-      crmId: '1352',
       siteId: '3586',
       record: { id: '9999', shortName: 'Ваня' },
     })
@@ -123,28 +134,30 @@ describe('актуальность пары', () => {
 })
 
 describe('устаревшие ответы поиска', () => {
-  it('успешный ответ старого запроса не восстанавливает актуальность пары', () => {
-    let state = workflowReducer(initialWorkflowState, { type: 'select-crm', client: clientA })
-    state = workflowReducer(state, { type: 'change-site-id', value: '3586' })
-    state = workflowReducer(state, { type: 'site-lookup-started', requestId: 1 })
-
-    // Пока идёт поиск, сотрудник меняет клиента, потом возвращается к первому.
+  it('новый CRM-поиск сохраняет SITE и отклоняет прежнюю оценку даже после выбора A → C → A', () => {
+    const first = stateWithLoadedPair()
+    let state = workflowReducer(first, { type: 'crm-search-started' })
+    expect(state.selected).toBeUndefined()
+    expect(currentSiteRecord(state)).toEqual(siteRecord)
+    expect(canSave(state)).toBe(false)
     state = workflowReducer(state, { type: 'select-crm', client: clientC })
     state = workflowReducer(state, { type: 'select-crm', client: clientA })
+    expect(workflowReducer(state, {
+      type: 'assessment-finished', version: first.version,
+      assessment: { status: 'ready', result: { status: 'ready' } },
+    })).toBe(state)
+    expect(canSave(state)).toBe(false)
+  })
 
-    // Приходит ответ первого поиска — он уже неактуален.
-    const afterStale = workflowReducer(state, {
-      type: 'site-lookup-succeeded',
-      requestId: 1,
-      crmId: '1352',
-      siteId: '3586',
-      record: siteRecord,
+  it('ответ актуального поиска SITE применим после смены CRM', () => {
+    let state = workflowReducer(initialWorkflowState, { type: 'change-site-id', value: siteRecord.id })
+    state = workflowReducer(state, { type: 'site-lookup-started', requestId: 1 })
+    state = workflowReducer(state, { type: 'select-crm', client: clientC })
+    state = workflowReducer(state, {
+      type: 'site-lookup-succeeded', requestId: 1, siteId: siteRecord.id, record: siteRecord,
     })
-
-    expect(afterStale).toBe(state)
-    expect(isPairCurrent(afterStale)).toBe(false)
-    expect(canSave(afterStale)).toBe(false)
-    expect(afterStale.site.record).toBeUndefined()
+    expect(isPairCurrent(state)).toBe(true)
+    expect(canSave(state)).toBe(false)
   })
 
   it('успешный ответ старого запроса не применяется после изменения номера', () => {
@@ -156,7 +169,6 @@ describe('устаревшие ответы поиска', () => {
     const afterStale = workflowReducer(state, {
       type: 'site-lookup-succeeded',
       requestId: 1,
-      crmId: '1352',
       siteId: '3586',
       record: siteRecord,
     })
@@ -175,7 +187,6 @@ describe('устаревшие ответы поиска', () => {
     state = workflowReducer(state, {
       type: 'site-lookup-succeeded',
       requestId: 2,
-      crmId: '1352',
       siteId: '3587',
       record: { id: '3587', shortName: 'Маша' },
     })
@@ -198,21 +209,33 @@ describe('устаревшие ответы поиска', () => {
     state = workflowReducer(state, {
       type: 'site-lookup-succeeded',
       requestId: 2,
-      crmId: '1352',
       siteId: '3587',
       record: { id: '3587', shortName: 'Маша' },
     })
 
     expect(state.site.status).toBe('loaded')
     expect(isPairCurrent(state)).toBe(true)
-    expect(canSave(state)).toBe(true)
+    expect(canSave(state)).toBe(false)
   })
 })
 
 describe('повторное сохранение той же пары', () => {
+  it('новый поиск скрывает прежнее подтверждение и сохраняет защиту от дубля', () => {
+    let state = stateWithLoadedPair()
+    state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: clientA.id, siteId: siteRecord.id })
+    state = workflowReducer(state, { type: 'crm-search-started' })
+    expect(savedPairMessage(state)).toBeUndefined()
+
+    state = workflowReducer(state, { type: 'select-crm', client: clientA })
+    expect(isPairCurrent(state)).toBe(true)
+    expect(savedPairMessage(state)).toBeUndefined()
+    expect(isPairAlreadySaved(state)).toBe(true)
+    expect(canSave(state)).toBe(false)
+  })
+
   it('после сохранения ту же пару сохранить повторно нельзя', () => {
     let state = stateWithLoadedPair()
-    state = workflowReducer(state, { type: 'link-saved', crmId: '1352', siteId: '3586' })
+    state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: '1352', siteId: '3586' })
 
     expect(isPairAlreadySaved(state)).toBe(true)
     expect(canSave(state)).toBe(false)
@@ -220,7 +243,7 @@ describe('повторное сохранение той же пары', () => {
 
   it('подтверждение показывается только для сохранённой пары', () => {
     let state = stateWithLoadedPair()
-    state = workflowReducer(state, { type: 'link-saved', crmId: '1352', siteId: '3586' })
+    state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: '1352', siteId: '3586' })
 
     expect(savedPairMessage(state)).toBe(
       'Готово. Связь сохранена: клиент основной базы № 1352 и запись на сайте № 3586.',
@@ -229,7 +252,7 @@ describe('повторное сохранение той же пары', () => {
 
   it('подтверждение исчезает, когда пара изменилась', () => {
     let state = stateWithLoadedPair()
-    state = workflowReducer(state, { type: 'link-saved', crmId: '1352', siteId: '3586' })
+    state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: '1352', siteId: '3586' })
     state = workflowReducer(state, { type: 'change-site-id', value: '3587' })
 
     expect(savedPairMessage(state)).toBeUndefined()
@@ -237,17 +260,43 @@ describe('повторное сохранение той же пары', () => {
 
   it('другая пара после сохранения первой сохраняется', () => {
     let state = stateWithLoadedPair()
-    state = workflowReducer(state, { type: 'link-saved', crmId: '1352', siteId: '3586' })
+    state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: '1352', siteId: '3586' })
     state = workflowReducer(state, { type: 'change-site-id', value: '3587' })
     state = workflowReducer(state, { type: 'site-lookup-started', requestId: 2 })
     state = workflowReducer(state, {
       type: 'site-lookup-succeeded',
       requestId: 2,
-      crmId: '1352',
       siteId: '3587',
       record: { id: '3587', shortName: 'Маша' },
     })
 
-    expect(canSave(state)).toBe(true)
+    state = workflowReducer(state, { type: 'select-crm', client: clientC })
+    expect(canSave(withReadyAssessment(state))).toBe(true)
+  })
+})
+
+
+describe('токен и причина подтверждения', () => {
+  it('отклоняет просроченный или отсутствующий токен и некорректную причину', () => {
+    const expiry = 300_000
+    const state: WorkflowState = {
+      ...stateWithLoadedPair(),
+      assessment: {
+        status: 'requires_confirmation',
+        result: { token: 'token', expires_at: new Date(expiry).toISOString() },
+      },
+      confirmed: true,
+      reason: 'Сверено',
+    }
+    expect(saveRequest(state, expiry - 1)).toMatchObject({ assessment_token: 'token' })
+    expect(saveRequest(state, expiry)).toBeUndefined()
+    expect(saveRequest({ ...state, assessment: { status: 'requires_confirmation', result: {} } }, 0)).toBeUndefined()
+    expect(saveRequest({ ...state, reason: ' ' }, 0)).toBeUndefined()
+    expect(saveRequest({ ...state, reason: 'я'.repeat(1001) }, 0)).toBeUndefined()
+  })
+
+  it('сверяет канонический номер сайта без потери точности int64', () => {
+    expect(siteRecordMatches('+009223372036854775806', '9223372036854775806')).toBe(true)
+    expect(siteRecordMatches('9223372036854775806', '9223372036854775807')).toBe(false)
   })
 })

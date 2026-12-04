@@ -9,7 +9,7 @@ import type { SelectedCrmClient } from '@/lib/workflow'
 export type CrmCandidate = {
   id?: string | undefined
   full_name?: string | undefined
-  birthday?: string | undefined
+  birthday?: string | null | undefined
   clinic?: string | undefined
 }
 

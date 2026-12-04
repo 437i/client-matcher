@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
+import { StrictMode } from 'react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
@@ -67,7 +68,7 @@ export function renderApp() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <App />
+      <StrictMode><App /></StrictMode>
     </QueryClientProvider>,
   )
 }
@@ -133,6 +134,11 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
       method: 'GET',
       path: '/api/v1/links',
       handler: () => jsonResponse([]),
+    },
+    {
+      method: 'POST',
+      path: '/api/v1/link-assessments',
+      handler: () => jsonResponse({ status: 'ready' }),
     },
     {
       method: 'POST',

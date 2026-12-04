@@ -22,8 +22,7 @@ type SiteLookupStepProps = {
   errorMessage?: string | undefined
   /** Сообщение о том, что запись нужно найти заново. */
   staleNotice?: string | undefined
-  /** Выбран ли клиент основной базы. */
-  hasSelectedCrm: boolean
+  canLookup: boolean
 }
 
 /**
@@ -39,7 +38,7 @@ export function SiteLookupStep({
   record,
   errorMessage,
   staleNotice,
-  hasSelectedCrm,
+  canLookup,
 }: SiteLookupStepProps) {
   const [validationMessage, setValidationMessage] = useState<string | undefined>(undefined)
   const inputId = useId()
@@ -97,10 +96,10 @@ export function SiteLookupStep({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={!hasSelectedCrm || isLoading || isSaving}>
+          <Button type="submit" disabled={!canLookup || Boolean(record) || isLoading || isSaving}>
             {isLoading ? 'Ищем запись…' : 'Найти запись на сайте'}
           </Button>
-          {!hasSelectedCrm ? (
+          {!canLookup ? (
             <p className="text-sm text-muted-foreground">
               Сначала выберите человека в основной базе — без этого найти запись на сайте нельзя.
             </p>
