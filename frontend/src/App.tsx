@@ -9,6 +9,8 @@ import {
 } from '@/api/client'
 import { ApiError, messageForError } from '@/api/errors'
 import { StepSection } from '@/components/StepSection'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { CrmCandidates, type CrmCandidate } from '@/features/crm-search/CrmCandidates'
 import { CrmSearchForm } from '@/features/crm-search/CrmSearchForm'
 import { LinkReviewStep } from '@/features/link-review/LinkReviewStep'
@@ -255,22 +257,24 @@ export default function App() {
     }
 
     savingRef.current = true
+    const pair = { crmId: request.crm_id, siteId: request.site_id }
     dispatch({ type: 'link-save-started' })
     createLink.mutate(request, {
       onSuccess: () => {
-        dispatch({ type: 'link-saved', version, crmId: request.crm_id, siteId: request.site_id })
+        dispatch({ type: 'link-saved', version, ...pair })
       },
       onError: (error) => {
+        const failure = { type: 'link-save-failed', version, ...pair, message: messageForError(error) } as const
         if (error instanceof ApiError && reassessmentCodes.has(error.code)) {
           dispatch({
-            type: 'retry-assessment', version,
-            notice: error.code === 'assessment_expired'
+            ...failure,
+            reassessmentNotice: error.code === 'assessment_expired'
               ? expiredNotice
               : 'Нужна новая проверка пары. Проверяем данные ещё раз.',
           })
           return
         }
-        dispatch({ type: 'link-save-failed', version, message: messageForError(error) })
+        dispatch(failure)
       },
       onSettled: () => {
         savingRef.current = false
@@ -308,6 +312,30 @@ export default function App() {
             onSearch={handleSearch}
           />
         </StepSection>
+
+        {state.previousSaveFailures.map(({ crmId, siteId }) => (
+          <div key={JSON.stringify([crmId, siteId])} className="flex flex-col items-start gap-2">
+            <Alert variant="destructive" className="border-destructive">
+              <AlertTitle>Не удалось сохранить ранее отправленную пару</AlertTitle>
+              <AlertDescription>
+                Клиент основной базы № {crmId} и запись на сайте № {siteId}.
+                Проверьте список сохранённых связей ниже. Если этой пары там нет,
+                повторите поиск и проверку пары перед сохранением.
+              </AlertDescription>
+            </Alert>
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={`Скрыть сообщение о паре № ${crmId} и № ${siteId}`}
+              onClick={() => {
+                dispatch({ type: 'dismiss-previous-save-failure', crmId, siteId })
+                searchInputRef.current?.focus()
+              }}
+            >
+              Скрыть сообщение
+            </Button>
+          </div>
+        ))}
 
         <StepSection step={2} title="Выберите клиента">
           <CrmCandidates

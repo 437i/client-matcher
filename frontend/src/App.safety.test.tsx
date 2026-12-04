@@ -309,11 +309,21 @@ describe('запоздавшие ответы поиска записи на с�
 })
 
 describe('защита после сохранения связи', () => {
-  it.each([201, 500])('ответ сохранения %i не возвращает состояние прежней пары после нового поиска', async (status) => {
+  const previousFailureTitle = 'Не удалось сохранить ранее отправленную пару'
+
+  it.each([
+    { status: 201, body: { crm_id: crmClientA.id, site_id: siteClientB.id } },
+    { status: 500, body: { code: 'internal_error' } },
+    { status: 409, body: { code: 'assessment_expired' } },
+  ])('ответ сохранения $status после нового поиска относится к прежней паре', async ({ status, body }) => {
     const user = userEvent.setup()
     const pending = deferred<Response>()
-    installFetchMock(baseRoutes([
+    let saved = false
+    const { calls } = installFetchMock(baseRoutes([
       { method: 'POST', path: '/api/v1/links', handler: () => pending.promise },
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse(saved ? [{
+        ...body, id: 'saved-link', created_at: '2026-11-12T16:50:46Z',
+      }] : []) },
     ]))
     renderApp()
 
@@ -328,11 +338,22 @@ describe('защита после сохранения связи', () => {
     const [candidate] = await screen.findAllByRole('button', { name: 'Выбрать этого клиента' })
     expect(candidate).toBeDisabled()
 
-    pending.resolve(jsonResponse(
-      status === 201 ? { crm_id: crmClientA.id, site_id: siteClientB.id } : { code: 'internal_error' },
-      status,
-    ))
+    saved = status === 201
+    pending.resolve(jsonResponse(body, status))
     await waitFor(() => expect(candidate).toBeEnabled())
+    if (status === 201) {
+      expect(screen.queryByText(previousFailureTitle)).not.toBeInTheDocument()
+      const links = within(await screen.findByRole('table'))
+      expect(links.getByText(crmClientA.id)).toBeInTheDocument()
+      expect(links.getByText(siteClientB.id)).toBeInTheDocument()
+    } else {
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(previousFailureTitle)
+      expect(alert).toHaveTextContent('Клиент основной базы № 1352 и запись на сайте № 3586.')
+      expect(alert).toHaveTextContent('Проверьте список сохранённых связей ниже.')
+      expect(alert).toHaveTextContent('Если этой пары там нет, повторите поиск и проверку пары перед сохранением.')
+      expect(calls.filter((call) => call.pathname === '/api/v1/link-assessments')).toHaveLength(1)
+    }
     await selectFirstCandidate(user)
     await user.click(screen.getByRole('button', { name: 'Найти запись на сайте' }))
     await waitForSiteRecord()
@@ -346,6 +367,96 @@ describe('защита после сохранения связи', () => {
     } else {
       await waitFor(() => expect(save).toBeEnabled())
     }
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(1)
+  })
+
+  it('показывает старый отказ отдельно, пока новая пара проходит проверку и сохраняется', async () => {
+    const user = userEvent.setup()
+    const previousSave = deferred<Response>()
+    const newAssessment = deferred<Response>()
+    const newPair = { crm_id: crmClientC.id, site_id: siteClientD.id }
+    let saves = 0
+    const { calls } = installFetchMock(baseRoutes([
+      { method: 'POST', path: '/api/v1/link-assessments', handler: () => saves === 3
+        ? newAssessment.promise : jsonResponse({ status: 'ready' }) },
+      { method: 'POST', path: '/api/v1/links', handler: () => {
+        saves++
+        if (saves === 1) return previousSave.promise
+        if (saves === 2) return jsonResponse({ code: 'site_already_linked' }, 409)
+        if (saves === 3) return jsonResponse({ code: 'assessment_stale' }, 409)
+        return jsonResponse(newPair, 201)
+      } },
+    ]))
+    renderApp()
+    await preparePair(user)
+    await user.click(screen.getByRole('button', { name: 'Сохранить связь' }))
+    await searchForCrm(user, 'Королёв')
+    const candidates = await screen.findAllByRole('button', { name: 'Выбрать этого клиента' })
+    previousSave.resolve(jsonResponse({ code: 'internal_error' }, 500))
+    const previousAlert = await screen.findByRole('alert')
+    expect(previousAlert).toHaveTextContent('Клиент основной базы № 1352 и запись на сайте № 3586.')
+
+    const candidate = candidates[1] as HTMLElement
+    await waitFor(() => expect(candidate).toBeEnabled())
+    await user.click(candidate)
+    await lookupSiteRecord(user, siteClientD.id)
+    await screen.findByText(/Проверка пройдена/)
+    const review = within(stepCard(/Проверьте данные и сохраните связь/))
+    const save = review.getByRole('button', { name: 'Сохранить связь' })
+    await user.click(save)
+    expect(await review.findByRole('alert')).toHaveTextContent('Эта запись на сайте уже связана с другим клиентом')
+    expect(previousAlert).toBeInTheDocument()
+    expect(screen.queryByText(/Готово. Связь сохранена/)).not.toBeInTheDocument()
+
+    await user.click(save)
+    await screen.findByText(/Нужна новая проверка пары/)
+    expect(save).toBeDisabled()
+    expect(previousAlert).toBeInTheDocument()
+    expect(saves).toBe(3)
+    newAssessment.resolve(jsonResponse({ status: 'ready' }))
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+    await review.findByText('Готово. Связь сохранена: клиент основной базы № 1354 и запись на сайте № 3587.')
+    expect(previousAlert).toBeInTheDocument()
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links').map((call) => call.body))
+      .toEqual([{ crm_id: crmClientA.id, site_id: siteClientB.id }, newPair, newPair, newPair])
+
+    const dismiss = screen.getByRole('button', { name: 'Скрыть сообщение о паре № 1352 и № 3586' })
+    dismiss.focus()
+    await user.keyboard('{Enter}')
+    expect(previousAlert).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Имя или фамилия клиента')).toHaveFocus()
+    expect(review.getByText(/Готово. Связь сохранена/)).toBeInTheDocument()
+  })
+
+  it('повторный запоздавший отказ той же пары виден один раз, а последующий успех снимает уведомление', async () => {
+    const user = userEvent.setup()
+    const first = deferred<Response>()
+    const second = deferred<Response>()
+    const outcomes = [first.promise, second.promise, jsonResponse({ crm_id: crmClientA.id, site_id: siteClientB.id }, 201)]
+    let saves = 0
+    installFetchMock(baseRoutes([
+      { method: 'POST', path: '/api/v1/links', handler: () => outcomes[saves++]! },
+    ]))
+    renderApp()
+    await preparePair(user)
+    for (const pending of [first, second]) {
+      await user.click(screen.getByRole('button', { name: 'Сохранить связь' }))
+      await user.click(screen.getByRole('button', { name: 'Найти клиента' }))
+      const [candidate] = await screen.findAllByRole('button', { name: 'Выбрать этого клиента' })
+      expect(candidate).toBeDisabled()
+      pending.resolve(jsonResponse({ code: 'internal_error' }, 500))
+      await waitFor(() => expect(candidate).toBeEnabled())
+      expect(screen.getAllByText(previousFailureTitle)).toHaveLength(1)
+      expect(screen.queryByText(/Готово. Связь сохранена/)).not.toBeInTheDocument()
+      await selectFirstCandidate(user)
+      await screen.findByText(/Проверка пройдена/)
+    }
+    expect(saves).toBe(2)
+    await user.click(screen.getByRole('button', { name: 'Сохранить связь' }))
+    await screen.findByText('Готово. Связь сохранена: клиент основной базы № 1352 и запись на сайте № 3586.')
+    expect(screen.queryByText(previousFailureTitle)).not.toBeInTheDocument()
+    expect(saves).toBe(3)
   })
 
   it('повторное сохранение той же пары не отправляет второй запрос', async () => {

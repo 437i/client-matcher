@@ -15,6 +15,11 @@ export type SiteRecord = {
 }
 
 type Pair = { crmId: string; siteId: string }
+
+function samePair(first: Pair, second: Pair): boolean {
+  return first.crmId === second.crmId && first.siteId === second.siteId
+}
+
 type SiteLookupState = {
   status: 'idle' | 'loading' | 'loaded' | 'failed'
   record?: SiteRecord
@@ -41,6 +46,7 @@ export type WorkflowState = {
   savedPairs: Pair[]
   savedConfirmation?: Pair | undefined
   saveError?: string | undefined
+  previousSaveFailures: Pair[]
   reassessmentNotice?: string | undefined
 }
 
@@ -52,6 +58,7 @@ export const initialWorkflowState: WorkflowState = {
   confirmed: false,
   reason: '',
   savedPairs: [],
+  previousSaveFailures: [],
 }
 
 export type WorkflowAction =
@@ -67,8 +74,9 @@ export type WorkflowAction =
   | { type: 'set-confirmed'; checked: boolean }
   | { type: 'set-reason'; value: string }
   | ({ type: 'link-saved'; version: number } & Pair)
-  | { type: 'link-save-failed'; version: number; message: string }
+  | ({ type: 'link-save-failed'; version: number; message: string; reassessmentNotice?: string } & Pair)
   | { type: 'link-save-started' }
+  | ({ type: 'dismiss-previous-save-failure' } & Pair)
 
 function invalidateAssessment(state: WorkflowState): WorkflowState {
   return {
@@ -170,11 +178,29 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
         ...(current ? invalidateAssessment(state) : state),
         savedPairs: [...state.savedPairs, pair],
         savedConfirmation: current ? pair : state.savedConfirmation,
+        previousSaveFailures: state.previousSaveFailures.filter((failure) => !samePair(failure, pair)),
       }
     }
 
-    case 'link-save-failed':
-      return state.version === action.version ? { ...state, saveError: action.message } : state
+    case 'link-save-failed': {
+      if (state.version === action.version) {
+        const { reassessmentNotice } = action
+        return reassessmentNotice
+          ? workflowReducer(state, { type: 'retry-assessment', version: action.version, notice: reassessmentNotice })
+          : { ...state, saveError: action.message }
+      }
+      if (state.previousSaveFailures.some((failure) => samePair(failure, action))) {
+        return state
+      }
+      const { crmId, siteId } = action
+      return { ...state, previousSaveFailures: [...state.previousSaveFailures, { crmId, siteId }] }
+    }
+
+    case 'dismiss-previous-save-failure':
+      return {
+        ...state,
+        previousSaveFailures: state.previousSaveFailures.filter((failure) => !samePair(failure, action)),
+      }
 
     case 'link-save-started':
       return { ...state, saveError: undefined }
