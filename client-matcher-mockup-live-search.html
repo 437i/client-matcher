@@ -6,119 +6,284 @@
 <link rel="icon" href="data:,">
 <title>Связи клиентов — макет</title>
 <style>
-:root{--ink:#333;--muted:#605957;--red:#ad3229;--pink:#faf2f0;--line:#e8deda;--green:#216144;--green-bg:#eaf5ed}
+:root{--ink:#253442;--muted:#4d5d6a;--accent:#275b79;--surface:#f2f6f8;--line:#d8e2e8;--control:#687f8d;--green:#216144;--green-bg:#eaf5ed}
+:root{--amber:#754300;--amber-bg:#ffedc8;--amber-strong:#ffe1a3;--amber-border:#a45e09;--blocked:#762c45;--blocked-bg:#f8e9ef}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:white;color:var(--ink);font:16px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
-main{max-width:1200px;margin:auto;padding:36px 28px 64px}
+main{max-width:1080px;margin:auto;padding:36px 28px 64px}
 h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.045em}h2{font-size:24px}h3{font-size:19px}
 .lead{margin:8px 0 28px;color:var(--muted)}
-.workspace{display:grid;grid-template-columns:minmax(265px,320px) minmax(0,1fr);gap:clamp(24px,5vw,64px);align-items:start}
-.search-panel{background:var(--pink);border-radius:16px;padding:24px}
-form,.manual,details{margin-top:20px}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:clamp(24px,4vw,48px);align-items:start;margin-top:32px}
+.search-panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,4vw,24px)}
+#siteForm label{font-size:20px}
+.site-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.site-controls input{width:min(100%,16rem)}
 label{display:block;font-weight:650;margin-bottom:6px}
-input,button{font:inherit;min-height:44px;border-radius:8px}
-input{width:100%;border:1px solid #9b8882;padding:9px 12px;background:white;color:var(--ink)}
-button{cursor:pointer;border:1px solid #9b8882;background:white;color:var(--ink);padding:8px 14px;font-weight:650}
-button:hover{background:var(--pink)}
-.primary{background:var(--red);color:white;border-color:var(--red)}
-.primary:hover{background:#8e281f}
-form button{margin-top:10px}
-:focus-visible{outline:3px solid #8a271f;outline-offset:3px}
+input,button{font:inherit;min-height:48px;border-radius:8px}
+input{width:100%;border:1px solid var(--control);padding:9px 12px;background:white;color:var(--ink)}
+button{cursor:pointer;border:1px solid var(--control);background:white;color:var(--ink);padding:8px 14px;font-weight:650}
+button:hover{background:var(--surface)}
+.primary{background:var(--accent);color:white;border-color:var(--accent)}
+.primary:hover{background:#1c465f}
+.primary:disabled{background:#e3ebef;color:#4d5d6a;border-color:#a3b1ba;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .hint,.meta{font-size:14px;color:var(--muted);margin:6px 0}
-summary{cursor:pointer;font-weight:650}
-.demo-buttons{display:grid;gap:8px;margin-top:8px}
+.notice{padding:12px 14px;background:var(--surface);border-radius:8px}
+#siteStatus:not(:empty),#crmStatus:not(:empty){margin-top:10px}
+#retryManual{margin-top:8px}
+summary{cursor:pointer;font-weight:650;padding:10px 0;min-height:44px}
+.demo{margin-top:24px;color:var(--muted)}
+.demo-buttons{display:flex;flex-wrap:wrap;gap:8px}
 .demo-buttons button{text-align:left;font-size:14px}
-.results section+section{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+.manual{margin-top:16px;border-top:1px solid var(--line)}
+.manual-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.manual input{max-width:32rem;flex:1 1 16rem;min-width:0}
+.success:not(:empty){margin-top:12px;padding:12px 14px;border:1px solid var(--green);border-radius:8px;color:var(--green);background:var(--green-bg);font-weight:650}
 .record,.candidate,.review{margin-top:10px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
-.record,.review{background:var(--pink)}
+.record,.review{background:var(--surface)}
+#candidates{list-style:none;padding:0;margin:0}
 .candidate{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
-.candidate.selected{border-color:var(--red)}
+.bitrix-link{display:inline-flex;align-items:center;min-height:32px;color:var(--accent);font-size:14px}
 .tags,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .tag{font-size:14px;padding:3px 8px;border-radius:6px}
 .good{color:var(--green);background:var(--green-bg)}
-.different{color:var(--red);background:var(--pink)}
+.different{color:var(--amber);background:var(--amber-bg);font-weight:650}
 .review p{margin-top:6px}
+.review ul{margin:6px 0;padding-inline-start:22px}
+.review .record{background:white}
+.review-form{margin-top:16px}
+.review-form fieldset{min-width:0;margin:0 0 14px;padding:0;border:0}
+.review-form legend{padding:0;font-weight:650}
+.check-label{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500;cursor:pointer}
+.check-label input{flex:none;width:20px;height:20px;min-height:0;margin:0;accent-color:var(--accent)}
+.review-form textarea{display:block;width:100%;min-height:80px;resize:vertical;padding:9px 12px;border:1px solid var(--control);border-radius:8px;color:var(--ink);font:inherit}
+.assessment-status{margin-top:14px;padding:10px 12px;border-inline-start:3px solid var(--control);background:white;border-radius:6px}
+.assessment-status.good{background:var(--green-bg);border-color:var(--green)}
+.assessment-status[data-status="requires_confirmation"]{color:var(--amber);background:var(--amber-strong);border-color:var(--amber-border);border-inline-start-width:5px}
+.assessment-status[data-status="blocked"]{color:var(--blocked);background:var(--blocked-bg);border-color:var(--blocked);border-inline-start-width:5px}
+#reasonError,#manualError{color:var(--blocked)}
+#manualError:not(:empty){margin-top:6px}
+.saved{margin-top:24px;border-top:1px solid var(--line)}
+.saved-list{list-style:none;margin:0;padding:0}
+.saved-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.saved-pair .record{margin-top:0}
+.saved-pair+.saved-pair{margin-top:12px}
+button:disabled{cursor:default}
+@media(width > 720px){
+  #candidates:not(:empty){
+    max-block-size:max(min(8rem,40dvh),calc(var(--candidate-space,50dvh) - 8px));
+    overflow-y:auto;
+    overscroll-behavior-y:contain;
+    padding:0 6px 6px;
+    margin-inline:-6px;
+    scrollbar-gutter:stable;
+  }
+}
+@media(min-width:1000px){
+  main{padding-block-start:12px}
+  .lead{margin-bottom:12px}
+  .search-panel{padding-block:12px}
+  .manual{margin-top:8px}
+  .manual label{margin-bottom:2px}
+  .manual .hint{margin-block:2px}
+  .workspace{margin-top:14px}
+  #crmStatus:not(:empty){margin-top:4px}
+  .candidate{margin-top:6px;padding-block:8px}
+  .candidate > div{display:grid;grid-template-columns:repeat(2,minmax(0,max-content));column-gap:16px}
+  .candidate h3,.candidate .tags,.candidate .bitrix-link{grid-column:1/-1}
+  .candidate .meta{margin:2px 0}
+  .candidate .tags{margin-top:4px}
+  .candidate .bitrix-link{justify-self:start}
+}
 @media(max-width:720px){.workspace{grid-template-columns:1fr}main{padding:24px 16px 40px}}
 @media(max-width:420px){.candidate{grid-template-columns:1fr}.candidate button{justify-self:start}}
+@media(max-width:540px){.saved-pair{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <main>
   <h1>Связи клиентов</h1>
   <p class="lead">Демонстрационный макет на тестовых данных.</p>
-  <div class="workspace">
-    <section class="search-panel" aria-labelledby="searchTitle">
-      <h2 id="searchTitle">Поиск</h2>
-      <form id="siteForm">
-        <label for="siteId">Номер записи на сайте</label>
-        <p class="hint" id="siteHint">Введите номер, полученный при добавлении клиента на сайт.</p>
-        <input id="siteId" inputmode="numeric" value="3586" aria-describedby="siteHint">
-        <button class="primary">Найти запись на сайте</button>
-      </form>
-      <div class="manual">
-        <label for="manualQuery">ФИО в CRM</label>
-        <input id="manualQuery" type="search" placeholder="Например, Иванов Сергей" aria-describedby="crmHint">
-        <p class="hint" id="crmHint">Введите имя, фамилию или часть ФИО.</p>
+  <search class="search-panel" aria-label="Поиск записи сайта">
+    <form id="siteForm" novalidate>
+      <label for="siteId">Номер записи на сайте (SITE ID)</label>
+      <p class="hint" id="siteHint">Введите номер, полученный при добавлении клиента на сайт. Кандидаты из Bitrix появятся автоматически.</p>
+      <div class="site-controls">
+        <input id="siteId" name="siteId" inputmode="numeric" enterkeyhint="search" autocomplete="off" required aria-describedby="siteHint siteStatus">
+        <button type="submit" class="primary">загрузить запись</button>
       </div>
-      <details>
-        <summary>Примеры для проверки</summary>
-        <div class="demo-buttons">
-          <button data-id="3586">3586 · Есть кандидаты</button>
-          <button data-id="2041">2041 · Ручной поиск</button>
-          <button data-id="7777">7777 · Автопоиск без результатов</button>
-          <button data-id="9999">9999 · Запись сайта отсутствует</button>
+      <div id="siteStatus" role="status"></div>
+    </form>
+    <div id="saveSuccess" class="success" role="status"></div>
+    <details id="manualSearch" class="manual" hidden>
+      <summary>Поиск вручную</summary>
+      <form id="manualForm">
+        <label for="manualQuery">ФИО, ID или ссылка на карточку Bitrix</label>
+        <p class="hint" id="crmHint">Введите часть ФИО. Для номера или полной ссылки нажмите «искать».</p>
+        <div class="manual-controls">
+          <input id="manualQuery" type="search" enterkeyhint="search" spellcheck="false" aria-describedby="crmHint">
+          <button type="submit">искать</button>
+          <button type="button" id="clearManual" hidden>Очистить поиск</button>
         </div>
-      </details>
+        <p id="manualError" role="status"></p>
+      </form>
+    </details>
+  </search>
+  <div class="workspace" id="workspace" hidden>
+    <section aria-labelledby="siteTitle">
+      <h2 id="siteTitle" tabindex="-1">Запись сайта</h2>
+      <div id="siteResult"></div>
     </section>
-    <div class="results">
-      <section aria-labelledby="siteTitle">
-        <h2 id="siteTitle">База сайта</h2>
-        <div id="siteResult" aria-live="polite"></div>
-      </section>
-      <section aria-labelledby="crmTitle">
-        <h2 id="crmTitle">Основная база (CRM)</h2>
-        <p id="crmStatus" class="hint" role="status"></p>
-        <div id="candidates"></div>
-        <div id="assessment"></div>
-      </section>
-    </div>
+    <section id="crmResults" aria-labelledby="crmTitle">
+      <div id="crmHeader">
+        <h2 id="crmTitle">Кандидаты из Bitrix</h2>
+        <p id="crmStatus" role="status"></p>
+        <button type="button" id="retryManual" hidden>Повторить поиск</button>
+      </div>
+      <ul id="candidates" role="list"></ul>
+    </section>
+    <div id="assessment" hidden></div>
   </div>
+  <details id="savedLinks" class="saved">
+    <summary>Сохранённые связи</summary>
+    <p class="hint">Демосвязи хранятся до перезагрузки страницы.</p>
+    <p id="savedEmpty">Список пока пуст. Здесь появятся связи, созданные в макете.</p>
+    <ul id="savedList" class="saved-list" role="list" hidden></ul>
+    <div class="actions">
+      <button type="button" id="exportLinks" disabled>Скачать CSV</button>
+      <button type="button" id="backToMatching">Вернуться к сопоставлению</button>
+    </div>
+  </details>
+  <details class="demo">
+    <summary>Примеры для проверки</summary>
+    <div class="demo-buttons">
+      <button type="button" data-id="3586">3586 · готовая пара, расхождения и блокировка</button>
+      <button type="button" data-id="2041">2041 · ручной поиск</button>
+      <button type="button" data-id="7777">7777 · автоматический поиск без результатов</button>
+      <button type="button" data-id="9999">9999 · запись сайта отсутствует</button>
+      <button type="button" data-id="8888">8888 · у записи сайта нет имени</button>
+      <button type="button" data-id="3586" data-scenario="site_error">Сбой загрузки записи сайта</button>
+      <button type="button" data-id="3586" data-scenario="crm_error">Сбой автоматического поиска Bitrix</button>
+      <button type="button" data-id="3586" data-scenario="manual_empty">Ручной поиск без результатов</button>
+      <button type="button" data-id="3586" data-scenario="manual_error">Сбой ручного поиска Bitrix</button>
+      <button type="button" data-id="3586" data-scenario="save_error">Сбой сохранения</button>
+      <button type="button" data-id="3586" data-scenario="save_conflict">Конфликт при сохранении</button>
+      <button type="button" data-id="3586" data-scenario="stale_confirmation">Данные изменились · нужно подтверждение</button>
+      <button type="button" data-id="3586" data-scenario="stale_ready">Данные изменились · пару можно сохранить</button>
+      <button type="button" data-id="3586" data-scenario="stale_blocked">Данные изменились · сохранение заблокировано</button>
+      <button type="button" data-id="3586" data-scenario="stale_error">Данные изменились · сбой повторной оценки</button>
+      <button type="button" data-id="3586" data-scenario="expired">Срок оценки истёк при сохранении</button>
+    </div>
+  </details>
 </main>
 <script>
 const demo = {
   "3586": {
-    name:"Иванов Сергей Петрович", birthday:"14.03.1982", clinic:"Городская клиническая больница № 1", kind:"auto",
+    name:"Иванов Сергей Петрович", birthday:"14.03.1982",
     candidates:[
-      {id:"crm-10482",name:"Иванов Сергей Петрович",birth:"14.03.1982",clinic:"Клиника «Север»",tags:["Совпадение ФИО","Дата рождения совпадает"]},
-      {id:"crm-08317",name:"Иванов Сергей Александрович",birth:"14.03.1982",clinic:"Медицинский центр № 4",tags:["Отчество отличается","Дата рождения совпадает"]},
-      {id:"crm-10904",name:"Иванов Сергей Петрович",birth:"21.11.1981",clinic:"Клиника «Здоровье»",tags:["Совпадение ФИО","Дата рождения отличается"]}
+      {id:"900010482",name:"Иванов Сергей Петрович",birth:"14.03.1982",tags:["совпадение ФИО","дата рождения совпадает"]},
+      {id:"900008317",name:"Иванов Сергей Александрович",birth:"14.03.1982",tags:["отчество отличается","дата рождения совпадает"]},
+      {id:"900010904",name:"Иванов Сергей Петрович",birth:"21.11.1981",tags:["совпадение ФИО","дата рождения отличается"]},
+      {id:"900010485",name:"Иванов Сергей Петрович",birth:"14.03.1982",tags:["совпадение ФИО","дата рождения совпадает"]}
     ]
   },
   "2041": {
-    name:"Сергей Иванов",birthday:"08.07.1976",clinic:"Поликлиника № 8",kind:"manual",candidates:[]
+    name:"Сергей Иванов",birthday:"08.07.1976",candidates:[]
   },
   "7777": {
-    name:"Мария Александровна Кузнецова",birthday:"29.09.1990",clinic:"Центр семейной медицины",kind:"empty",candidates:[]
+    name:"Мария Александровна Кузнецова",birthday:"29.09.1990",candidates:[]
+  },
+  "8888": {
+    name:"",birthday:"29.09.1990",search_status:"not_performed",candidates:[]
   }
 };
 const manualCandidates = {
   "2041": [
-    {id:"crm-07125",name:"Иванов Сергей Викторович",birth:"08.07.1976",clinic:"Городская поликлиника",tags:["Совпадение по имени","Дата рождения совпадает"]},
-    {id:"crm-07126",name:"Сергей Иванов",birth:"17.02.1978",clinic:"Медицинский центр «Вита»",tags:["Совпадение по имени","Дата рождения отличается"]}
+    {id:"900007125",name:"Иванов Сергей Викторович",birth:"08.07.1976",tags:["совпадение по имени","дата рождения совпадает"]},
+    {id:"900007126",name:"Сергей Иванов",birth:"17.02.1978",tags:["совпадение по имени","дата рождения отличается"]}
   ],
   "7777": [
-    {id:"crm-09113",name:"Кузнецова Мария Александровна",birth:"29.09.1990",clinic:"Клиника «Медлайн»",tags:["Совпадение ФИО","Дата рождения совпадает"]}
+    {id:"900009113",name:"Кузнецова Мария Александровна",birth:"29.09.1990",tags:["совпадение ФИО","дата рождения совпадает"]}
   ],
 };
+const siteForm = document.getElementById("siteForm");
+const siteSubmit = siteForm.querySelector('button[type="submit"]');
 const siteField = document.getElementById("siteId");
+const manualForm = document.getElementById("manualForm");
 const queryField = document.getElementById("manualQuery");
+const manualError = document.getElementById("manualError");
+const workspace = document.getElementById("workspace");
+const manualSearch = document.getElementById("manualSearch");
+const siteStatus = document.getElementById("siteStatus");
+const saveSuccess = document.getElementById("saveSuccess");
 const siteResult = document.getElementById("siteResult");
 const crmStatus = document.getElementById("crmStatus");
+const retryManual = document.getElementById("retryManual");
+const clearManual = document.getElementById("clearManual");
+const crmResults = document.getElementById("crmResults");
 const candidates = document.getElementById("candidates");
 const assessment = document.getElementById("assessment");
+const savedLinks = document.getElementById("savedLinks");
+const savedList = document.getElementById("savedList");
+const savedEmpty = document.getElementById("savedEmpty");
+const exportLinks = document.getElementById("exportLinks");
+const links = [];
 const records = [...demo["3586"].candidates, ...Object.values(manualCandidates).flat()];
+const bitrixCardBase = "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/";
+const demoAssessments = {
+  "3586": {
+    "900010482": {status:"ready"},
+    "900008317": {status:"requires_confirmation", crm_name_conflicts:[{field:"patronymic", code:"crm_title_uf_role_uncertain"}]},
+    "900010485": {status:"requires_confirmation", crm_name_conflicts:[{field:"first_name", code:"crm_title_uf_conflict"}]}
+  },
+  "2041": {
+    "900007125": {status:"ready"},
+    "900007126": {status:"requires_confirmation", checks:[{field:"birthday", code:"mismatch"}]}
+  },
+  "7777": {"900009113": {status:"ready"}}
+};
+const linkedDemoCrmId = "900010904";
+const assessmentHeadings = {
+  ready:"Связь можно сохранить",
+  requires_confirmation:"Требуется подтверждение",
+  blocked:"Связь сохранить нельзя",
+  assessment_error:"Не удалось повторно оценить пару"
+};
+const fieldLabels = {last_name:"фамилия", first_name:"имя", patronymic:"отчество", birthday:"дата рождения"};
+const discrepancyMessages = {
+  crm_title_uf_conflict:"в карточке Bitrix указаны разные значения. Сверьте данные в карточке.",
+  crm_title_uf_role_uncertain:"по данным карточки Bitrix неясно, какая часть ФИО относится к этому полю. Сверьте данные в карточке.",
+  mismatch:"значения в записи сайта и в Bitrix различаются."
+};
+const blockedMessages = {
+  crm_already_linked:"Эта запись Bitrix уже связана с другой записью сайта. Выберите другого кандидата.",
+  site_already_linked:"Эта запись сайта уже связана с записью Bitrix. Выберите другую запись сайта.",
+  pair_already_linked:"Эта пара уже есть в списке сохранённых связей."
+};
 let siteId = "";
+let siteLoading = false;
+let showingAutomatic = false;
 let searchTimer;
+let assessmentTimer;
+let scenario = "";
+let searchFailureShown = false;
+let saveFailureShown = false;
+const refreshedPairs = new Map();
+
+function sizeCandidateList() {
+  if (workspace.hidden || crmResults.hidden) return;
+  const listTop = candidates.getBoundingClientRect().top + window.scrollY;
+  candidates.style.setProperty("--candidate-space", `${window.innerHeight - listTop}px`);
+  const scrollable = getComputedStyle(candidates).overflowY === "auto" && candidates.scrollHeight > candidates.clientHeight;
+  if (scrollable) candidates.tabIndex = 0;
+  else candidates.removeAttribute("tabindex");
+}
+
+const candidateLayout = new ResizeObserver(sizeCandidateList);
+candidateLayout.observe(document.querySelector(".search-panel"));
+candidateLayout.observe(document.getElementById("crmHeader"));
+window.addEventListener("resize", sizeCandidateList);
 
 function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
@@ -135,126 +300,449 @@ function nameKey(value) {
 function comparisonTags(site, record) {
   const sample = [...site.candidates, ...(manualCandidates[siteId] ?? [])].find(candidate => candidate.id === record.id);
   if (sample) return sample.tags;
-  return [nameKey(site.name) === nameKey(record.name) ? "ФИО совпадает" : "ФИО отличается",
-    site.birthday === record.birth ? "Дата рождения совпадает" : "Дата рождения отличается"];
+  return [nameKey(site.name) === nameKey(record.name) ? "совпадение ФИО" : "отличается ФИО",
+    site.birthday === record.birth ? "дата рождения совпадает" : "дата рождения отличается"];
 }
 
-function showCandidates(matches, message) {
+function recordDetails(record) {
+  return `<h3>${escapeHTML(record.name)}</h3>
+    <p class="meta">Дата рождения: ${escapeHTML(record.birth)}</p>
+    <p class="meta">Номер записи: ${escapeHTML(record.id)}</p>`;
+}
+
+function renderSavedLinks() {
+  savedEmpty.hidden = links.length > 0;
+  savedList.hidden = links.length === 0;
+  exportLinks.disabled = links.length === 0;
+  savedList.innerHTML = links.map(({site, crm}) => `<li class="saved-pair">
+    <div class="record"><p class="meta">Запись сайта</p>${recordDetails(site)}</div>
+    <div class="record"><p class="meta">Запись Bitrix</p>${recordDetails(crm)}${bitrixLink(crm)}</div>
+  </li>`).join("");
+}
+
+exportLinks.addEventListener("click", () => {
+  if (!links.length) return;
+  const headings = ["ID сайта", "ФИО на сайте", "Дата рождения на сайте", "ID Bitrix", "ФИО в Bitrix", "Дата рождения в Bitrix"];
+  const rows = links.map(({site, crm}) => [site.id, site.name, site.birth, crm.id, crm.name, crm.birth]);
+  const csv = [headings, ...rows].map(row => row.map(value => `"${value.replaceAll('"', '""')}"`).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv, "\r\n"], {type:"text/csv;charset=utf-8"}));
+  const download = document.createElement("a");
+  download.href = url;
+  download.download = "client-matcher-demo.csv";
+  document.body.append(download);
+  download.click();
+  download.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+document.getElementById("backToMatching").onclick = () => {
+  savedLinks.open = false;
+  const destination = document.getElementById("reviewTitle") ?? siteField;
+  destination.focus();
+};
+
+function bitrixLink(record) {
+  return `<a class="bitrix-link" href="${bitrixCardBase}${encodeURIComponent(record.id)}/" target="_blank" rel="noopener noreferrer"
+    aria-label="Карточка в Bitrix № ${escapeHTML(record.id)} (новая вкладка)">Карточка в Bitrix</a>`;
+}
+
+function showCandidates(matches, message, emptyResult = false) {
   const site = demo[siteId];
-  assessment.replaceChildren();
+  showingAutomatic = false;
+  clearSelection();
+  retryManual.hidden = true;
   crmStatus.textContent = message;
+  crmStatus.classList.toggle("notice", emptyResult);
   candidates.innerHTML = matches.map(record => {
     const tags = site ? comparisonTags(site, record).map(tag => {
       const tone = tag.includes("отличается") ? "different" : "good";
       return `<span class="tag ${tone}">${escapeHTML(tag)}</span>`;
     }).join("") : "";
-    return `<article class="candidate">
-      <div><h3>${escapeHTML(record.name)}</h3>
-        <p class="meta">Дата рождения: ${escapeHTML(record.birth)} · ${escapeHTML(record.clinic)}</p>
-        <p class="meta">Номер записи: ${escapeHTML(record.id)}</p>
+    return `<li class="candidate">
+      <div>${recordDetails(record)}
         ${tags ? `<div class="tags">${tags}</div>` : ""}
+        ${bitrixLink(record)}
       </div>
-      ${site ? `<button aria-label="Выбрать: ${escapeHTML(record.name)}, ${escapeHTML(record.birth)}">Выбрать</button>` : ""}
-    </article>`;
+      <button type="button" aria-label="выбрать: ${escapeHTML(record.name)}, ${escapeHTML(record.birth)}, № ${escapeHTML(record.id)}">выбрать</button>
+    </li>`;
   }).join("");
   candidates.querySelectorAll("button").forEach((button, index) => {
-    button.onclick = () => selectCandidate(button, site, matches[index]);
+    button.onclick = () => selectCandidate(button, matches[index]);
   });
+  candidates.scrollTop = 0;
+  sizeCandidateList();
 }
 
 function clearSelection() {
-  const selected = candidates.querySelector(".selected");
-  if (selected) {
-    selected.classList.remove("selected");
-    const button = selected.querySelector("button");
-    button.textContent = "Выбрать";
-    button.removeAttribute("aria-current");
-  }
+  clearTimeout(assessmentTimer);
+  assessment.hidden = true;
   assessment.replaceChildren();
+  crmResults.hidden = false;
 }
 
-function selectCandidate(button, site, record) {
-  clearSelection();
-  button.closest(".candidate").classList.add("selected");
-  button.textContent = "Выбран";
-  button.setAttribute("aria-current", "true");
-  assessment.innerHTML = `<section class="review" aria-labelledby="reviewTitle">
-    <h3 id="reviewTitle" tabindex="-1">Проверка выбранной пары</h3>
-    <p><strong>База сайта</strong> · ${escapeHTML(site.name)} · ${escapeHTML(site.birthday)} · № ${escapeHTML(siteId)}</p>
-    <p><strong>Основная база (CRM)</strong> · ${escapeHTML(record.name)} · ${escapeHTML(record.birth)} · № ${escapeHTML(record.id)}</p>
-    <div class="actions"><button id="confirm" class="primary">Подтвердить связь (демо)</button><button id="cancel">Снять выбор</button></div>
-    <p id="confirmation" role="status"></p>
-  </section>`;
-  document.getElementById("reviewTitle").focus();
-  const confirm = document.getElementById("confirm");
-  confirm.onclick = () => {
-    document.getElementById("confirmation").textContent = `В макете подтверждена связь № ${siteId} и № ${record.id}.`;
-    confirm.disabled = true;
+function demoAssessment(record) {
+  if (record.id === linkedDemoCrmId) {
+    return {status:"blocked", blocked_reasons:["crm_already_linked"]};
+  }
+  // Остальные сочетания демозаписей имеют разные даты рождения.
+  return demoAssessments[siteId]?.[record.id] ?? {
+    status:"requires_confirmation", checks:[{field:"birthday", code:"mismatch"}]
   };
+}
+
+function savedConflict(crmId) {
+  const siteLink = links.find(link => link.site.id === siteId);
+  if (siteLink) return siteLink.crm.id === crmId ? "pair_already_linked" : "site_already_linked";
+  if (links.some(link => link.crm.id === crmId)) return "crm_already_linked";
+}
+
+function selectCandidate(button, record, saveMessage = "") {
+  clearTimeout(searchTimer);
+  const refreshed = refreshedPairs.get(record.id);
+  record = refreshed?.record ?? record;
+  const conflict = savedConflict(record.id);
+  const result = conflict ? {status:"blocked", blocked_reasons:[conflict]} : refreshed?.result ?? demoAssessment(record);
+  const {status, checks = [], crm_name_conflicts = [], blocked_reasons = []} = result;
+  const needsConfirmation = status === "requires_confirmation";
+  const explanations = blocked_reasons.map(code => blockedMessages[code]);
+  for (const {field, code} of [...checks, ...crm_name_conflicts]) {
+    explanations.push(`${fieldLabels[field]} — ${discrepancyMessages[code]}`);
+  }
+
+  crmResults.hidden = true;
+  assessment.hidden = false;
+  assessment.innerHTML = `<section class="review" aria-labelledby="reviewTitle">
+    <h2 id="reviewTitle" tabindex="-1" aria-describedby="assessmentStatus saveStatus">Проверка выбранной пары</h2>
+    <div class="record">
+      <p class="meta">Выбранная запись Bitrix</p>
+      ${recordDetails(record)}
+      ${bitrixLink(record)}
+    </div>
+    <div id="assessmentStatus" class="assessment-status${status === "ready" ? " good" : ""}" data-status="${status}">
+      <h3>${assessmentHeadings[status]}</h3>
+      ${status === "ready" ? "<p>существенных расхождений в данных пары нет.</p>" : ""}
+      ${explanations.length ? `<ul>${explanations.map(message => `<li>${escapeHTML(message)}</li>`).join("")}</ul>` : ""}
+    </div>
+    <p id="saveStatus" role="status">${escapeHTML(saveMessage)}</p>
+    <form class="review-form">
+      ${needsConfirmation ? `<fieldset>
+        <legend>Подтверждение выбора</legend>
+        <label class="check-label"><input id="confirmed" type="checkbox" required>Я сверил(а) записи и подтверждаю выбор</label>
+        <label for="reason">Причина подтверждения (необязательно)</label>
+        <p class="hint" id="reasonHint">При желании поясните, почему вы связываете эти записи. До 1000 символов.</p>
+        <textarea id="reason" rows="2" aria-describedby="reasonHint reasonError"></textarea>
+        <p id="reasonError" role="status"></p>
+      </fieldset>` : ""}
+      <div class="actions">
+        <button type="submit" id="save" class="primary" ${status === "ready" ? "" : "disabled"}>Сохранить связь (демо)</button>
+        ${status === "assessment_error" ? '<button type="button" id="retryAssessment">Повторить оценку</button>' : ""}
+        <button type="button" id="cancel">Изменить выбор</button>
+      </div>
+    </form>
+  </section>`;
+  const reviewTitle = document.getElementById("reviewTitle");
+  const saveStatus = document.getElementById("saveStatus");
+  reviewTitle.focus();
+  const form = assessment.querySelector("form");
+  const save = document.getElementById("save");
+  const confirmed = document.getElementById("confirmed");
+  const reason = document.getElementById("reason");
+  const reasonError = document.getElementById("reasonError");
+  const retryAssessment = document.getElementById("retryAssessment");
+  let rechecking = false;
+  function reasonTooLong() {
+    return [...reason.value.trim()].length > 1000;
+  }
+  function canSave() {
+    return !rechecking && (status === "ready" || (needsConfirmation && confirmed.checked && !reasonTooLong()));
+  }
+  form.addEventListener("input", () => {
+    save.disabled = !canSave();
+    if (!reason) return;
+    const tooLong = reasonTooLong();
+    reasonError.textContent = tooLong ? "Сократите причину до 1000 символов." : "";
+    reason.setAttribute("aria-invalid", String(tooLong));
+  });
+  function showRechecking() {
+    rechecking = true;
+    save.disabled = true;
+    form.querySelector("fieldset")?.remove();
+    const statusBox = document.getElementById("assessmentStatus");
+    statusBox.dataset.status = "rechecking";
+    statusBox.classList.remove("good");
+    statusBox.innerHTML = "<h3>Проверяем пару заново</h3>";
+    if (retryAssessment) retryAssessment.hidden = true;
+    reviewTitle.focus();
+  }
+  if (retryAssessment) {
+    retryAssessment.onclick = () => {
+      showRechecking();
+      assessmentTimer = setTimeout(() => {
+        refreshedPairs.set(record.id, refreshed.retry);
+        selectCandidate(button, record, saveStatus.textContent);
+      }, 900);
+    };
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!canSave()) return;
+    if (savedConflict(record.id)) {
+      selectCandidate(button, record, "Эта попытка не создала новую связь.");
+      return;
+    }
+    if (!saveFailureShown && scenario === "save_error") {
+      saveFailureShown = true;
+      saveStatus.textContent = "Не удалось сохранить связь. Связь не создана. Попробуйте сохранить ещё раз.";
+      return;
+    }
+    if (!saveFailureShown && scenario === "save_conflict") {
+      saveFailureShown = true;
+      refreshedPairs.set(record.id, {record, result:{status:"blocked", blocked_reasons:["crm_already_linked"]}});
+      selectCandidate(button, record, "Связь для выбранной пары не создана.");
+      return;
+    }
+    if (!saveFailureShown && (scenario.startsWith("stale_") || scenario === "expired")) {
+      saveFailureShown = true;
+      saveStatus.textContent = scenario === "expired" ? "Срок оценки истёк. Связь не создана." :
+        "Данные изменились после оценки. Связь не создана.";
+      showRechecking();
+      refreshAssessment(button, record, result, saveStatus.textContent);
+      return;
+    }
+    const site = demo[siteId];
+    links.push({site:{id:siteId, name:site.name, birth:site.birthday}, crm:{id:record.id, name:record.name, birth:record.birth}});
+    renderSavedLinks();
+    const savedSiteId = siteId;
+    siteField.value = "";
+    resetSiteSearch();
+    savedLinks.open = false;
+    siteField.focus();
+    saveSuccess.textContent = `Связь создана: запись сайта № ${savedSiteId} и запись Bitrix № ${record.id}. Она доступна в разделе «Сохранённые связи».`;
+  });
   document.getElementById("cancel").onclick = () => {
     clearSelection();
+    sizeCandidateList();
     button.focus();
   };
 }
 
-function updateCRM() {
+function refreshAssessment(button, record, previous, message) {
+  let freshRecord = record;
+  let freshResult = previous;
+  if (scenario === "stale_confirmation" || scenario === "stale_error") {
+    freshRecord = {...record, birth:"15.03.1982"};
+    freshResult = {...previous, status:"requires_confirmation", checks:[{field:"birthday", code:"mismatch"}]};
+  } else if (scenario === "stale_ready") {
+    freshRecord = {...record, name:demo[siteId].name, birth:demo[siteId].birthday};
+    freshResult = {status:"ready"};
+  } else if (scenario === "stale_blocked") {
+    freshResult = {status:"blocked", blocked_reasons:["crm_already_linked"]};
+  }
+  const fresh = {record:freshRecord, result:freshResult};
+  refreshedPairs.set(record.id, scenario === "stale_error" ?
+    {record, result:{status:"assessment_error"}, retry:fresh} : fresh);
+  assessmentTimer = setTimeout(() => selectCandidate(button, record, message), 900);
+}
+
+function setManualError(message = "") {
+  queryField.setAttribute("aria-invalid", String(Boolean(message)));
+  queryField.setAttribute("aria-describedby", message ? "crmHint manualError" : "crmHint");
+  manualError.textContent = message;
+}
+
+function showAutomaticCandidates() {
   const site = demo[siteId];
-  const query = normalize(queryField.value);
-  if (!query) {
-    const automatic = site?.candidates ?? [];
-    const message = automatic.length ? `Автоматический поиск. Найдено: ${automatic.length}.` :
-      site?.kind === "empty" ? "Автоматический поиск ничего не нашёл. Попробуйте поиск по ФИО." :
-      "Введите ФИО или его часть в поле поиска CRM.";
-    showCandidates(automatic, message);
+  if (!site || showingAutomatic) return;
+  const automatic = site.candidates;
+  const message = automatic.length ? `Найдено автоматически: ${automatic.length}.` :
+    site.search_status === "not_performed" ? "Автоматический поиск не выполнялся. У записи сайта нет имени для поиска. Попробуйте поиск вручную." :
+      "Автоматический поиск завершён. Кандидаты не найдены. Попробуйте поиск вручную.";
+  showCandidates(automatic, message, automatic.length === 0);
+  showingAutomatic = true;
+}
+
+function manualMode(query) {
+  if (/^[a-z][a-z0-9+.-]*:|[/\\]|^(?:www\.|bitrix\.podari-zhizn\.ru\b)/i.test(query)) return "url";
+  return /^[+-]?\d+$/.test(query) ? "id" : "name";
+}
+
+function searchCRM(query, mode) {
+  const searchById = mode !== "name";
+  let cardId = query;
+  if (mode === "url") {
+    cardId = query.startsWith(bitrixCardBase) && query.endsWith("/") ? query.slice(bitrixCardBase.length, -1) : "";
+  }
+  if (searchById && (!/^[1-9][0-9]{0,18}$/.test(cardId) || BigInt(cardId) > 9223372036854775807n)) {
+    setManualError(mode === "url" ? "Неверная ссылка на карточку Bitrix. Скопируйте полный адрес карточки или введите её номер." :
+      "Введите положительный номер записи Bitrix цифрами, без знака и нулей в начале.");
+    queryField.focus();
     return;
   }
-  const terms = query.split(/\s+/);
+  if (scenario === "manual_error" && !searchFailureShown) {
+    searchFailureShown = true;
+    showCandidates([], "Не удалось выполнить поиск в Bitrix. Повторите поиск с тем же запросом или очистите поле.", true);
+    retryManual.hidden = false;
+    return;
+  }
+  const terms = searchById ? [] : normalize(query).split(/\s+/);
   const matches = records.filter(record => {
+    if (searchById) return record.id === cardId;
     const name = normalize(record.name);
     return terms.every(term => name.includes(term));
   });
-  showCandidates(matches, matches.length ? `Ручной поиск. Найдено: ${matches.length}.` :
-    "Ничего не найдено. Проверьте написание или попробуйте часть имени.");
+  showCandidates(matches, matches.length ? `Найдено вручную: ${matches.length}.` :
+    "В Bitrix ничего не найдено. Проверьте ФИО, номер или ссылку.", matches.length === 0);
 }
 
-function loadSite() {
+async function loadSite() {
+  if (siteLoading) return;
   clearTimeout(searchTimer);
+  searchTimer = undefined;
+  saveSuccess.textContent = "";
   const id = siteField.value.trim();
   const valid = /^\d+$/.test(id);
-  const site = valid ? demo[id] : undefined;
-  siteId = site ? id : "";
+  siteId = "";
+  queryField.value = "";
+  setManualError();
+  clearManual.hidden = true;
+  manualSearch.open = false;
+  manualSearch.hidden = true;
+  workspace.hidden = true;
+  siteResult.replaceChildren();
+  showCandidates([], "");
   siteField.setAttribute("aria-invalid", String(!valid));
-  siteResult.innerHTML = site ? `<div class="record"><h3>${escapeHTML(site.name)}</h3>
-    <p class="meta">Дата рождения: ${escapeHTML(site.birthday)} · ${escapeHTML(site.clinic)}</p>
-    <p class="meta">Номер записи: ${escapeHTML(id)}</p></div>` :
-    `<p class="hint">${valid ? "Запись не найдена. Проверьте номер и попробуйте ещё раз." : "Введите номер записи цифрами."}</p>`;
-  updateCRM();
+  siteStatus.classList.add("notice");
+  if (!valid) {
+    siteStatus.textContent = "Введите номер записи цифрами.";
+    siteField.focus();
+    return;
+  }
+
+  siteLoading = true;
+  siteField.readOnly = true;
+  siteField.focus({preventScroll:true});
+  siteSubmit.disabled = true;
+  siteStatus.textContent = "Загружаем запись сайта и ищем кандидатов в Bitrix…";
+  await new Promise(resolve => setTimeout(resolve, 400));
+  siteLoading = false;
+  siteSubmit.disabled = false;
+  siteField.readOnly = false;
+  const focusInSiteForm = siteForm.contains(document.activeElement);
+  siteStatus.textContent = "";
+  if (!searchFailureShown && (scenario === "site_error" || scenario === "crm_error")) {
+    searchFailureShown = true;
+    siteStatus.textContent = scenario === "site_error" ?
+      "Не удалось загрузить запись сайта. Нажмите «загрузить запись», чтобы повторить попытку с тем же номером." :
+      "Не удалось выполнить автоматический поиск в Bitrix. Нажмите «загрузить запись», чтобы повторить попытку с тем же номером.";
+    if (focusInSiteForm) siteSubmit.focus();
+    return;
+  }
+  const site = demo[id];
+  if (!site) {
+    siteStatus.textContent = "Запись сайта не найдена. Проверьте номер и попробуйте ещё раз.";
+    if (focusInSiteForm) siteField.focus();
+    return;
+  }
+  siteId = id;
+  siteStatus.classList.remove("notice");
+  workspace.hidden = false;
+  manualSearch.hidden = false;
+  siteResult.innerHTML = `<div class="record"><h3>${escapeHTML(site.name || "Имя не указано")}</h3>
+    <p class="meta">Дата рождения: ${escapeHTML(site.birthday)}</p>
+    <p class="meta">Номер записи: ${escapeHTML(id)}</p></div>`;
+  showAutomaticCandidates();
+  if (focusInSiteForm) document.getElementById("siteTitle").focus();
 }
 
-queryField.addEventListener("input", () => {
+function scheduleNameSearch(query) {
+  showCandidates([], "Ищем в Bitrix…");
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined;
+    searchCRM(query, "name");
+  }, 250);
+}
+
+function updateManualInput() {
   clearTimeout(searchTimer);
-  showCandidates([], "Ищем в CRM…");
-  searchTimer = setTimeout(updateCRM, 250);
+  searchTimer = undefined;
+  setManualError();
+  clearManual.hidden = !queryField.value;
+  if (!siteId) return;
+  const query = queryField.value.trim();
+  if (query && manualMode(query) === "name") scheduleNameSearch(query);
+  else if (!showingAutomatic) showAutomaticCandidates();
+  else if (!assessment.hidden) {
+    clearSelection();
+    sizeCandidateList();
+  }
+}
+
+function submitManualSearch() {
+  const query = queryField.value.trim();
+  if (!siteId || !query) return;
+  const mode = manualMode(query);
+  setManualError();
+  if (mode !== "name") searchCRM(query, mode);
+  else if (searchTimer === undefined) scheduleNameSearch(query);
+}
+
+queryField.addEventListener("input", updateManualInput);
+manualForm.addEventListener("submit", event => {
+  event.preventDefault();
+  submitManualSearch();
 });
-siteField.addEventListener("input", () => {
+retryManual.addEventListener("click", () => {
+  queryField.focus();
+  submitManualSearch();
+});
+clearManual.addEventListener("click", () => {
+  queryField.value = "";
+  queryField.focus();
+  updateManualInput();
+});
+function resetSiteSearch() {
   clearTimeout(searchTimer);
   siteId = "";
+  scenario = "";
+  searchFailureShown = false;
+  saveFailureShown = false;
+  refreshedPairs.clear();
+  workspace.hidden = true;
+  manualSearch.open = false;
+  manualSearch.hidden = true;
+  queryField.value = "";
+  setManualError();
+  clearManual.hidden = true;
   siteField.removeAttribute("aria-invalid");
-  siteResult.innerHTML = '<p class="hint">Нажмите «Найти запись на сайте» для поиска по этому номеру.</p>';
-  updateCRM();
-});
-document.getElementById("siteForm").addEventListener("submit", event => {
+  saveSuccess.textContent = "";
+  siteStatus.textContent = "";
+  siteStatus.classList.remove("notice");
+  siteResult.replaceChildren();
+  showCandidates([], "");
+}
+siteField.addEventListener("input", resetSiteSearch);
+siteForm.addEventListener("submit", event => {
   event.preventDefault();
   loadSite();
 });
 document.querySelectorAll("[data-id]").forEach(button => {
-  button.onclick = () => {
+  button.onclick = async () => {
+    if (siteLoading) return;
+    scenario = button.dataset.scenario ?? "";
+    searchFailureShown = false;
+    saveFailureShown = false;
+    refreshedPairs.clear();
     siteField.value = button.dataset.id;
-    queryField.value = "";
-    loadSite();
+    button.closest("details").open = false;
+    await loadSite();
+    if (scenario === "manual_empty" || scenario === "manual_error") {
+      manualSearch.open = true;
+      queryField.value = scenario === "manual_empty" ? "Тест Безсовпадений" : "Иванов";
+      queryField.focus();
+      updateManualInput();
+    }
   };
 });
-loadSite();
 </script>
 </body>
 </html>
