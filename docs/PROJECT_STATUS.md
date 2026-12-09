@@ -2,6 +2,12 @@
 
 Дата обновления 2026-12-09. [Дорожная карта](roadmap.md)
 
+## SITE-first — backend-пакет 14: ручной поиск по имени и ID
+
+Задача 3.4 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES без блокирующих findings (только Info). Добавлен `POST /api/v1/crm-clients/search`: режим `name` переиспользует `SearchClients` (trim, лимит 50), режим `id` вызывает новый `ClientSearchService.GetCRMClient` → `CRMReader.GetByID` с пост-проверкой `ctx.Err()`. Используется готовый decoder 3.28 (`bindManualSearchJSON`); при ошибке валидации handler делает `return` без `respondError`, поэтому нет двойной записи и источник не читается. Подтверждены 200 (массив, пусто → `[]`, один элемент для id), 404 `crm_client_not_found` только при `client.ErrCRMNotFound`, 503/502 по категориям, 502 `invalid_source_client_data` для невалидного DTO, 499/504 по контексту входящего запроса. Точные ключи CRM DTO, тело ошибки `{code, message}`, `Content-Type: application/json; charset=utf-8`, отсутствие утечек SQL/SDK/ФИО.
+
+Проверки: `go test` по затронутым пакетам (394 passed), `go test ./...` (934 passed, единственный fail — ожидаемый `TestSpecPathsMatchRouter`, теперь перечисляет `/site-clients/{id}/candidates` и `/crm-clients/search`), `-race`, `go vet`, `go build`, `gofmt -l`, `git diff --check` — ок. Production integration не запускался. Info-замечания (switch без default, асимметрия отмены name/id, семантика 404 для name при будущих адаптерах) необязательны; последнее — задокументировать в OpenAPI 3.7. Следующий пакет — 3.5.
+
 ## SITE-first — backend-пакет 13: локальный decoder ручного поиска
 
 Задача 3.28 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES и без блокирующих findings. Добавлены два новых файла `manual_search_decode.go` и `manual_search_decode_test.go`. Decoder принимает ровно один JSON-объект до 16 КиБ, различает режимы `name` и `id`, требует обязательные строки, запрещает поле другого режима с любым значением (включая `null`), игнорирует неизвестные ключи, отклоняет URL и неканонический ID, возвращает безопасные 400 `invalid_body` и 413 `request_too_large`. Маршрут `POST /api/v1/crm-clients/search` пока не подключён (это 3.4); прочие handlers не изменены.
