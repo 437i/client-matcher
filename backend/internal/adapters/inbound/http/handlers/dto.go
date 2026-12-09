@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 )
@@ -47,20 +50,23 @@ type AssessmentResponse struct {
 }
 
 type CRMClientResponse struct {
-	ID         string  `json:"id"`
-	FullName   string  `json:"full_name"`
-	LastName   string  `json:"last_name"`
-	FirstName  string  `json:"first_name"`
-	Patronymic string  `json:"patronymic,omitempty"`
-	Birthday   *string `json:"birthday" extensions:"x-nullable"` // YYYY-MM-DD
-	Clinic     string  `json:"clinic"`
+	ID        string  `json:"id"`
+	FullName  string  `json:"full_name"`
+	Birthday  *string `json:"birthday" extensions:"x-nullable"` // YYYY-MM-DD
+	BitrixURL string  `json:"bitrix_url"`
 }
 
 type SiteClientResponse struct {
-	ID        string  `json:"id"`
-	ShortName string  `json:"short_name"`
-	LastName  string  `json:"last_name"`
-	Birthday  *string `json:"birthday" extensions:"x-nullable"` // YYYY-MM-DD
+	ID       string  `json:"id"`
+	FullName string  `json:"full_name"`
+	Birthday *string `json:"birthday" extensions:"x-nullable"` // YYYY-MM-DD
+}
+
+type SiteCandidateSearchResponse struct {
+	SiteClient   SiteClientResponse  `json:"site_client"`
+	Candidates   []CRMClientResponse `json:"candidates"`
+	SearchStatus string              `json:"search_status"`
+	SearchReason string              `json:"search_reason,omitempty"`
 }
 
 type LinkResponse struct {
@@ -70,25 +76,48 @@ type LinkResponse struct {
 	CreatedAt time.Time `json:"created_at"` // RFC 3339, например 2026-11-11T21:00:00Z
 }
 
-func newCRMClientResponse(c client.CRMClient) CRMClientResponse {
-	return CRMClientResponse{
-		ID:         c.ID,
-		FullName:   c.FullName(),
-		LastName:   c.LastName,
-		FirstName:  c.FirstName,
-		Patronymic: c.Patronymic,
-		Birthday:   birthdayString(c.Birthday),
-		Clinic:     c.Clinic,
+func newCRMClientResponse(c client.CRMClient) (CRMClientResponse, error) {
+	url, err := bitrixChildCardURL(c.ID)
+	if err != nil {
+		return CRMClientResponse{}, fmt.Errorf("%w: invalid CRM ID", client.ErrInvalidSourceData)
 	}
+	return CRMClientResponse{
+		ID:        c.ID,
+		FullName:  c.FullName(),
+		Birthday:  birthdayString(c.Birthday),
+		BitrixURL: url,
+	}, nil
 }
 
 func newSiteClientResponse(c client.SiteClient) SiteClientResponse {
 	return SiteClientResponse{
-		ID:        strconv.FormatInt(c.ID, 10),
-		ShortName: c.ShortName,
-		LastName:  c.LastName,
-		Birthday:  birthdayString(c.Birthday),
+		ID:       strconv.FormatInt(c.ID, 10),
+		FullName: siteClientFullName(c),
+		Birthday: birthdayString(c.Birthday),
 	}
+}
+
+func siteClientFullName(c client.SiteClient) string {
+	if name := strings.TrimSpace(c.FullName); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(c.UnstructuredName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(strings.Join([]string{c.ShortName, c.LastName}, " "))
+}
+
+func newSiteCandidateSearchResponse(result *services.SiteCandidateSearchResult) (SiteCandidateSearchResponse, error) {
+	candidates, err := newCRMClientResponses(result.Candidates)
+	if err != nil {
+		return SiteCandidateSearchResponse{}, err
+	}
+	return SiteCandidateSearchResponse{
+		SiteClient:   newSiteClientResponse(result.SiteClient),
+		Candidates:   candidates,
+		SearchStatus: string(result.SearchStatus),
+		SearchReason: result.SearchReason,
+	}, nil
 }
 
 func newLinkResponse(l link.ClientLink) LinkResponse {
@@ -96,12 +125,16 @@ func newLinkResponse(l link.ClientLink) LinkResponse {
 }
 
 // make(..., 0, n): пустой список должен сериализоваться как [], а не null.
-func newCRMClientResponses(list []client.CRMClient) []CRMClientResponse {
+func newCRMClientResponses(list []client.CRMClient) ([]CRMClientResponse, error) {
 	out := make([]CRMClientResponse, 0, len(list))
 	for _, c := range list {
-		out = append(out, newCRMClientResponse(c))
+		response, err := newCRMClientResponse(c)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, response)
 	}
-	return out
+	return out, nil
 }
 
 func newLinkResponses(list []link.ClientLink) []LinkResponse {

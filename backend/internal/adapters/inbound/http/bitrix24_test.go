@@ -30,9 +30,14 @@ func TestBitrixWorkflow(t *testing.T) {
 	srv := newParityServer(t, crm, &stubSite{found: validSite}, links, nil)
 	search := do(t, srv, http.MethodGet, "/api/v1/crm-clients?q=Иванов", "")
 	var found []handlers.CRMClientResponse
-	if search.Code != 200 || json.Unmarshal(search.Body.Bytes(), &found) != nil || len(found) != 1 || found[0].FullName != readyTitle || found[0].FirstName != "Пётр" {
+	if search.Code != 200 || json.Unmarshal(search.Body.Bytes(), &found) != nil || len(found) != 1 || found[0].FullName != readyTitle || found[0].ID != "1" || found[0].BitrixURL != "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/1/" {
 		t.Fatalf("search: %d %s", search.Code, search.Body)
 	}
+	var cards []json.RawMessage
+	if err := json.Unmarshal(search.Body.Bytes(), &cards); err != nil {
+		t.Fatal(err)
+	}
+	assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
 	assess := func() handlers.AssessmentResponse {
 		t.Helper()
 		rec := do(t, srv, http.MethodPost, assessmentPath, pairJSON)
@@ -100,9 +105,9 @@ func TestBitrixWorkflow(t *testing.T) {
 	sensitive := portal.URL() + " PRIVATE_SYNTHETIC_RESPONSE Иван Иванов 1990-01-01"
 	for _, code := range []string{"NOT_FOUND", "ACCESS_DENIED"} {
 		portal.OnError(get, code, sensitive)
-		create(extra.Token, true, 500, "internal_error")
+		create(extra.Token, true, 503, "crm_source_unavailable")
 		rec := do(t, srv, http.MethodPost, assessmentPath, pairJSON)
-		if rec.Code != 500 || errCode(t, rec) != "internal_error" || strings.Contains(rec.Body.String(), "token") {
+		if rec.Code != 503 || errCode(t, rec) != "crm_source_unavailable" || strings.Contains(rec.Body.String(), "token") {
 			t.Fatalf("technical assessment: %d %s", rec.Code, rec.Body)
 		}
 		for _, raw := range []string{rec.Body.String(), logs.String()} {

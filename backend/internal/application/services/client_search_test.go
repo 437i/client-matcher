@@ -1,0 +1,305 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/437i/client-matcher/backend/internal/application/ports"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
+)
+
+type searchCRM struct {
+	searchErr error
+	clients   []client.CRMClient
+}
+
+func (f searchCRM) Search(context.Context, string, int) ([]client.CRMClient, error) {
+	return f.clients, f.searchErr
+}
+func (searchCRM) GetByID(context.Context, string) (client.CRMClient, error) {
+	panic("unexpected GetByID")
+}
+
+type searchSite struct {
+	record client.SiteClient
+	err    error
+}
+
+func (f searchSite) GetByID(context.Context, int64) (client.SiteClient, error) {
+	return f.record, f.err
+}
+
+func TestClientSearchPropagatesSourceErrors(t *testing.T) {
+	cause := &wrappedSourceCause{label: "synthetic source cause"}
+	for _, tc := range []struct {
+		name      string
+		err       error
+		want      error
+		forbidden error
+	}{
+		{"site unavailable", errors.Join(ports.ErrSiteSourceUnavailable, cause), ports.ErrSiteSourceUnavailable, client.ErrSiteNotFound},
+		{"site missing", client.ErrSiteNotFound, client.ErrSiteNotFound, ports.ErrSiteSourceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewClientSearchService(searchCRM{}, searchSite{err: tc.err})
+			_, err := s.GetSiteClient(context.Background(), 1)
+			if !errors.Is(err, tc.want) || errors.Is(err, tc.forbidden) {
+				t.Fatalf("error %v: want %v and not %v", err, tc.want, tc.forbidden)
+			}
+			if tc.name == "site unavailable" && !errors.Is(err, cause) {
+				t.Fatalf("cause was lost: %v", err)
+			}
+			if tc.name == "site unavailable" {
+				var gotCause *wrappedSourceCause
+				if !errors.As(err, &gotCause) || gotCause != cause {
+					t.Fatalf("errors.As did not preserve source cause: %#v", gotCause)
+				}
+			}
+		})
+	}
+}
+
+func TestClientSearchPropagatesCRMErrors(t *testing.T) {
+	cause := &wrappedSourceCause{label: "synthetic CRM cause"}
+	for _, tc := range []struct {
+		name      string
+		err       error
+		want      error
+		forbidden error
+	}{
+		{"technical failure", errors.Join(ports.ErrCRMSourceUnavailable, cause), ports.ErrCRMSourceUnavailable, client.ErrCRMNotFound},
+		{"invalid response", errors.Join(ports.ErrCRMSourceInvalidResponse, cause), ports.ErrCRMSourceInvalidResponse, ports.ErrCRMSourceUnavailable},
+		{"search budget", errors.Join(ports.ErrCRMSearchFailed, cause), ports.ErrCRMSearchFailed, ports.ErrCRMSourceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewClientSearchService(searchCRM{searchErr: tc.err}, searchSite{})
+			_, err := s.SearchClients(context.Background(), "Иванов")
+			if !errors.Is(err, tc.want) || errors.Is(err, tc.forbidden) || !errors.Is(err, cause) {
+				t.Fatalf("error %v: want category %v, cause, and not %v", err, tc.want, tc.forbidden)
+			}
+			var gotCause *wrappedSourceCause
+			if !errors.As(err, &gotCause) || gotCause != cause {
+				t.Fatalf("errors.As did not preserve source cause: %#v", gotCause)
+			}
+		})
+	}
+}
+
+func TestClientSearchIncomingContextTakesPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"deadline", context.DeadlineExceeded},
+		{"cancellation", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var cancel context.CancelFunc
+			if tc.name == "deadline" {
+				ctx, cancel = context.WithDeadline(ctx, time.Unix(1, 0))
+			} else {
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			defer cancel()
+			s := NewClientSearchService(searchCRM{searchErr: ports.ErrCRMSourceUnavailable}, searchSite{})
+			_, err := s.SearchClients(ctx, "Иванов")
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSourceUnavailable) {
+				t.Fatalf("error %v: want incoming context %v only", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestClientSearchInternalCRMTimeoutRemainsSourceUnavailable(t *testing.T) {
+	ctx := context.Background()
+	err := errors.Join(ports.ErrCRMSourceUnavailable, context.DeadlineExceeded)
+	s := NewClientSearchService(searchCRM{searchErr: err}, searchSite{})
+	_, got := s.SearchClients(ctx, "Иванов")
+	if !errors.Is(got, ports.ErrCRMSourceUnavailable) || !errors.Is(got, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("error %v, context error %v", got, ctx.Err())
+	}
+}
+
+type orderedSearchCRM struct {
+	order   *[]string
+	query   string
+	limit   int
+	clients []client.CRMClient
+	err     error
+}
+
+func (f *orderedSearchCRM) Search(_ context.Context, query string, limit int) ([]client.CRMClient, error) {
+	*f.order = append(*f.order, "crm")
+	f.query, f.limit = query, limit
+	return f.clients, f.err
+}
+func (*orderedSearchCRM) GetByID(context.Context, string) (client.CRMClient, error) {
+	panic("unexpected GetByID")
+}
+
+type orderedSearchSite struct {
+	order  *[]string
+	record client.SiteClient
+	err    error
+	after  func()
+	id     int64
+}
+
+func (f *orderedSearchSite) GetByID(_ context.Context, id int64) (client.SiteClient, error) {
+	*f.order = append(*f.order, "site")
+	f.id = id
+	if f.after != nil {
+		f.after()
+	}
+	return f.record, f.err
+}
+
+func TestSearchSiteCandidatesUsesOriginalFullNameAfterSITE(t *testing.T) {
+	for _, name := range []string{"  Иванов   Иван Петрович  ", "Иванов Иван Петрович Сергеевич"} {
+		t.Run(name, func(t *testing.T) {
+			order := []string{}
+			birth := &client.Date{Year: 2010, Month: 1, Day: 2}
+			site := client.SiteClient{ID: 73, FullName: name, Birthday: birth}
+			candidate := client.CRMClient{ID: "9001", SourceFullName: "Иванов Иван Петрович", Birthday: &client.Date{Year: 2011, Month: 2, Day: 3}}
+			crm := &orderedSearchCRM{order: &order, clients: []client.CRMClient{candidate}}
+			sitePort := &orderedSearchSite{order: &order, record: site}
+			result, err := NewClientSearchService(crm, sitePort).SearchSiteCandidates(context.Background(), 73)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sitePort.id != 73 || crm.query != name || crm.limit != searchLimit {
+				t.Fatalf("site ID/query/limit = %d/%q/%d", sitePort.id, crm.query, crm.limit)
+			}
+			if len(order) != 2 || order[0] != "site" || order[1] != "crm" {
+				t.Fatalf("call order = %v", order)
+			}
+			if result.SiteClient != site || result.SearchStatus != SiteCandidateSearchCompleted || result.SearchReason != "" || len(result.Candidates) != 1 || result.Candidates[0].ID != candidate.ID {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+		})
+	}
+}
+
+func TestSearchSiteCandidatesSkipsCRMWithoutSearchTokens(t *testing.T) {
+	for _, name := range []string{"", "   \t\n", "— …"} {
+		t.Run(name, func(t *testing.T) {
+			order := []string{}
+			site := client.SiteClient{ID: 8, FullName: name}
+			crm := &orderedSearchCRM{order: &order}
+			result, err := NewClientSearchService(crm, &orderedSearchSite{order: &order, record: site}).SearchSiteCandidates(context.Background(), 8)
+			if err != nil || result == nil {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if result.SiteClient != site || result.SearchStatus != SiteCandidateSearchNotPerformed || result.SearchReason != SiteCandidateSearchNoName || result.Candidates == nil || len(result.Candidates) != 0 {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+			if len(order) != 1 || order[0] != "site" {
+				t.Fatalf("call order = %v", order)
+			}
+		})
+	}
+}
+
+func TestSearchSiteCandidatesPropagatesErrorsWithoutPartialResult(t *testing.T) {
+	cause := &wrappedSourceCause{label: "site cause"}
+	for _, tc := range []struct {
+		name      string
+		siteErr   error
+		crmErr    error
+		want      error
+		forbidden error
+	}{
+		{"site not found", client.ErrSiteNotFound, nil, client.ErrSiteNotFound, ports.ErrSiteSourceUnavailable},
+		{"site unavailable", errors.Join(ports.ErrSiteSourceUnavailable, cause), nil, ports.ErrSiteSourceUnavailable, client.ErrSiteNotFound},
+		{"crm unavailable", nil, errors.Join(ports.ErrCRMSourceUnavailable, cause), ports.ErrCRMSourceUnavailable, client.ErrCRMNotFound},
+		{"crm invalid response", nil, errors.Join(ports.ErrCRMSourceInvalidResponse, cause), ports.ErrCRMSourceInvalidResponse, ports.ErrCRMSourceUnavailable},
+		{"crm search failed", nil, errors.Join(ports.ErrCRMSearchFailed, cause), ports.ErrCRMSearchFailed, ports.ErrCRMSourceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			order := []string{}
+			crm := &orderedSearchCRM{order: &order, err: tc.crmErr, clients: []client.CRMClient{{ID: "partial"}}}
+			site := &orderedSearchSite{order: &order, record: client.SiteClient{FullName: "Иван Иванов"}, err: tc.siteErr}
+			result, err := NewClientSearchService(crm, site).SearchSiteCandidates(context.Background(), 4)
+			if result != nil || !errors.Is(err, tc.want) || errors.Is(err, tc.forbidden) {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if tc.name == "site unavailable" && !errors.Is(err, cause) {
+				t.Fatalf("site cause lost: %v", err)
+			}
+			if tc.crmErr != nil {
+				if !errors.Is(err, cause) {
+					t.Fatalf("CRM cause lost: %v", err)
+				}
+				var gotCause *wrappedSourceCause
+				if !errors.As(err, &gotCause) || gotCause != cause {
+					t.Fatalf("CRM errors.As did not preserve cause: %#v", gotCause)
+				}
+			}
+			if tc.siteErr != nil {
+				if len(order) != 1 || order[0] != "site" {
+					t.Fatalf("call order = %v", order)
+				}
+			} else if len(order) != 2 || order[0] != "site" || order[1] != "crm" {
+				t.Fatalf("call order = %v", order)
+			}
+		})
+	}
+}
+
+func TestSearchSiteCandidatesContextPrecedenceAndCancellationBetweenPorts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"incoming deadline", context.DeadlineExceeded},
+		{"incoming cancellation", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			if tc.want == context.DeadlineExceeded {
+				cancel()
+				ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+			}
+			defer cancel()
+			order := []string{}
+			crm := &orderedSearchCRM{order: &order, err: ports.ErrCRMSourceUnavailable}
+			site := &orderedSearchSite{order: &order, record: client.SiteClient{FullName: "Иван Иванов"}, err: tc.want}
+			result, err := NewClientSearchService(crm, site).SearchSiteCandidates(ctx, 4)
+			if result != nil || !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSourceUnavailable) {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+		})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	order := []string{}
+	crm := &orderedSearchCRM{order: &order}
+	site := &orderedSearchSite{order: &order, record: client.SiteClient{FullName: "Иван Иванов"}, after: cancel}
+	result, err := NewClientSearchService(crm, site).SearchSiteCandidates(ctx, 4)
+	if result != nil || !errors.Is(err, context.Canceled) || len(order) != 1 || order[0] != "site" {
+		t.Fatalf("result=%+v err=%v call order=%v", result, err, order)
+	}
+}
+
+func TestSearchSiteCandidatesInternalCRMTimeoutAndEmptyResults(t *testing.T) {
+	t.Run("internal timeout remains CRM category", func(t *testing.T) {
+		order := []string{}
+		crmErr := errors.Join(ports.ErrCRMSourceUnavailable, context.DeadlineExceeded)
+		result, err := NewClientSearchService(&orderedSearchCRM{order: &order, err: crmErr}, &orderedSearchSite{order: &order, record: client.SiteClient{FullName: "Иван Иванов"}}).SearchSiteCandidates(context.Background(), 3)
+		if result != nil || !errors.Is(err, ports.ErrCRMSourceUnavailable) || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			t.Fatalf("result=%+v err=%v", result, err)
+		}
+	})
+	t.Run("empty successful search", func(t *testing.T) {
+		order := []string{}
+		result, err := NewClientSearchService(&orderedSearchCRM{order: &order}, &orderedSearchSite{order: &order, record: client.SiteClient{FullName: "Иван Иванов"}}).SearchSiteCandidates(context.Background(), 3)
+		if err != nil || result == nil || result.SearchStatus != SiteCandidateSearchCompleted || result.Candidates == nil || len(result.Candidates) != 0 || len(order) != 2 || order[0] != "site" || order[1] != "crm" {
+			t.Fatalf("result=%+v err=%v call order=%v", result, err, order)
+		}
+	})
+}

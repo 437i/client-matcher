@@ -13,6 +13,21 @@ import (
 // а реальный CRM API не должен отдавать тысячи записей.
 const searchLimit = 50
 
+type SiteCandidateSearchStatus string
+
+const (
+	SiteCandidateSearchCompleted    SiteCandidateSearchStatus = "completed"
+	SiteCandidateSearchNotPerformed SiteCandidateSearchStatus = "not_performed"
+	SiteCandidateSearchNoName       string                    = "no_searchable_name"
+)
+
+type SiteCandidateSearchResult struct {
+	SiteClient   client.SiteClient
+	Candidates   []client.CRMClient
+	SearchStatus SiteCandidateSearchStatus
+	SearchReason string
+}
+
 var ErrQueryEmpty = errors.New("search query is empty")
 
 type ClientSearchService struct {
@@ -33,11 +48,50 @@ func (s *ClientSearchService) SearchClients(ctx context.Context, query string) (
 		return nil, ErrQueryEmpty
 	}
 
-	return s.crmRepo.Search(ctx, query, searchLimit)
+	clients, err := s.crmRepo.Search(ctx, query, searchLimit)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return clients, err
 }
 
 // GetSiteClient нужен интерфейсу, чтобы показать редактору, кому принадлежит
 // введённый им ID сайта, до сохранения связи.
 func (s *ClientSearchService) GetSiteClient(ctx context.Context, id int64) (client.SiteClient, error) {
-	return s.siteRepo.GetByID(ctx, id)
+	record, err := s.siteRepo.GetByID(ctx, id)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return client.SiteClient{}, ctxErr
+	}
+	return record, err
+}
+
+// SearchSiteCandidates reads SITE first, then searches CRM using its original name.
+func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64) (*SiteCandidateSearchResult, error) {
+	siteClient, err := s.GetSiteClient(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if len(client.TokenizeSearchQuery(siteClient.FullName)) == 0 {
+		return &SiteCandidateSearchResult{
+			SiteClient: siteClient, Candidates: []client.CRMClient{},
+			SearchStatus: SiteCandidateSearchNotPerformed, SearchReason: SiteCandidateSearchNoName,
+		}, nil
+	}
+
+	candidates, err := s.crmRepo.Search(ctx, siteClient.FullName, searchLimit)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	if candidates == nil {
+		candidates = []client.CRMClient{}
+	}
+	return &SiteCandidateSearchResult{
+		SiteClient: siteClient, Candidates: candidates, SearchStatus: SiteCandidateSearchCompleted,
+	}, nil
 }

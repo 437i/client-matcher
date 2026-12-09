@@ -25,10 +25,16 @@ func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int
 		return AssessmentResult{}, ErrInvalidID
 	}
 	crm, crmErr := s.readCRM(ctx, crmID)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return AssessmentResult{}, ctxErr
+	}
 	if crmErr != nil && !errors.Is(crmErr, client.ErrCRMNotFound) {
 		return AssessmentResult{}, crmErr
 	}
 	site, siteErr := s.readSite(ctx, siteID)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return AssessmentResult{}, ctxErr
+	}
 	if siteErr != nil && !errors.Is(siteErr, client.ErrSiteNotFound) {
 		return AssessmentResult{}, siteErr
 	}
@@ -41,6 +47,9 @@ func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int
 	}
 	if len(reasons) == 0 {
 		crmOccupied, siteOccupied, err := s.linkRepo.LookupBySourceIDs(ctx, crmID, siteID)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return AssessmentResult{}, ctxErr
+		}
 		if err != nil {
 			return AssessmentResult{}, fmt.Errorf("lookup links: %w", err)
 		}
@@ -65,6 +74,9 @@ func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int
 
 func (s *ClientLinkService) readCRM(ctx context.Context, id string) (client.CRMClient, error) {
 	record, err := s.crmRepo.GetByID(ctx, id)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return record, ctxErr
+	}
 	if errors.Is(err, client.ErrInvalidCRMID) {
 		return record, ErrInvalidID
 	}
@@ -79,6 +91,9 @@ func (s *ClientLinkService) readCRM(ctx context.Context, id string) (client.CRMC
 
 func (s *ClientLinkService) readSite(ctx context.Context, id int64) (client.SiteClient, error) {
 	record, err := s.siteRepo.GetByID(ctx, id)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return record, ctxErr
+	}
 	if err != nil {
 		return record, fmt.Errorf("read site record: %w", err)
 	}

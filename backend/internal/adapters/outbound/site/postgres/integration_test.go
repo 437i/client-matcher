@@ -85,7 +85,7 @@ func TestSiteReaderPostgresIntegration(t *testing.T) {
 	for _, timezone := range []string{"UTC", "America/Los_Angeles"} {
 		zonePool := openReader(timezone)
 		got, err := NewSiteRepo(zonePool).GetByID(ctx, 9007199254740993)
-		if err != nil || got.ID != 9007199254740993 || got.ShortName != "Иван" || got.LastName != "Петрович Сидоров" || got.Birthday == nil || got.Birthday.String() != "2020-01-02" {
+		if err != nil || got.ID != 9007199254740993 || got.FullName != "  Иван   Петрович Сидоров  " || got.ShortName != "Иван" || got.LastName != "Петрович Сидоров" || got.Birthday == nil || got.Birthday.String() != "2020-01-02" {
 			t.Fatalf("read valid record at session timezone %s: %+v, %v", timezone, got, err)
 		}
 	}
@@ -97,11 +97,11 @@ func TestSiteReaderPostgresIntegration(t *testing.T) {
 		}
 	}
 	got, err := repo.GetByID(ctx, 2)
-	if err != nil || got.ShortName != "" || got.LastName != "" || got.UnstructuredName != "" {
+	if err != nil || got.FullName != "" || got.ShortName != "" || got.LastName != "" || got.UnstructuredName != "" {
 		t.Fatalf("NULL title: %+v, %v", got, err)
 	}
 	got, err = repo.GetByID(ctx, 3)
-	if err != nil || got.UnstructuredName != "Однасловное" {
+	if err != nil || got.FullName != "Однасловное" || got.UnstructuredName != "Однасловное" {
 		t.Fatalf("single word title: %+v, %v", got, err)
 	}
 	if _, err := repo.GetByID(ctx, 999); !errors.Is(err, client.ErrSiteNotFound) {

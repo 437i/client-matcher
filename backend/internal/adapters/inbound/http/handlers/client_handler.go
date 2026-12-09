@@ -42,7 +42,12 @@ func (h *ClientHandler) Search(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, newCRMClientResponses(clients))
+	responses, err := newCRMClientResponses(clients)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, responses)
 }
 
 // GetSiteClient возвращает клиента сайта по ID: GET /api/v1/site-clients/:id
@@ -72,4 +77,23 @@ func (h *ClientHandler) GetSiteClient(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, newSiteClientResponse(cl))
+}
+
+// SearchSiteCandidates получает запись SITE и автоматически ищет кандидатов CRM.
+func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
+	id, ok := parseSiteID(c, c.Param("id"))
+	if !ok {
+		return
+	}
+	result, err := h.clientService.SearchSiteCandidates(c.Request.Context(), id)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	response, err := newSiteCandidateSearchResponse(result)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, response)
 }

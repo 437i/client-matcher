@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	b24 "github.com/bitrix24/b24gosdk"
 )
@@ -15,7 +17,6 @@ var (
 	errConditions     = errors.New("bitrix24 search condition budget exceeded")
 	errPages          = errors.New("bitrix24 search page budget exceeded")
 	errCursor         = errors.New("bitrix24 search cursor did not advance")
-	errRows           = errors.New("bitrix24 search returned invalid records")
 	errTokenAlignment = errors.New("bitrix24 search token alignment invariant violated")
 )
 
@@ -44,8 +45,22 @@ func predicates(tokens []client.SearchToken) []predicate {
 }
 
 func (r *Repo) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.policy.searchTimeout)
+	searchCtx, cancel := context.WithTimeout(ctx, r.policy.searchTimeout)
 	defer cancel()
+	result, err := r.search(searchCtx, query, limit)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err != nil {
+			return nil, bitrixError{itemList, ctxErr, err}
+		}
+		return nil, ctxErr
+	}
+	if searchErr := searchCtx.Err(); searchErr != nil {
+		return nil, bitrixError{itemList, ports.ErrCRMSearchFailed, errors.Join(searchErr, err)}
+	}
+	return result, err
+}
+
+func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
 	tokens := client.TokenizeSearchQuery(query)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -55,7 +70,7 @@ func (r *Repo) Search(ctx context.Context, query string, limit int) ([]client.CR
 	}
 	sourceTokens := client.TokenizeSourceQuery(query)
 	if len(sourceTokens) == 0 {
-		return nil, errTokenAlignment
+		return nil, bitrixError{itemList, ports.ErrCRMSearchFailed, errTokenAlignment}
 	}
 	records := make(map[string]client.CRMClient)
 	remaining := r.policy.maxPages
@@ -105,7 +120,7 @@ func typoPredicates(tokens []client.SearchToken) []predicate {
 
 func (r *Repo) collect(ctx context.Context, conditions []predicate, records map[string]client.CRMClient, remaining *int) error {
 	if len(conditions) > r.policy.maxConditions {
-		return errConditions
+		return bitrixError{itemList, ports.ErrCRMSearchFailed, errConditions}
 	}
 	or := map[string]any{"logic": "OR"}
 	for i, condition := range conditions {
@@ -119,7 +134,7 @@ func (r *Repo) collect(ctx context.Context, conditions []predicate, records map[
 	}
 	pager, err := r.sdk.Core().Pages(itemList, params, b24.WithCallOptions(b24.WithTimeout(r.policy.callTimeout)))
 	if err != nil {
-		return safeSDKError(ctx, err)
+		return bitrixError{itemList, ports.ErrCRMSearchFailed, err}
 	}
 	offset := 0
 	for {
@@ -127,16 +142,16 @@ func (r *Repo) collect(ctx context.Context, conditions []predicate, records map[
 			return err
 		}
 		if *remaining <= 0 {
-			return errPages
+			return bitrixError{itemList, ports.ErrCRMSearchFailed, errPages}
 		}
 		if !pager.Next(ctx) {
 			if err := pager.Err(); err != nil {
 				if errors.Is(err, b24.ErrCursorStalled) {
-					return errCursor
+					return bitrixError{itemList, ports.ErrCRMSourceInvalidResponse, errors.Join(errCursor, err)}
 				}
-				return safeSDKError(ctx, err)
+				return classifySDKError(ctx, itemList, err)
 			}
-			return errUnavailable
+			return ports.ErrCRMSearchFailed
 		}
 		*remaining = *remaining - 1
 		for _, raw := range pager.Rows() {
@@ -145,7 +160,7 @@ func (r *Repo) collect(ctx context.Context, conditions []predicate, records map[
 			}
 			record, err := decodeItem(raw)
 			if err != nil {
-				return errRows
+				return fmt.Errorf("bitrix24 %s: %w", itemList, err)
 			}
 			if _, exists := records[record.ID]; !exists {
 				records[record.ID] = record
@@ -159,7 +174,7 @@ func (r *Repo) collect(ctx context.Context, conditions []predicate, records map[
 			return nil
 		}
 		if *next <= offset {
-			return errCursor
+			return bitrixError{itemList, ports.ErrCRMSourceInvalidResponse, errCursor}
 		}
 		offset = *next
 	}

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +16,16 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
 
+type wrappedSourceCause struct{ label string }
+
+func (e *wrappedSourceCause) Error() string { return e.label }
+
 type fixture struct {
 	crm                        client.CRMClient
 	site                       client.SiteClient
 	crmErr, siteErr, lookupErr error
 	crmBusy, siteBusy          bool
+	lookupCancel               context.CancelFunc
 	calls                      []string
 	decision                   link.Decision
 	now                        time.Time
@@ -42,6 +48,9 @@ func (s fixtureSite) GetByID(context.Context, int64) (client.SiteClient, error) 
 }
 func (f *fixture) LookupBySourceIDs(context.Context, string, int64) (bool, bool, error) {
 	f.calls = append(f.calls, "lookup")
+	if f.lookupCancel != nil {
+		f.lookupCancel()
+	}
 	return f.crmBusy, f.siteBusy, f.lookupErr
 }
 func (f *fixture) Create(_ context.Context, d link.Decision) (link.ClientLink, error) {
@@ -92,6 +101,135 @@ func TestAssessmentPriorities(t *testing.T) {
 				t.Fatalf("ready: %+v", r)
 			}
 		})
+	}
+}
+
+type countingAssessmentToken struct {
+	ports.AssessmentToken
+	issueCalls int
+}
+
+func (c *countingAssessmentToken) Issue(ctx context.Context, claims ports.TokenClaims) (string, error) {
+	c.issueCalls++
+	return c.AssessmentToken.Issue(ctx, claims)
+}
+
+func TestAssessmentContextAfterLookup(t *testing.T) {
+	lookupErr := errors.New("synthetic lookup failure")
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		err    error
+	}{
+		{name: "canceled with lookup error", cancel: true, err: lookupErr},
+		{name: "canceled with lookup success", cancel: true},
+		{name: "active with lookup error", err: lookupErr},
+		{name: "active with lookup success"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := setup()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				f.lookupCancel = cancel
+			}
+			f.lookupErr = tc.err
+			tokens := &countingAssessmentToken{AssessmentToken: s.tokens}
+			s.tokens = tokens
+			result, err := s.Assess(ctx, "c", f.site.ID)
+			if !slices.Equal(f.calls, []string{"crm", "site", "lookup"}) {
+				t.Fatalf("assessment did not reach lookup after source reads: %v", f.calls)
+			}
+			if tc.cancel {
+				if err != context.Canceled || !errors.Is(err, context.Canceled) || errors.Is(err, lookupErr) {
+					t.Fatalf("want incoming cancellation only, got %v", err)
+				}
+			} else if ctx.Err() != nil || !errors.Is(err, tc.err) {
+				t.Fatalf("active context: error %v, context error %v", err, ctx.Err())
+			}
+			if tc.cancel || tc.err != nil {
+				if tokens.issueCalls != 0 || result.Token != nil || result.ExpiresAt != nil || result.Status != "" || len(result.Checks) != 0 || len(result.BlockedReasons) != 0 || result.ConfirmationRequired {
+					t.Fatalf("assessment continued after failure: result=%+v, issue calls=%d", result, tokens.issueCalls)
+				}
+			} else if tokens.issueCalls != 1 || result.Token == nil || result.Status != matcher.StatusReady || result.ConfirmationRequired || result.ExpiresAt == nil || !result.ExpiresAt.Equal(f.now.Add(ports.TokenTTL)) {
+				t.Fatalf("normal assessment changed: result=%+v, issue calls=%d", result, tokens.issueCalls)
+			}
+		})
+	}
+}
+
+func TestAssessmentPropagatesTypedSourceErrors(t *testing.T) {
+	cause := &wrappedSourceCause{label: "synthetic source cause"}
+	for _, tc := range []struct {
+		name      string
+		set       func(*fixture)
+		want      error
+		forbidden error
+		reason    string
+	}{
+		{name: "site unavailable", set: func(f *fixture) { f.siteErr = fmt.Errorf("site read: %w: %w", ports.ErrSiteSourceUnavailable, cause) }, want: ports.ErrSiteSourceUnavailable, forbidden: client.ErrSiteNotFound},
+		{name: "CRM unavailable", set: func(f *fixture) { f.crmErr = fmt.Errorf("CRM read: %w: %w", ports.ErrCRMSourceUnavailable, cause) }, want: ports.ErrCRMSourceUnavailable, forbidden: client.ErrCRMNotFound},
+		{name: "CRM invalid response", set: func(f *fixture) { f.crmErr = fmt.Errorf("CRM read: %w: %w", ports.ErrCRMSourceInvalidResponse, cause) }, want: ports.ErrCRMSourceInvalidResponse, forbidden: ports.ErrCRMSourceUnavailable},
+		{name: "invalid source data", set: func(f *fixture) { f.crmErr = fmt.Errorf("CRM read: %w: %w", client.ErrInvalidSourceData, cause) }, want: client.ErrInvalidSourceData, forbidden: client.ErrCRMNotFound},
+		{name: "site missing", set: func(f *fixture) { f.siteErr = client.ErrSiteNotFound }, forbidden: ports.ErrSiteSourceUnavailable, reason: "site_not_found"},
+		{name: "CRM missing", set: func(f *fixture) { f.crmErr = client.ErrCRMNotFound }, forbidden: ports.ErrCRMSourceUnavailable, reason: "crm_not_found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := setup()
+			tc.set(f)
+			result, err := s.Assess(context.Background(), "c", f.site.ID)
+			if !errors.Is(err, tc.want) || errors.Is(err, tc.forbidden) {
+				t.Fatalf("error %v: want %v and not %v", err, tc.want, tc.forbidden)
+			}
+			if tc.reason != "" && !slices.Contains(result.BlockedReasons, tc.reason) {
+				t.Fatalf("missing blocked reason %q: %+v", tc.reason, result)
+			}
+			if tc.want != nil && !errors.Is(err, cause) {
+				t.Fatalf("source cause was lost: %v", err)
+			}
+			var gotCause *wrappedSourceCause
+			if tc.want != nil && (!errors.As(err, &gotCause) || gotCause != cause) {
+				t.Fatalf("errors.As did not preserve source cause: %#v", gotCause)
+			}
+		})
+	}
+}
+
+func TestAssessmentIncomingContextTakesPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"deadline", context.DeadlineExceeded},
+		{"cancellation", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var cancel context.CancelFunc
+			if tc.name == "deadline" {
+				ctx, cancel = context.WithDeadline(ctx, time.Unix(1, 0))
+			} else {
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			defer cancel()
+			f, s := setup()
+			f.crmErr = ports.ErrCRMSourceUnavailable
+			_, err := s.Assess(ctx, "c", f.site.ID)
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSourceUnavailable) {
+				t.Fatalf("error %v: want incoming context %v only", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAssessmentInternalCRMTimeoutRemainsSourceUnavailable(t *testing.T) {
+	f, s := setup()
+	f.crmErr = errors.Join(ports.ErrCRMSourceUnavailable, context.DeadlineExceeded)
+	ctx := context.Background()
+	_, err := s.Assess(ctx, "c", f.site.ID)
+	if !errors.Is(err, ports.ErrCRMSourceUnavailable) || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || errors.Is(err, client.ErrCRMNotFound) {
+		t.Fatalf("error %v, context error %v", err, ctx.Err())
 	}
 }
 func TestCreateRechecksAndAudits(t *testing.T) {

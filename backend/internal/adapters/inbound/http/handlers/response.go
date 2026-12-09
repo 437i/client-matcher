@@ -46,6 +46,14 @@ func mapError(err error) apiError {
 		return apiError{http.StatusBadRequest, "invalid_confirmation", "Проверьте подтверждение и причину (от 1 до 1000 символов)"}
 	case errors.Is(err, ports.ErrInvalidAssessmentToken):
 		return apiError{http.StatusBadRequest, "invalid_assessment_token", "Проверка пары устарела. Повторите проверку"}
+	case errors.Is(err, ports.ErrSiteSourceUnavailable):
+		return apiError{http.StatusServiceUnavailable, "site_source_unavailable", "Внутренняя ошибка сервера"}
+	case errors.Is(err, ports.ErrCRMSourceUnavailable):
+		return apiError{http.StatusServiceUnavailable, "crm_source_unavailable", "Внутренняя ошибка сервера"}
+	case errors.Is(err, ports.ErrCRMSourceInvalidResponse):
+		return apiError{http.StatusBadGateway, "crm_source_invalid_response", "Внутренняя ошибка сервера"}
+	case errors.Is(err, ports.ErrCRMSearchFailed):
+		return apiError{http.StatusBadGateway, "crm_search_failed", "Внутренняя ошибка сервера"}
 	case errors.Is(err, client.ErrInvalidSourceData):
 		return apiError{http.StatusBadGateway, "invalid_source_client_data", "Источник вернул некорректные данные клиента"}
 	case errors.Is(err, client.ErrCRMNotFound):
@@ -69,6 +77,11 @@ func mapError(err error) apiError {
 
 // В журнал попадает код ошибки без данных источников и запроса.
 func respondError(c *gin.Context, err error) {
+	// Завершение входящего запроса важнее категории источника. Его дочерний
+	// timeout при активном запросе сохраняет исходную категорию в mapError.
+	if ctxErr := c.Request.Context().Err(); ctxErr != nil {
+		err = ctxErr
+	}
 	apiErr := mapError(err)
 	if apiErr.status >= http.StatusInternalServerError {
 		slog.ErrorContext(c.Request.Context(), "request failed",

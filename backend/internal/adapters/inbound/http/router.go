@@ -32,6 +32,7 @@ func NewRouter(
 
 	v1.GET("/crm-clients", clientHandler.Search)
 	v1.GET("/site-clients/:id", clientHandler.GetSiteClient)
+	v1.GET("/site-clients/:id/candidates", clientHandler.SearchSiteCandidates)
 
 	links := v1.Group("/links")
 	{

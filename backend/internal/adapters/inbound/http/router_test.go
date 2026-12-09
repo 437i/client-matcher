@@ -25,6 +25,7 @@ import (
 	siteCSV "github.com/437i/client-matcher/backend/internal/adapters/outbound/site/csv"
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 )
 
@@ -159,6 +160,11 @@ func TestSearch(t *testing.T) {
 	if len(list) != 1 || list[0].ID != "1352" || list[0].FullName != "Иванов Иван Бек кызы" || list[0].Birthday == nil || *list[0].Birthday != "1982-04-15" {
 		t.Errorf("unexpected result: %+v", list)
 	}
+	var cards []json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil {
+		t.Fatal(err)
+	}
+	assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
 
 	// пустой результат — [] а не null
 	rec = do(t, srv, http.MethodGet, "/api/v1/crm-clients?q=zzz", "")
@@ -203,13 +209,274 @@ func TestGetSiteClient(t *testing.T) {
 	}
 	var cl handlers.SiteClientResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &cl)
-	if cl.ID != "3586" || cl.ShortName != "Иван" || cl.LastName != "Иванов" || cl.Birthday == nil || *cl.Birthday != "1982-04-15" {
+	if cl.ID != "3586" || cl.FullName != "Иван Иванов" || cl.Birthday == nil || *cl.Birthday != "1982-04-15" {
 		t.Errorf("unexpected: %+v", cl)
 	}
+	assertJSONKeys(t, rec.Body.Bytes(), []string{"id", "full_name", "birthday"})
 
 	if rec = do(t, srv, http.MethodGet, "/api/v1/site-clients/9999", ""); rec.Code != http.StatusNotFound || errCode(t, rec) != "site_client_not_found" {
 		t.Errorf("got %d %s", rec.Code, rec.Body)
 	}
+}
+
+func TestSearchSiteCandidatesHTTP(t *testing.T) {
+	crm := &siteCandidateCRM{results: []client.CRMClient{
+		{ID: "1352", SourceFullName: "Иванов Иван Бек кызы", Birthday: &client.Date{Year: 1982, Month: 4, Day: 15}, Clinic: "Не отдавать", FirstName: "Внутреннее имя"},
+		{ID: "26176", SourceFullName: "Иванов Иван"},
+	}}
+	site := &siteCandidateSite{record: client.SiteClient{ID: 3590, FullName: "Ваня Иванов", Birthday: &client.Date{Year: 1983, Month: 1, Day: 1}}}
+	srv := newSiteCandidateTestServer(t, crm, site)
+	rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/3590/candidates", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	assertKeys(t, response, []string{"site_client", "candidates", "search_status"})
+	var status string
+	_ = json.Unmarshal(response["search_status"], &status)
+	if status != "completed" {
+		t.Fatalf("search_status = %q", status)
+	}
+	var siteCard map[string]json.RawMessage
+	_ = json.Unmarshal(response["site_client"], &siteCard)
+	assertKeys(t, siteCard, []string{"id", "full_name", "birthday"})
+	var siteID, siteName, siteBirthday string
+	_ = json.Unmarshal(siteCard["id"], &siteID)
+	_ = json.Unmarshal(siteCard["full_name"], &siteName)
+	_ = json.Unmarshal(siteCard["birthday"], &siteBirthday)
+	if siteID != "3590" || siteName != "Ваня Иванов" || siteBirthday != "1983-01-01" {
+		t.Fatalf("unexpected SITE card: %s", response["site_client"])
+	}
+	var candidates []map[string]json.RawMessage
+	if err := json.Unmarshal(response["candidates"], &candidates); err != nil || len(candidates) == 0 {
+		t.Fatalf("candidates: %s (%v)", response["candidates"], err)
+	}
+	if len(candidates) != 2 {
+		t.Fatalf("got %d candidates, want 2", len(candidates))
+	}
+	for i, candidate := range candidates {
+		assertKeys(t, candidate, []string{"id", "full_name", "birthday", "bitrix_url"})
+		var id, fullName, bitrixURL string
+		_ = json.Unmarshal(candidate["id"], &id)
+		_ = json.Unmarshal(candidate["full_name"], &fullName)
+		_ = json.Unmarshal(candidate["bitrix_url"], &bitrixURL)
+		wantID := []string{"1352", "26176"}[i]
+		wantName := []string{"Иванов Иван Бек кызы", "Иванов Иван"}[i]
+		wantBirthday := []string{`"1982-04-15"`, "null"}[i]
+		if bitrixURL != "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/"+wantID+"/" || id != wantID || fullName != wantName || string(candidate["birthday"]) != wantBirthday {
+			t.Fatalf("unexpected CRM card: %s", candidate)
+		}
+	}
+	if _, exists := response["search_reason"]; exists {
+		t.Fatal("completed response contains search_reason")
+	}
+
+	for _, tc := range []struct {
+		id         string
+		wantStatus string
+		wantReason string
+	}{
+		{id: "3591", wantStatus: "completed"},
+		{id: "3592", wantStatus: "not_performed", wantReason: "no_searchable_name"},
+	} {
+		crm.ctx = nil
+		crm.results = nil
+		site.record = client.SiteClient{ID: 3591, FullName: "Найденная запись"}
+		if tc.wantReason != "" {
+			site.record = client.SiteClient{ID: 3592}
+		}
+		rec = do(t, srv, http.MethodGet, "/api/v1/site-clients/"+tc.id+"/candidates", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", tc.id, rec.Code, rec.Body)
+		}
+		response = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		wantKeys := []string{"site_client", "candidates", "search_status"}
+		if tc.wantReason != "" {
+			wantKeys = append(wantKeys, "search_reason")
+		}
+		assertKeys(t, response, wantKeys)
+		_ = json.Unmarshal(response["search_status"], &status)
+		if status != tc.wantStatus {
+			t.Errorf("%s search_status = %q", tc.id, status)
+		}
+		var reason string
+		if raw, ok := response["search_reason"]; ok {
+			_ = json.Unmarshal(raw, &reason)
+		}
+		if reason != tc.wantReason {
+			t.Errorf("%s search_reason = %q", tc.id, reason)
+		}
+		if string(response["candidates"]) != "[]" {
+			t.Errorf("%s candidates = %s, want []", tc.id, response["candidates"])
+		}
+		if tc.wantReason != "" && !strings.Contains(string(response["site_client"]), `"birthday":null`) {
+			t.Errorf("birthday is not JSON null: %s", response["site_client"])
+		}
+		if tc.wantReason != "" && crm.ctx != nil {
+			t.Fatal("not_performed called CRM")
+		}
+	}
+}
+
+type siteCandidateCRM struct {
+	searchErr error
+	results   []client.CRMClient
+	ctx       context.Context
+}
+
+func (s *siteCandidateCRM) Search(ctx context.Context, _ string, _ int) ([]client.CRMClient, error) {
+	s.ctx = ctx
+	return s.results, s.searchErr
+}
+
+func (s *siteCandidateCRM) GetByID(context.Context, string) (client.CRMClient, error) {
+	return client.CRMClient{}, client.ErrCRMNotFound
+}
+
+type siteCandidateSite struct {
+	getErr error
+	record client.SiteClient
+	ctx    context.Context
+	id     int64
+}
+
+func (s *siteCandidateSite) GetByID(ctx context.Context, id int64) (client.SiteClient, error) {
+	s.ctx, s.id = ctx, id
+	return s.record, s.getErr
+}
+
+type contextMarkerKey struct{}
+
+func newSiteCandidateTestServer(t *testing.T, crm ports.CRMReader, site ports.SiteReader) *gin.Engine {
+	t.Helper()
+	clock := ports.SystemClock{}
+	linkService := services.NewClientLinkService(crm, site, &memLinkRepo{}, tokenOutbound.NewHMACToken([32]byte{1}, clock), clock)
+	router, err := web.NewRouter(
+		handlers.NewClientHandler(services.NewClientSearchService(crm, site)),
+		handlers.NewLinkHandler(linkService),
+		handlers.NewAssessmentHandler(linkService),
+		handlers.NewHealthHandler(func(context.Context) error { return nil }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return router
+}
+
+func TestSearchSiteCandidatesContextAndErrorMapping(t *testing.T) {
+	marker := &struct{}{}
+	crm := &siteCandidateCRM{results: []client.CRMClient{{ID: "1352", SourceFullName: "Имя Фамилия"}}}
+	site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: "Имя Фамилия"}}
+	srv := newSiteCandidateTestServer(t, crm, site)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/site-clients/73/candidates", nil)
+	req = req.WithContext(context.WithValue(req.Context(), contextMarkerKey{}, marker))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || site.id != 73 || site.ctx != req.Context() || crm.ctx != req.Context() || crm.ctx.Value(contextMarkerKey{}) != marker {
+		t.Fatalf("request context/id not propagated: status=%d site_id=%d", rec.Code, site.id)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		siteErr    error
+		crmErr     error
+		path       string
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "site not found", siteErr: client.ErrSiteNotFound, path: "73", wantStatus: 404, wantCode: "site_client_not_found"},
+		{name: "site unavailable", siteErr: ports.ErrSiteSourceUnavailable, path: "73", wantStatus: 503, wantCode: "site_source_unavailable"},
+		{name: "crm unavailable", crmErr: ports.ErrCRMSourceUnavailable, path: "73", wantStatus: 503, wantCode: "crm_source_unavailable"},
+		{name: "crm invalid response", crmErr: ports.ErrCRMSourceInvalidResponse, path: "73", wantStatus: 502, wantCode: "crm_source_invalid_response"},
+		{name: "crm search failed", crmErr: ports.ErrCRMSearchFailed, path: "73", wantStatus: 502, wantCode: "crm_search_failed"},
+		{name: "invalid source data", siteErr: client.ErrInvalidSourceData, path: "73", wantStatus: 502, wantCode: "invalid_source_client_data"},
+		{name: "invalid id", path: "abc", wantStatus: 400, wantCode: "invalid_id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			crm := &siteCandidateCRM{searchErr: tc.crmErr}
+			site := &siteCandidateSite{getErr: tc.siteErr, record: client.SiteClient{ID: 73, FullName: "Имя Фамилия"}}
+			srv := newSiteCandidateTestServer(t, crm, site)
+			rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/"+tc.path+"/candidates", "")
+			if rec.Code != tc.wantStatus || errCode(t, rec) != tc.wantCode {
+				t.Fatalf("got %d %s, want %d %s", rec.Code, rec.Body, tc.wantStatus, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestMinimalClientDTOErrorsAndNullBirthday(t *testing.T) {
+	crm := &siteCandidateCRM{results: []client.CRMClient{{ID: "26176", SourceFullName: "Имя Фамилия"}}}
+	site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: "Имя Фамилия"}}
+	srv := newSiteCandidateTestServer(t, crm, site)
+	for _, path := range []string{"/api/v1/crm-clients?q=Имя", "/api/v1/site-clients/73"} {
+		rec := do(t, srv, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"birthday":null`) {
+			t.Fatalf("nullable birthday: %d %s", rec.Code, rec.Body)
+		}
+		if strings.Contains(path, "crm-clients") {
+			var cards []json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || len(cards) != 1 {
+				t.Fatalf("CRM cards: %s (%v)", rec.Body, err)
+			}
+			assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
+		} else {
+			assertJSONKeys(t, rec.Body.Bytes(), []string{"id", "full_name", "birthday"})
+		}
+	}
+	for _, invalidID := range []string{"", "0", "01", "-1", "https://example.invalid/1", "9223372036854775808"} {
+		for _, path := range []string{"/api/v1/crm-clients?q=Имя", "/api/v1/site-clients/73/candidates"} {
+			crm.results = []client.CRMClient{{ID: "26176"}, {ID: invalidID}}
+			rec := do(t, srv, http.MethodGet, path, "")
+			if rec.Code != http.StatusBadGateway || errCode(t, rec) != "invalid_source_client_data" {
+				t.Fatalf("invalid CRM ID %q: %d %s", invalidID, rec.Code, rec.Body)
+			}
+			assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+		}
+	}
+}
+
+func assertJSONKeys(t *testing.T, body []byte, want []string) {
+	t.Helper()
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	assertKeys(t, got, want)
+}
+
+func assertKeys(t *testing.T, got map[string]json.RawMessage, want []string) {
+	t.Helper()
+	wantSet := make(map[string]bool, len(want))
+	for _, key := range want {
+		wantSet[key] = true
+	}
+	if len(got) != len(wantSet) {
+		t.Fatalf("JSON keys = %v, want %v", keys(got), want)
+	}
+	for key := range wantSet {
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing JSON key %q", key)
+		}
+	}
+	for key := range got {
+		if !wantSet[key] {
+			t.Errorf("unexpected JSON key %q", key)
+		}
+	}
+}
+
+func keys(m map[string]json.RawMessage) []string {
+	out := make([]string, 0, len(m))
+	for key := range m {
+		out = append(out, key)
+	}
+	return out
 }
 
 func TestCreateLinkErrors(t *testing.T) {
@@ -382,6 +649,7 @@ func TestInvalidSiteIDHTTP(t *testing.T) {
 	}
 	for _, raw := range []string{" ", "1.0", "1e2", "0x1", "1_2", "9223372036854775808", "-9223372036854775809"} {
 		check(http.MethodGet, "/api/v1/site-clients/"+url.PathEscape(raw), "", "invalid_id")
+		check(http.MethodGet, "/api/v1/site-clients/"+url.PathEscape(raw)+"/candidates", "", "invalid_id")
 		pair, err := json.Marshal(handlers.AssessmentRequest{CRMID: "1352", SiteID: raw})
 		if err != nil {
 			t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	b24 "github.com/bitrix24/b24gosdk"
 	"github.com/bitrix24/b24gosdk/b24test"
@@ -197,7 +198,7 @@ func TestExpansionSharedBudget(t *testing.T) {
 	}{
 		{"deduplicate across filters", [][]byte{listPage(nil, map[string]any{"id": 1, "title": "Другой"}), listPage(nil, row, map[string]any{"id": 2, "title": "Малинов"})}, 2, 2, nil},
 		{"exhaustion", [][]byte{listPage(nil), listPage(b24test.Ptr(50), row)}, 2, 2, errPages},
-		{"error", [][]byte{listPage(nil), b24test.ErrorBody("ACCESS_DENIED", "private")}, 2, 2, errAccess},
+		{"error", [][]byte{listPage(nil), b24test.ErrorBody("ACCESS_DENIED", "private")}, 2, 2, ports.ErrCRMSourceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, tc.replies...)
