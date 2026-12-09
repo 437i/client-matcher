@@ -714,3 +714,206 @@ func TestInvalidSiteIDHTTP(t *testing.T) {
 		}
 	}
 }
+
+const manualSearchPath = "/api/v1/crm-clients/search"
+
+func TestManualSearchName(t *testing.T) {
+	srv := newTestServer(t, &memLinkRepo{})
+	for _, tc := range []struct {
+		query string
+		ids   []string
+	}{
+		{"Иван", []string{"1352", "1353"}},
+		{"Иванов Иван", []string{"1352"}},
+		{"Королёв Пётр", []string{"1354"}},
+		{"Несуществующий", nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"mode": "name", "query": tc.query})
+			rec := do(t, srv, http.MethodPost, manualSearchPath, string(body))
+			if rec.Code != 200 {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
+			}
+			var cards []json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || cards == nil || len(cards) != len(tc.ids) {
+				t.Fatalf("cards=%s err=%v", rec.Body, err)
+			}
+			for i, raw := range cards {
+				assertJSONKeys(t, raw, []string{"id", "full_name", "birthday", "bitrix_url"})
+				var card handlers.CRMClientResponse
+				if err := json.Unmarshal(raw, &card); err != nil {
+					t.Fatal(err)
+				}
+				if card.ID != tc.ids[i] || card.FullName == "" || card.BitrixURL != "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/"+card.ID+"/" {
+					t.Fatalf("card=%+v", card)
+				}
+			}
+			if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+				t.Fatal("wrong Content-Type")
+			}
+		})
+	}
+}
+
+type manualSearchCRM struct {
+	results               []client.CRMClient
+	record                client.CRMClient
+	err                   error
+	searchCalls, getCalls int
+	ctx                   context.Context
+	query, id             string
+	limit                 int
+	after                 func()
+}
+
+func (s *manualSearchCRM) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
+	s.searchCalls++
+	s.ctx, s.query, s.limit = ctx, query, limit
+	if s.after != nil {
+		s.after()
+	}
+	return s.results, s.err
+}
+func (s *manualSearchCRM) GetByID(ctx context.Context, id string) (client.CRMClient, error) {
+	s.getCalls++
+	s.ctx, s.id = ctx, id
+	if s.after != nil {
+		s.after()
+	}
+	return s.record, s.err
+}
+
+func TestManualSearchIDAndContext(t *testing.T) {
+	for _, mode := range []string{"name", "id"} {
+		t.Run(mode, func(t *testing.T) {
+			crm := &manualSearchCRM{record: client.CRMClient{ID: "1352", SourceFullName: "Иванов Иван"}}
+			crm.results = []client.CRMClient{crm.record}
+			srv := newSiteCandidateTestServer(t, crm, &siteCandidateSite{})
+			body := `{"mode":"id","id":"1352"}`
+			if mode == "name" {
+				body = `{"mode":"name","query":"  Иванов Иван  "}`
+			}
+			req := httptest.NewRequest(http.MethodPost, manualSearchPath, strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), contextMarkerKey{}, "marker"))
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != 200 || crm.ctx != req.Context() {
+				t.Fatalf("status=%d context lost", rec.Code)
+			}
+			if mode == "id" && (crm.getCalls != 1 || crm.searchCalls != 0 || crm.id != "1352") {
+				t.Fatal("wrong ID dispatch")
+			}
+			if mode == "name" && (crm.getCalls != 0 || crm.searchCalls != 1 || crm.query != "Иванов Иван" || crm.limit != 50) {
+				t.Fatal("wrong name dispatch")
+			}
+			var cards []json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || len(cards) != 1 {
+				t.Fatalf("cards=%s err=%v", rec.Body, err)
+			}
+			assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
+			var card handlers.CRMClientResponse
+			if err := json.Unmarshal(cards[0], &card); err != nil {
+				t.Fatal(err)
+			}
+			if card.ID != "1352" || card.FullName != "Иванов Иван" || card.Birthday != nil || card.BitrixURL != "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/1352/" {
+				t.Fatalf("card=%+v", card)
+			}
+			if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+				t.Fatal("wrong Content-Type")
+			}
+		})
+	}
+}
+
+func assertManualSearchError(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if rec.Code != status || errCode(t, rec) != code {
+		t.Fatalf("got %d %s, want %d %s", rec.Code, rec.Body, status, code)
+	}
+	assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+	if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatal("wrong Content-Type")
+	}
+}
+
+func TestManualSearchErrors(t *testing.T) {
+	for _, mode := range []string{"name", "id"} {
+		for _, tc := range []struct {
+			name   string
+			err    error
+			status int
+			code   string
+		}{
+			{"not found", client.ErrCRMNotFound, 404, "crm_client_not_found"},
+			{"unavailable", ports.ErrCRMSourceUnavailable, 503, "crm_source_unavailable"},
+			{"invalid response", ports.ErrCRMSourceInvalidResponse, 502, "crm_source_invalid_response"},
+			{"search failed", ports.ErrCRMSearchFailed, 502, "crm_search_failed"},
+			{"internal timeout", errors.Join(ports.ErrCRMSourceUnavailable, context.DeadlineExceeded), 503, "crm_source_unavailable"},
+			{"DTO mapping", nil, 502, "invalid_source_client_data"},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				crm := &manualSearchCRM{err: tc.err, record: client.CRMClient{ID: "01"}, results: []client.CRMClient{{ID: "1352"}, {ID: "01"}}}
+				body := `{"mode":"id","id":"1352"}`
+				if mode == "name" {
+					body = `{"mode":"name","query":"Иван"}`
+				}
+				srv := newSiteCandidateTestServer(t, crm, &siteCandidateSite{})
+				rec := do(t, srv, http.MethodPost, manualSearchPath, body)
+				assertManualSearchError(t, rec, tc.status, tc.code)
+			})
+		}
+	}
+}
+
+func TestManualSearchValidationDoesNotReadSources(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		status int
+		code   string
+	}{
+		{`{}`, 400, "invalid_body"},
+		{`{"mode":"name","query":"Иван","id":null}`, 400, "invalid_body"},
+		{`{"mode":"id","id":"01"}`, 400, "invalid_body"},
+		{`{"mode":"name","query":"   "}`, 400, "invalid_body"},
+		{`{"mode":"id","id":1}`, 400, "invalid_body"},
+		{`{"mode":"id","id":"1"} {}`, 400, "invalid_body"},
+		{strings.Repeat(" ", 16*1024+1), 413, "request_too_large"},
+	} {
+		crm := &manualSearchCRM{}
+		site := &siteCandidateSite{}
+		rec := do(t, newSiteCandidateTestServer(t, crm, site), http.MethodPost, manualSearchPath, tc.body)
+		assertManualSearchError(t, rec, tc.status, tc.code)
+		if crm.searchCalls != 0 || crm.getCalls != 0 || site.ctx != nil {
+			t.Fatal("invalid body reached source")
+		}
+	}
+}
+
+func TestManualSearchIncomingContext(t *testing.T) {
+	for _, mode := range []string{"name", "id"} {
+		for _, deadline := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/deadline=%t", mode, deadline), func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				status, code := 499, "request_canceled"
+				if deadline {
+					ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+					defer cancel()
+					status, code = 504, "timeout"
+				}
+				crm := &manualSearchCRM{record: client.CRMClient{ID: "1"}, results: []client.CRMClient{{ID: "1"}}, after: cancel}
+				body := `{"mode":"id","id":"1"}`
+				if mode == "name" {
+					body = `{"mode":"name","query":"Иван"}`
+				}
+				req := httptest.NewRequest(http.MethodPost, manualSearchPath, strings.NewReader(body)).WithContext(ctx)
+				rec := httptest.NewRecorder()
+				newSiteCandidateTestServer(t, crm, &siteCandidateSite{}).ServeHTTP(rec, req)
+				assertManualSearchError(t, rec, status, code)
+				if crm.ctx != ctx {
+					t.Fatal("context lost")
+				}
+			})
+		}
+	}
+}

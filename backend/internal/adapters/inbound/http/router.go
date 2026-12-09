@@ -31,6 +31,7 @@ func NewRouter(
 	v1.POST("/link-assessments", assessmentHandler.Assess)
 
 	v1.GET("/crm-clients", clientHandler.Search)
+	v1.POST("/crm-clients/search", clientHandler.SearchManual)
 	v1.GET("/site-clients/:id", clientHandler.GetSiteClient)
 	v1.GET("/site-clients/:id/candidates", clientHandler.SearchSiteCandidates)
 

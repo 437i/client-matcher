@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/437i/client-matcher/backend/internal/application/services"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
 type ClientHandler struct {
@@ -96,4 +97,31 @@ func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+func (h *ClientHandler) SearchManual(c *gin.Context) {
+	req, err := bindManualSearchJSON(c)
+	if err != nil {
+		return
+	}
+
+	var clients []client.CRMClient
+	switch req.Mode {
+	case "name":
+		clients, err = h.clientService.SearchClients(c.Request.Context(), req.Query)
+	case "id":
+		var record client.CRMClient
+		record, err = h.clientService.GetCRMClient(c.Request.Context(), req.ID)
+		clients = []client.CRMClient{record}
+	}
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	responses, err := newCRMClientResponses(clients)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, responses)
 }

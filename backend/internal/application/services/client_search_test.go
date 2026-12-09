@@ -303,3 +303,80 @@ func TestSearchSiteCandidatesInternalCRMTimeoutAndEmptyResults(t *testing.T) {
 		}
 	})
 }
+
+type manualGetCRM struct {
+	get func(context.Context, string) (client.CRMClient, error)
+}
+
+func (f manualGetCRM) Search(context.Context, string, int) ([]client.CRMClient, error) {
+	panic("unexpected Search")
+}
+func (f manualGetCRM) GetByID(ctx context.Context, id string) (client.CRMClient, error) {
+	return f.get(ctx, id)
+}
+
+func TestGetCRMClientPreservesContextAndResult(t *testing.T) {
+	ctx := context.WithValue(context.Background(), struct{}{}, "marker")
+	want := client.CRMClient{ID: "1352", SourceFullName: "Иванов Иван"}
+	crm := manualGetCRM{get: func(got context.Context, id string) (client.CRMClient, error) {
+		if got != ctx || id != want.ID {
+			t.Fatal("context or ID lost")
+		}
+		return want, nil
+	}}
+	got, err := NewClientSearchService(crm, searchSite{}).GetCRMClient(ctx, want.ID)
+	if err != nil || got != want {
+		t.Fatalf("result=%+v err=%v", got, err)
+	}
+}
+
+func TestGetCRMClientPropagatesErrors(t *testing.T) {
+	cause := &wrappedSourceCause{label: "synthetic CRM cause"}
+	for _, category := range []error{client.ErrCRMNotFound, ports.ErrCRMSourceUnavailable, ports.ErrCRMSourceInvalidResponse, ports.ErrCRMSearchFailed} {
+		t.Run(category.Error(), func(t *testing.T) {
+			sourceErr := errors.Join(category, cause)
+			crm := manualGetCRM{get: func(context.Context, string) (client.CRMClient, error) { return client.CRMClient{}, sourceErr }}
+			_, err := NewClientSearchService(crm, searchSite{}).GetCRMClient(context.Background(), "1")
+			var gotCause *wrappedSourceCause
+			if !errors.Is(err, category) || !errors.Is(err, cause) || !errors.As(err, &gotCause) || gotCause != cause {
+				t.Fatalf("lost error: %v", err)
+			}
+		})
+	}
+}
+
+func TestGetCRMClientChecksContextAfterPort(t *testing.T) {
+	for _, portErr := range []error{nil, ports.ErrCRMSourceUnavailable} {
+		ctx, cancel := context.WithCancel(context.Background())
+		crm := manualGetCRM{get: func(got context.Context, _ string) (client.CRMClient, error) {
+			if got != ctx {
+				t.Fatal("context lost")
+			}
+			cancel()
+			return client.CRMClient{ID: "1"}, portErr
+		}}
+		got, err := NewClientSearchService(crm, searchSite{}).GetCRMClient(ctx, "1")
+		if got != (client.CRMClient{}) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("result=%+v err=%v", got, err)
+		}
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	defer cancel()
+	crm := manualGetCRM{get: func(context.Context, string) (client.CRMClient, error) {
+		return client.CRMClient{ID: "1"}, ports.ErrCRMSourceUnavailable
+	}}
+	got, err := NewClientSearchService(crm, searchSite{}).GetCRMClient(ctx, "1")
+	if got != (client.CRMClient{}) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("result=%+v err=%v", got, err)
+	}
+}
+
+func TestGetCRMClientInternalTimeoutRemainsSourceError(t *testing.T) {
+	crm := manualGetCRM{get: func(context.Context, string) (client.CRMClient, error) {
+		return client.CRMClient{}, errors.Join(ports.ErrCRMSourceUnavailable, context.DeadlineExceeded)
+	}}
+	_, err := NewClientSearchService(crm, searchSite{}).GetCRMClient(context.Background(), "1")
+	if !errors.Is(err, ports.ErrCRMSourceUnavailable) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error=%v", err)
+	}
+}

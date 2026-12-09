@@ -181,3 +181,61 @@ func TestBitrixWorkflow(t *testing.T) {
 		t.Fatal("failed read must be fresh and must not write a link")
 	}
 }
+
+func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
+	for _, mode := range []string{"name", "id"} {
+		for _, tc := range []struct {
+			name, body string
+			status     int
+			code       string
+		}{
+			{"access denied", string(b24test.ErrorBody("ACCESS_DENIED", "PRIVATE_SYNTHETIC_RESPONSE")), 503, "crm_source_unavailable"},
+			{"REST not found", string(b24test.ErrorBody("NOT_FOUND", "PRIVATE_SYNTHETIC_RESPONSE")), 503, "crm_source_unavailable"},
+			{"invalid structure", `{"result":{}}`, 502, "crm_source_invalid_response"},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				var logs bytes.Buffer
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(previous) })
+				calls := 0
+				transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
+					if req.Body != nil {
+						defer req.Body.Close()
+					}
+					suffix := "/crm.item.get.json"
+					if mode == "name" {
+						suffix = "/crm.item.list.json"
+					}
+					if !strings.HasSuffix(req.URL.Path, suffix) {
+						t.Fatalf("unexpected method: %s", req.URL.Path)
+					}
+					calls++
+					body := tc.body
+					if mode == "name" && calls == 1 {
+						body = string(b24test.WrappedListResult("items", []any{map[string]any{"id": 1, "title": "Иванов Иван"}}, b24test.Ptr(50), nil))
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+				})
+				sdk := b24.NewClient("https://example.invalid/rest/1/synthetic-webhook/", b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
+				srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), &siteCandidateSite{})
+				body := `{"mode":"id","id":"1"}`
+				wantCalls := 1
+				if mode == "name" {
+					body = `{"mode":"name","query":"Иван"}`
+					wantCalls = 2
+				}
+				rec := do(t, srv, http.MethodPost, manualSearchPath, body)
+				assertManualSearchError(t, rec, tc.status, tc.code)
+				if calls != wantCalls {
+					t.Fatalf("calls=%d want=%d", calls, wantCalls)
+				}
+				for _, marker := range []string{"PRIVATE_SYNTHETIC_RESPONSE", "synthetic-webhook", "Иванов Иван", "Иван"} {
+					if strings.Contains(rec.Body.String(), marker) || strings.Contains(logs.String(), marker) {
+						t.Fatal("source/request details leaked")
+					}
+				}
+			})
+		}
+	}
+}

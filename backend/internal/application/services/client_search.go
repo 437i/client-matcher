@@ -55,6 +55,14 @@ func (s *ClientSearchService) SearchClients(ctx context.Context, query string) (
 	return clients, err
 }
 
+func (s *ClientSearchService) GetCRMClient(ctx context.Context, id string) (client.CRMClient, error) {
+	record, err := s.crmRepo.GetByID(ctx, id)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return client.CRMClient{}, ctxErr
+	}
+	return record, err
+}
+
 // GetSiteClient нужен интерфейсу, чтобы показать редактору, кому принадлежит
 // введённый им ID сайта, до сохранения связи.
 func (s *ClientSearchService) GetSiteClient(ctx context.Context, id int64) (client.SiteClient, error) {
