@@ -2,6 +2,12 @@
 
 Дата обновления 2026-12-09. [Дорожная карта](roadmap.md)
 
+## SITE-first — backend-пакет 13: локальный decoder ручного поиска
+
+Задача 3.28 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES и без блокирующих findings. Добавлены два новых файла `manual_search_decode.go` и `manual_search_decode_test.go`. Decoder принимает ровно один JSON-объект до 16 КиБ, различает режимы `name` и `id`, требует обязательные строки, запрещает поле другого режима с любым значением (включая `null`), игнорирует неизвестные ключи, отклоняет URL и неканонический ID, возвращает безопасные 400 `invalid_body` и 413 `request_too_large`. Маршрут `POST /api/v1/crm-clients/search` пока не подключён (это 3.4); прочие handlers не изменены.
+
+Проверки: `go test ./internal/adapters/inbound/http/handlers/...` (160 passed), `go test -race` по handlers, `go vet ./...`, `go build ./...`, `gofmt -l` и `git diff --check` прошли. `go test ./...` — 892 passed, единственный fail — ожидаемый `TestSpecPathsMatchRouter` до 3.7/3.29. Low-замечания ревью (зависимость проверки ID от `bitrixChildCardURL`, буквальное сравнение ключей, отдельные непокрытые кейсы) необязательны; Info о необходимости `return` без `respondError` в handler 3.4, дублировании лимита с `bindLinkJSON` и экспорте DTO для parity-проверок учтены к 3.4/3.7/3.29. Следующий пакет — 3.4.
+
 ## SITE-first — backend-пакет 12: SITE-first HTTP и регрессия DTO
 
 Задача 3.27 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES и без блокирующих findings. Закреплены все десять состояний таблицы design для `GET /api/v1/site-clients/{id}/candidates`: три ответа 200, 404 `site_client_not_found`, 400 `invalid_id`, 503 `site_source_unavailable` и `crm_source_unavailable`, 502 `crm_search_failed`, `crm_source_invalid_response` и `invalid_source_client_data`, включая одинаковый mapping для прямых и `%w`-обёрнутых ошибок. Проверены точные ключи карточек, отсутствие полей источника, `birthday: null`, пустой `candidates: []`, `search_reason` только в `not_performed` и тело ошибки ровно `{code, message}` без частичной выдачи. В `production_test.go` старые поля имени заменены на `full_name` с точными ключами; при обрыве SITE ожидается 503 `site_source_unavailable` вместо прежнего 500, что соответствует `site/postgres/repo.go`, `mapError` и design.
