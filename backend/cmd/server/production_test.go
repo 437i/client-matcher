@@ -593,13 +593,13 @@ func TestProductionProcess(t *testing.T) {
 				cmd := child.cmd
 				requireProcessResponse(t, earlyCtx, result, address, "/healthz", http.StatusOK, map[string]string{"status": "ok"})
 
-				card := map[string]string{"id": "9007199254740993", "short_name": "Иван", "last_name": "Петров", "birthday": "2020-01-02"}
+				card := map[string]string{"id": "9007199254740993", "full_name": "Иван Петров", "birthday": "2020-01-02"}
 				requireProcessResponse(t, earlyCtx, result, address, sitePath, http.StatusOK, card)
 				if source == "SITE" {
 					if _, err := siteDB.Exec(earlyCtx, "UPDATE public.children SET title='Иван Сидоров' WHERE id=9007199254740993"); err != nil {
 						t.Fatal(err)
 					}
-					card["last_name"] = "Сидоров"
+					card["full_name"] = "Иван Сидоров"
 					requireProcessResponse(t, earlyCtx, result, address, sitePath, http.StatusOK, card)
 				}
 
@@ -621,7 +621,7 @@ func TestProductionProcess(t *testing.T) {
 					requireProcessResponse(t, earlyCtx, result, address, "/healthz", http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 					requireProcessResponse(t, earlyCtx, result, address, sitePath, http.StatusOK, card)
 				} else {
-					requireProcessResponse(t, earlyCtx, result, address, sitePath, http.StatusInternalServerError, map[string]string{"code": "internal_error", "message": "Внутренняя ошибка сервера"})
+					requireProcessResponse(t, earlyCtx, result, address, sitePath, http.StatusServiceUnavailable, map[string]string{"code": "site_source_unavailable", "message": "Внутренняя ошибка сервера"})
 					requireProcessResponse(t, earlyCtx, result, address, "/healthz", http.StatusOK, map[string]string{"status": "ok"})
 					if !processDBSession(t, earlyCtx, od, odRoute.User) {
 						t.Fatal("OD had no live application session after SITE disconnect")

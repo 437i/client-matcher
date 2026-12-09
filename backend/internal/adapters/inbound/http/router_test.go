@@ -5,7 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	tokenOutbound "github.com/437i/client-matcher/backend/internal/adapters/outbound"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	web "github.com/437i/client-matcher/backend/internal/adapters/inbound/http"
 	"github.com/437i/client-matcher/backend/internal/adapters/inbound/http/handlers"
+	tokenOutbound "github.com/437i/client-matcher/backend/internal/adapters/outbound"
 	crmCSV "github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/csv"
 	siteCSV "github.com/437i/client-matcher/backend/internal/adapters/outbound/site/csv"
 	"github.com/437i/client-matcher/backend/internal/application/ports"
@@ -221,14 +223,23 @@ func TestGetSiteClient(t *testing.T) {
 
 func TestSearchSiteCandidatesHTTP(t *testing.T) {
 	crm := &siteCandidateCRM{results: []client.CRMClient{
-		{ID: "1352", SourceFullName: "Иванов Иван Бек кызы", Birthday: &client.Date{Year: 1982, Month: 4, Day: 15}, Clinic: "Не отдавать", FirstName: "Внутреннее имя"},
+		{
+			ID: "1352", SourceFullName: "Иванов Иван Бек кызы", Birthday: &client.Date{Year: 1982, Month: 4, Day: 15},
+			Clinic: "Тестовая клиника", FirstName: "Иван", LastName: "Иванов", Patronymic: "Петрович",
+		},
 		{ID: "26176", SourceFullName: "Иванов Иван"},
 	}}
-	site := &siteCandidateSite{record: client.SiteClient{ID: 3590, FullName: "Ваня Иванов", Birthday: &client.Date{Year: 1983, Month: 1, Day: 1}}}
+	site := &siteCandidateSite{record: client.SiteClient{
+		ID: 3590, FullName: "Ваня Иванов", ShortName: "Ваня", LastName: "Иванов",
+		Birthday: &client.Date{Year: 1983, Month: 1, Day: 1},
+	}}
 	srv := newSiteCandidateTestServer(t, crm, site)
 	rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/3590/candidates", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", got)
 	}
 	var response map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
@@ -273,7 +284,6 @@ func TestSearchSiteCandidatesHTTP(t *testing.T) {
 	if _, exists := response["search_reason"]; exists {
 		t.Fatal("completed response contains search_reason")
 	}
-
 	for _, tc := range []struct {
 		id         string
 		wantStatus string
@@ -315,11 +325,16 @@ func TestSearchSiteCandidatesHTTP(t *testing.T) {
 		if string(response["candidates"]) != "[]" {
 			t.Errorf("%s candidates = %s, want []", tc.id, response["candidates"])
 		}
-		if tc.wantReason != "" && !strings.Contains(string(response["site_client"]), `"birthday":null`) {
-			t.Errorf("birthday is not JSON null: %s", response["site_client"])
+		var card map[string]json.RawMessage
+		if err := json.Unmarshal(response["site_client"], &card); err != nil {
+			t.Fatal(err)
 		}
-		if tc.wantReason != "" && crm.ctx != nil {
-			t.Fatal("not_performed called CRM")
+		assertKeys(t, card, []string{"id", "full_name", "birthday"})
+		if string(card["birthday"]) != "null" {
+			t.Errorf("%s: birthday = %s, want null", tc.id, card["birthday"])
+		}
+		if called := crm.ctx != nil; called != (tc.wantStatus == "completed") {
+			t.Fatalf("%s: CRM called = %t", tc.wantStatus, called)
 		}
 	}
 }
@@ -396,15 +411,50 @@ func TestSearchSiteCandidatesContextAndErrorMapping(t *testing.T) {
 		{name: "crm invalid response", crmErr: ports.ErrCRMSourceInvalidResponse, path: "73", wantStatus: 502, wantCode: "crm_source_invalid_response"},
 		{name: "crm search failed", crmErr: ports.ErrCRMSearchFailed, path: "73", wantStatus: 502, wantCode: "crm_search_failed"},
 		{name: "invalid source data", siteErr: client.ErrInvalidSourceData, path: "73", wantStatus: 502, wantCode: "invalid_source_client_data"},
+		{name: "invalid CRM card data", crmErr: client.ErrInvalidSourceData, path: "73", wantStatus: 502, wantCode: "invalid_source_client_data"},
 		{name: "invalid id", path: "abc", wantStatus: 400, wantCode: "invalid_id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			crm := &siteCandidateCRM{searchErr: tc.crmErr}
-			site := &siteCandidateSite{getErr: tc.siteErr, record: client.SiteClient{ID: 73, FullName: "Имя Фамилия"}}
-			srv := newSiteCandidateTestServer(t, crm, site)
-			rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/"+tc.path+"/candidates", "")
-			if rec.Code != tc.wantStatus || errCode(t, rec) != tc.wantCode {
-				t.Fatalf("got %d %s, want %d %s", rec.Code, rec.Body, tc.wantStatus, tc.wantCode)
+			check := func(t *testing.T, siteErr, crmErr error) {
+				t.Helper()
+				var logs bytes.Buffer
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(previous) })
+
+				crm := &siteCandidateCRM{
+					searchErr: crmErr,
+					results:   []client.CRMClient{{ID: "1352", SourceFullName: "Иванов Иван"}},
+				}
+				site := &siteCandidateSite{getErr: siteErr, record: client.SiteClient{ID: 73, FullName: "Иван Иванов"}}
+				srv := newSiteCandidateTestServer(t, crm, site)
+				rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/"+tc.path+"/candidates", "")
+				if rec.Code != tc.wantStatus || errCode(t, rec) != tc.wantCode {
+					t.Fatalf("got %d %s, want %d %s", rec.Code, rec.Body, tc.wantStatus, tc.wantCode)
+				}
+				assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+				if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+					t.Errorf("Content-Type = %q", got)
+				}
+				for _, marker := range []string{"PRIVATE_SYNTHETIC_SQL", "PRIVATE_SYNTHETIC_SDK"} {
+					if strings.Contains(rec.Body.String(), marker) || strings.Contains(logs.String(), marker) {
+						t.Error("source details leaked to HTTP response or logs")
+					}
+				}
+				if tc.wantStatus >= 500 && !strings.Contains(logs.String(), "code="+tc.wantCode) {
+					t.Error("expected the public error code in the log")
+				}
+			}
+			t.Run("direct", func(t *testing.T) { check(t, tc.siteErr, tc.crmErr) })
+			if tc.siteErr != nil {
+				t.Run("wrapped", func(t *testing.T) {
+					check(t, fmt.Errorf("PRIVATE_SYNTHETIC_SQL: %w", tc.siteErr), nil)
+				})
+			}
+			if tc.crmErr != nil {
+				t.Run("wrapped", func(t *testing.T) {
+					check(t, nil, fmt.Errorf("PRIVATE_SYNTHETIC_SDK: %w", tc.crmErr))
+				})
 			}
 		})
 	}

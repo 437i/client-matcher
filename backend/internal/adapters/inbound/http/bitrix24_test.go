@@ -3,6 +3,7 @@ package http_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -11,9 +12,67 @@ import (
 
 	"github.com/437i/client-matcher/backend/internal/adapters/inbound/http/handlers"
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/bitrix24"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
 	b24 "github.com/bitrix24/b24gosdk"
 	"github.com/bitrix24/b24gosdk/b24test"
 )
+
+type bitrixTestTransport func(*http.Request) (*http.Response, error)
+
+func (f bitrixTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestSiteCandidatesBitrixSecondPageFailure(t *testing.T) {
+	const private = "PRIVATE_SYNTHETIC_BITRIX_RESPONSE"
+	const webhook = "https://example.invalid/rest/1/synthetic-webhook/"
+	firstPage := b24test.WrappedListResult("items", []any{map[string]any{"id": 1, "title": "Иванов Иван"}}, b24test.Ptr(50), nil)
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+		code   string
+	}{
+		{"access denied", string(b24test.ErrorBody("ACCESS_DENIED", private)), http.StatusServiceUnavailable, "crm_source_unavailable"},
+		{"search failed", string(b24test.ErrorBody("INVALID_FILTER", private)), http.StatusBadGateway, "crm_search_failed"},
+		{"invalid response structure", `{"result":{"items":{}},"next":null}`, http.StatusBadGateway, "crm_source_invalid_response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			pages := []string{string(firstPage), tc.body}
+			calls := 0
+			transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
+				if req.Body != nil {
+					defer req.Body.Close()
+				}
+				if !strings.HasSuffix(req.URL.Path, "/crm.item.list.json") || calls >= len(pages) {
+					t.Fatalf("unexpected Bitrix request on call %d: %s", calls+1, req.URL.Path)
+				}
+				body := pages[calls]
+				calls++
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			sdk := b24.NewClient(webhook, b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
+			crm := bitrix24.NewWithClient(sdk)
+			site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: "Иван Иванов"}}
+			srv := newSiteCandidateTestServer(t, crm, site)
+			rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/73/candidates", "")
+			if calls != len(pages) || rec.Code != tc.status || errCode(t, rec) != tc.code {
+				t.Fatalf("got %d Bitrix calls and HTTP %d %s, want two calls and %d %s", calls, rec.Code, rec.Body, tc.status, tc.code)
+			}
+			assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+			for _, marker := range []string{private, "synthetic-webhook", "Иванов Иван", "Иван Иванов"} {
+				if strings.Contains(rec.Body.String(), marker) || strings.Contains(logs.String(), marker) {
+					t.Error("source details leaked to HTTP response or logs")
+				}
+			}
+		})
+	}
+}
 
 func TestBitrixWorkflow(t *testing.T) {
 	const get = "crm.item.get"
