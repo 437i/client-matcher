@@ -1,6 +1,7 @@
 ---
 description: Независимый аудит через общие проектные skills
 mode: subagent
+model: wellflow-china/glm-5.4
 temperature: 0.1
 permission:
   edit: deny

@@ -33,6 +33,7 @@ CRM читается из CSV локально или Bitrix24 в production. О
 - `GET /healthz`
 - `GET /api/v1/crm-clients?q=...`
 - `GET /api/v1/site-clients/:id`
+- `GET /api/v1/site-clients/:id/candidates`
 - `POST /api/v1/link-assessments`
 - `POST /api/v1/links`
 - `GET /api/v1/links`
