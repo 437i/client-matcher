@@ -18,7 +18,7 @@
       "**/auth.json": "deny"
     },
     "edit": {
-      "*": "allow",
+      "*": "ask",
       "**/.env": "deny",
       "**/.env.*": "deny",
       "**/secrets/**": "deny",
