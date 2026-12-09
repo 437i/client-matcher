@@ -14,6 +14,8 @@ Use this skill before designing screens, writing interface copy, reviewing user 
 - `rules/frontend.md`
 - `backend/openapi/swagger.yaml` for facts about available data and operations
 
+В режиме «по переданному diff» (subagent frontend-reviewer с запретом чтения) эти материалы приходят в задании автоматически в системном контексте или фрагментами; отдельно открывать файлы и запускать команды нельзя. Если чего-то нет в задании — не ищи, укажи ограничение анализа.
+
 ## Design method
 
 1. Define the user's goal in one plain-language sentence.
