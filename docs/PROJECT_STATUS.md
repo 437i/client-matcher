@@ -2,6 +2,12 @@
 
 Дата обновления 2026-12-09. [Дорожная карта](roadmap.md)
 
+## SITE-first — backend-пакет 12: SITE-first HTTP и регрессия DTO
+
+Задача 3.27 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES и без блокирующих findings. Закреплены все десять состояний таблицы design для `GET /api/v1/site-clients/{id}/candidates`: три ответа 200, 404 `site_client_not_found`, 400 `invalid_id`, 503 `site_source_unavailable` и `crm_source_unavailable`, 502 `crm_search_failed`, `crm_source_invalid_response` и `invalid_source_client_data`, включая одинаковый mapping для прямых и `%w`-обёрнутых ошибок. Проверены точные ключи карточек, отсутствие полей источника, `birthday: null`, пустой `candidates: []`, `search_reason` только в `not_performed` и тело ошибки ровно `{code, message}` без частичной выдачи. В `production_test.go` старые поля имени заменены на `full_name` с точными ключами; при обрыве SITE ожидается 503 `site_source_unavailable` вместо прежнего 500, что соответствует `site/postgres/repo.go`, `mapError` и design.
+
+Целевые HTTP-тесты, `go test ./...` (единственный fail — ожидаемый `TestSpecPathsMatchRouter` до 3.7/3.29), `go test -race` по новым тестам, `go vet ./...`, `go build ./...`, `gofmt -l` и `git diff --check` прошли. Production integration-тест пропущен без `CLIENT_MATCHER_DIRECT_INTEGRATION`; фактический обрыв PostgreSQL не проверялся. Low-замечания ревью (устойчивость SITE-фикстуры к смене источника `full_name`, положительный контроль лога в Bitrix-тесте, обход `paginationIntegrityTransport` на HTTP-уровне) необязательны и отнесены к 3.8. Следующий пакет — 3.28.
+
 ## SITE-first — backend-пакет 11: HTTP route и DTO
 
 Задача 3.1 закрыта после независимого ревью Sonnet 6.1 с вердиктом READY WITH NOTES и без блокирующих замечаний. SITE-first route и минимальные DTO подтверждены; legacy GET используют те же DTO. Известный разрыв OpenAPI временный: `TestSpecPathsMatchRouter` ожидаемо остаётся красным до обновления OpenAPI в задаче 3.7 и parity-проверки в 3.29.
