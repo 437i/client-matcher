@@ -2,6 +2,18 @@
 
 Дата обновления 2026-12-10. [Дорожная карта](roadmap.md)
 
+## SITE-first — frontend-пакет 25: SITE-first каркас (4.1, закрыт)
+
+Задача 4.1 закрыта по фактическим свидетельствам и независимому read-only ревью GLM 5.4. Счётчик — 35/48. Экран переведён на целевой SITE-first каркас: пустой старт, ввод номера записи сайта, явная загрузка и автоматический поиск кандидатов через новый `GET /api/v1/site-clients/{id}/candidates`. Ручной поиск, выбор кандидатов, оценка пары и сохранение остаются в 4.2–4.7.
+
+**Изменённые файлы (8, только scope).** `App.tsx`, `api/client.ts` (тип `SiteCandidateSearch`, хуки `useSiteCandidates`/`useSiteClientLookup` с `networkMode:'always'`, `retry:false`), `api/errors.ts` (русские сообщения SITE/CRM-кодов), `lib/workflow.ts` (состояние поиска, `requestId`, проверка ID через BigInt, fail-closed), `features/site-lookup/SiteLookupStep.tsx` (форма, валидация, карточка SITE, состояния), `features/link-review/LinkReviewStep.tsx` (согласованный compile-fix удалённых `crm_value`/`site_value`), `App.test.tsx`, `test/utils.tsx`. Backend, OpenAPI, `schema.d.ts`, зависимости и чужие тесты не менялись.
+
+**Проверки (координатор перезапускал лично).** `npx tsc -p tsconfig.app.json --noEmit` — 0 ошибок; полный `npm run typecheck` (`tsc -b`) — 0; `npx vitest run src/App.test.tsx` — 22/22 PASS; `npm run lint -- src` — 0; `git diff --check` чисто. Полный `npm test` — 63 passed / 57 failed; все падения только в `App.safety.test.tsx` (45/47), `test/keyboard-navigation.test.tsx` (5/5), `test/accessibility.test.tsx` (4/5), `lib/workflow.test.ts` (3/21) — это тесты, закреплённые за 4.2/4.4/4.7, 4.1 их не трогал. Ожидаемый промежуточный drift, не дефект пакета.
+
+**Ревью и разбор findings.** Вердикт — READY WITH NOTES. Условный High H1 («вечная загрузка» после смены номера в полёте) и M1/M2 (stale-карточка, fallback для чужого номера) сняты проверкой фактического reducer'а: `change-site-id` при изменении trimmed-значения сбрасывает `site` в `{status:'idle'}` (при `loading`/`loaded`), `handleSiteIdChange` обнуляет `pendingRequestId`, а после сброса `state.site.result` очищен — fallback-запрос идёт уже для нового номера. Подтверждённых Critical/High/Medium нет. Отложено: L1 — сообщения 404/503/сети показываются в `role="alert"`, но не входят в `aria-describedby`/`aria-invalid` (закрыть в 4.5 вместе с accessibility-тестами); L3 — `saveRequest` для `ready` теперь требует токен (compile-fix по контракту `CreateRequest`), покрыть тестом в 4.7; L4 — уточнить формулировку `not_performed` («по имени нельзя найти кандидатов автоматически», а не «нет имени»). Мёртвые действия `site-lookup-succeeded/failed` и поле `record` убрать при 4.7.
+
+**Остаточные риски.** Полный UI-набор до 4.7 красный по плану. Реальный браузерный прогон, screen reader, измерение контраста и тестирование с сотрудниками фонда не проводились (не заявлялись). Fallback-карточка SITE при сбое CRM использует `GET /site-clients/{id}`; если и он недоступен, карточки нет, но повтор поиска доступен. Следующий пакет — 4.2 (кандидаты, выбор и ссылки).
+
 ## SITE-first — frontend-пакет 24: генерация frontend-типов (4.8, закрыт)
 
 Задача 4.8 закрыта по фактическим свидетельствам (координатор проверил артефакт сам). Счётчик — 34/48. Перегенерирован только `frontend/src/api/schema.d.ts` штатным `npm run api:types` (openapi-typescript 7.13.0) из `backend/openapi/swagger.yaml`. Backend, OpenAPI, frontend-код, тесты, зависимости и OpenSpec-артефакты не менялись.

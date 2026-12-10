@@ -1,4 +1,4 @@
-import type { Assessment, CreateLinkRequest } from '@/api/client'
+import type { Assessment, CreateLinkRequest, SiteCandidateSearch, SiteClient } from '@/api/client'
 
 export type SelectedCrmClient = {
   id: string
@@ -20,8 +20,12 @@ function samePair(first: Pair, second: Pair): boolean {
   return first.crmId === second.crmId && first.siteId === second.siteId
 }
 
-type SiteLookupState = {
+export type SiteLookupState = {
   status: 'idle' | 'loading' | 'loaded' | 'failed'
+  result?: SiteCandidateSearch
+  siteClient?: SiteClient
+  candidateError?: string
+  invalidId?: boolean
   record?: SiteRecord
   requestedId?: string
   requestId?: number
@@ -69,6 +73,7 @@ export type WorkflowAction =
   | { type: 'site-lookup-started'; requestId: number }
   | { type: 'site-lookup-succeeded'; requestId: number; siteId: string; record: SiteRecord }
   | { type: 'site-lookup-failed'; requestId: number; message: string }
+  | { type: 'site-candidates-finished'; requestId: number; outcome: SiteCandidateOutcome }
   | { type: 'assessment-finished'; version: number; assessment: PairAssessment }
   | { type: 'retry-assessment'; version: number; notice?: string }
   | { type: 'set-confirmed'; checked: boolean }
@@ -77,6 +82,11 @@ export type WorkflowAction =
   | ({ type: 'link-save-failed'; version: number; message: string; reassessmentNotice?: string } & Pair)
   | { type: 'link-save-started' }
   | ({ type: 'dismiss-previous-save-failure' } & Pair)
+
+type SiteCandidateOutcome =
+  | { result: SiteCandidateSearch }
+  | { candidateError: string; siteClient?: SiteClient }
+  | { errorMessage: string; invalidId: boolean }
 
 function invalidateAssessment(state: WorkflowState): WorkflowState {
   return {
@@ -120,8 +130,63 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
     case 'site-lookup-started':
       return invalidateAssessment({
         ...state,
-        site: { status: 'loading', requestId: action.requestId, numberChanged: state.site.numberChanged },
+        site: {
+          status: 'loading',
+          requestedId: state.siteIdInput.trim(),
+          requestId: action.requestId,
+          numberChanged: state.site.numberChanged,
+        },
       })
+
+    case 'site-candidates-finished': {
+      const { requestedId, requestId, status } = state.site
+      if (!requestedId || requestId !== action.requestId || status !== 'loading') {
+        return state
+      }
+
+      const next = { requestedId, requestId }
+      const { outcome } = action
+      if ('errorMessage' in outcome) {
+        return { ...state, site: { ...next, status: 'failed', ...outcome } }
+      }
+
+      if ('candidateError' in outcome) {
+        const { siteClient, candidateError } = outcome
+        const verifiedSite = siteClient?.id && siteRecordMatches(requestedId, siteClient.id)
+          ? { siteClient }
+          : {}
+        return { ...state, site: { ...next, ...verifiedSite, status: 'failed', candidateError } }
+      }
+
+      const { result } = outcome
+      if (!result.site_client?.id || !siteRecordMatches(requestedId, result.site_client.id)) {
+        return {
+          ...state,
+          site: {
+            ...next,
+            status: 'failed',
+            errorMessage: 'Полученная запись не соответствует введённому номеру. Попробуйте ещё раз.',
+          },
+        }
+      }
+
+      if (!Array.isArray(result.candidates) || (
+        result.search_status !== 'completed' &&
+        !(result.search_status === 'not_performed' && result.search_reason === 'no_searchable_name')
+      )) {
+        return {
+          ...state,
+          site: {
+            ...next,
+            status: 'failed',
+            siteClient: result.site_client,
+            candidateError: 'Не удалось получить кандидатов. Попробуйте ещё раз.',
+          },
+        }
+      }
+
+      return { ...state, site: { ...next, status: 'loaded', result } }
+    }
 
     case 'site-lookup-succeeded':
       if (
@@ -254,7 +319,8 @@ export function saveRequest(state: WorkflowState, now?: number): CreateLinkReque
     return undefined
   }
   if (state.assessment?.status === 'ready') {
-    return { crm_id, site_id }
+    const token = state.assessment.result.token?.trim()
+    return token ? { crm_id, site_id, assessment_token: token } : undefined
   }
   if (state.assessment?.status !== 'requires_confirmation' || !state.confirmed) {
     return undefined

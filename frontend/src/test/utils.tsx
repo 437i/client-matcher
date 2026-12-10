@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
 import App from '@/App'
-import { setFetchImplementation } from '@/api/client'
+import { setFetchImplementation, type SiteCandidateSearch } from '@/api/client'
 
 export type FetchCall = {
   method: string
@@ -97,6 +97,7 @@ export const crmClientC = {
 
 export const siteClientB = {
   id: '3586',
+  full_name: 'Ваня Иванов',
   short_name: 'Ваня',
   last_name: 'Иванов',
   birthday: '1982-04-15',
@@ -104,9 +105,23 @@ export const siteClientB = {
 
 export const siteClientD = {
   id: '3587',
+  full_name: 'Маша Иванова',
   short_name: 'Маша',
   last_name: 'Иванова',
   birthday: '1990-01-02',
+}
+
+export function siteCandidatesPath(siteId: string): string {
+  return '/api/v1/site-clients/' + siteId + '/candidates'
+}
+
+export function siteCandidatesResponse(overrides: Partial<SiteCandidateSearch> = {}): Response {
+  return jsonResponse({
+    site_client: siteClientB,
+    candidates: [crmClientA, crmClientC],
+    search_status: 'completed',
+    ...overrides,
+  } satisfies SiteCandidateSearch)
 }
 
 /**
@@ -115,6 +130,16 @@ export const siteClientD = {
  */
 export function baseRoutes(overrides: Route[] = []): Route[] {
   const base: Route[] = [
+    {
+      method: 'GET',
+      path: siteCandidatesPath(siteClientB.id),
+      handler: () => siteCandidatesResponse(),
+    },
+    {
+      method: 'GET',
+      path: siteCandidatesPath(siteClientD.id),
+      handler: () => siteCandidatesResponse({ site_client: siteClientD, candidates: [] }),
+    },
     {
       method: 'GET',
       path: '/api/v1/crm-clients',

@@ -228,13 +228,12 @@ function AssessmentDifferences({ result }: { result: Assessment }) {
   }
   return (
     <ul className="list-disc pl-5 text-base">
-      {differences.map(({ field, code, crm_value, site_value }) => {
+      {differences.map(({ field, code }) => {
         if (!field || !code || !fieldLabels[field]) return null
-        const format = field === 'birthday' ? formatCalendarDate : fieldText
         return (
           <li key={field}>
             <strong>{fieldLabels[field]}</strong> — {checkLabels[code]}.
-            {' '}В основной базе — {format(crm_value)}, на сайте — {format(site_value)}.
+            {' '}Значения различаются — сверьте записи.
           </li>
         )
       })}

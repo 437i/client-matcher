@@ -28,6 +28,8 @@ export class ApiError extends Error {
  * ответ пришёл без JSON (страница шлюза при недоступном backend) и код
  * ошибки backend недоступен.
  */
+const candidateSearchErrorMessage = 'Не удалось получить кандидатов. Попробуйте ещё раз.'
+
 const messagesByCode: Record<string, string> = {
   invalid_query: 'Введите имя или фамилию клиента и попробуйте ещё раз.',
   query_empty: 'Введите имя или фамилию клиента — были введены только пробелы.',
@@ -37,6 +39,11 @@ const messagesByCode: Record<string, string> = {
     'Клиент с таким номером не найден в основной базе. Повторите поиск и выберите клиента заново.',
   site_client_not_found:
     'Запись с таким номером не найдена. Проверьте номер и попробуйте ещё раз.',
+  site_source_unavailable:
+    'Не удалось получить запись сайта. Проверьте подключение и попробуйте ещё раз.',
+  crm_source_unavailable: candidateSearchErrorMessage,
+  crm_source_invalid_response: candidateSearchErrorMessage,
+  crm_search_failed: candidateSearchErrorMessage,
   crm_already_linked:
     'Этот клиент основной базы уже связан с другой записью на сайте. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
   site_already_linked:
@@ -70,4 +77,16 @@ export function messageForError(error: unknown): string {
     return networkMessage
   }
   return unknownMessage
+}
+
+export function messageForCandidateSearchError(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined
+
+  switch (error.code) {
+    case 'crm_source_unavailable':
+    case 'crm_source_invalid_response':
+    case 'crm_search_failed':
+    case 'invalid_source_client_data':
+      return candidateSearchErrorMessage
+  }
 }

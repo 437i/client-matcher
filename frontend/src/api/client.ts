@@ -31,6 +31,7 @@ export const api = createClient<paths>({
 
 export type CrmClient = components['schemas']['handlers.CRMClientResponse']
 export type SiteClient = components['schemas']['handlers.SiteClientResponse']
+export type SiteCandidateSearch = components['schemas']['handlers.SiteCandidateSearchResponse']
 export type Link = components['schemas']['handlers.LinkResponse']
 export type Assessment = components['schemas']['handlers.AssessmentResponse']
 export type CreateLinkRequest = components['schemas']['handlers.CreateRequest']
@@ -76,11 +77,29 @@ export function useCrmClientSearch(query: string, requestId: number) {
  */
 export function useSiteClientLookup() {
   return useMutation({
+    networkMode: 'always',
+    retry: false,
     mutationFn: async ({ siteId }: { siteId: string }) => {
       const { data, error, response } = await api.GET('/api/v1/site-clients/{id}', {
         params: { path: { id: siteId } },
       })
-      if (error !== undefined) {
+      if (!response.ok || !data) {
+        throw toApiError(response.status, error, response)
+      }
+      return data
+    },
+  })
+}
+
+export function useSiteCandidates() {
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async ({ siteId }: { siteId: string }): Promise<SiteCandidateSearch> => {
+      const { data, error, response } = await api.GET('/api/v1/site-clients/{id}/candidates', {
+        params: { path: { id: siteId } },
+      })
+      if (!response.ok || !data) {
         throw toApiError(response.status, error, response)
       }
       return data
