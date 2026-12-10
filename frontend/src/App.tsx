@@ -11,8 +11,14 @@ import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
 import {
   assessmentExpiry, currentSiteRecord, initialWorkflowState, isPairAlreadySaved,
-  prepareSaveRequest, savedPairMessage, saveRequest, workflowReducer,
+  parseManualQuery, prepareSaveRequest, savedPairMessage, saveRequest, workflowReducer,
 } from '@/lib/workflow'
+
+const manualValidationMessages = {
+  empty: 'Введите имя, номер карточки Bitrix или полную ссылку.',
+  'invalid-id': 'Введите положительный номер карточки Bitrix цифрами, без знака и нулей в начале.',
+  'invalid-url': 'Неверная ссылка на карточку Bitrix. Скопируйте полный адрес карточки или введите её номер.',
+}
 
 export default function App() {
   const [state, dispatch] = useReducer(workflowReducer, initialWorkflowState)
@@ -23,13 +29,13 @@ export default function App() {
   const search = useSiteCandidates()
   const lookup = useSiteClientLookup()
   const links = useLinks()
-  const { mutateAsync: searchByName } = useManualCrmSearch()
+  const { mutateAsync: searchManually } = useManualCrmSearch()
   const { mutateAsync: assessPair } = useLinkAssessment()
   const { mutateAsync: createLink, isPending: isSaving } = useCreateLink()
   const savingRef = useRef(false)
   const requestedAssessmentVersion = useRef<number | undefined>(undefined)
   const { assessment, manual, selected, site, version } = state
-  const activeManual = manual.query.trim() ? manual : undefined
+  const activeManual = manual.query.trim() && !manual.validationError ? manual : undefined
   const crmId = state.choosingCrm ? undefined : selected?.id.trim()
   const siteId = currentSiteRecord(state)?.id
   const expiry = assessmentExpiry(assessment)
@@ -37,28 +43,39 @@ export default function App() {
   const confirmation = savedPairMessage(state)
 
   const handleManualSearch = useCallback(async () => {
-    const query = manual.query.trim()
-    if (savingRef.current || isSaving || site.status !== 'loaded' || !query || manual.status === 'loading') return
+    if (savingRef.current || isSaving || site.status !== 'loaded' || manual.status === 'loading') return
 
     clearTimeout(manualTimer.current)
+    const parsed = parseManualQuery(manual.query)
+    if (parsed.kind !== 'name' && parsed.kind !== 'id') {
+      dispatch({ type: 'manual-query-invalid', message: manualValidationMessages[parsed.kind] })
+      return
+    }
+
     const requestId = ++nextRequestId.current
     dispatch({ type: 'manual-search-started', requestId })
     try {
-      const candidates = await searchByName(query)
+      const candidates = await searchManually(parsed.kind === 'name'
+        ? { mode: 'name', query: parsed.query }
+        : { mode: 'id', id: parsed.id })
       dispatch({ type: 'manual-search-succeeded', requestId, candidates })
     } catch (error) {
       const candidateError = error instanceof ApiError && (error.status === 502 || error.status === 503)
         ? messageForCandidateSearchError(error)
         : undefined
+      const idNotFound = parsed.kind === 'id' && error instanceof ApiError
+        && error.status === 404 && error.code === 'crm_client_not_found'
       dispatch({
         type: 'manual-search-failed', requestId,
-        message: candidateError ?? 'Не удалось выполнить поиск. Попробуйте ещё раз.',
+        message: idNotFound
+          ? 'Карточка с таким номером не найдена в основной базе. Проверьте номер или ссылку.'
+          : candidateError ?? 'Не удалось выполнить поиск. Попробуйте ещё раз.',
       })
     }
-  }, [isSaving, manual.query, manual.status, searchByName, site.status])
+  }, [isSaving, manual.query, manual.status, searchManually, site.status])
 
   useEffect(() => {
-    if (site.status !== 'loaded' || isSaving || manual.status !== 'idle' || !manual.query.trim()) return
+    if (site.status !== 'loaded' || isSaving || manual.status !== 'idle' || parseManualQuery(manual.query).kind !== 'name') return
     const timer = setTimeout(() => void handleManualSearch(), 300)
     manualTimer.current = timer
     return () => clearTimeout(timer)
@@ -244,9 +261,8 @@ export default function App() {
             />
             {site.status === 'loaded' && (
               <CrmSearchForm
-                query={manual.query}
+                manual={manual}
                 disabled={isSaving}
-                isLoading={manual.status === 'loading'}
                 onQueryChange={handleManualQueryChange}
                 onSearch={() => void handleManualSearch()}
                 onClear={handleManualClear}

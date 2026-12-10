@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
 import App from '@/App'
-import { setFetchImplementation, type Assessment, type SiteCandidateSearch } from '@/api/client'
+import { setFetchImplementation, type Assessment, type ManualSearchRequest, type SiteCandidateSearch } from '@/api/client'
 
 export type FetchCall = {
   method: string
@@ -196,9 +196,14 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
       method: 'POST',
       path: manualSearchPath,
       handler: ({ body }) => {
-        const { query } = body as { query: string }
-        if (query === 'Королёв') return jsonResponse([crmClientC])
-        if (query === 'Иванов') return jsonResponse([crmClientA])
+        const request = body as ManualSearchRequest
+        if (request.mode === 'id') {
+          if (request.id === crmClientA.id) return jsonResponse([crmClientA])
+          if (request.id === crmClientC.id) return jsonResponse([crmClientC])
+        } else if (request.mode === 'name') {
+          if (request.query === 'Королёв') return jsonResponse([crmClientC])
+          if (request.query === 'Иванов') return jsonResponse([crmClientA])
+        }
         return jsonResponse([])
       },
     },

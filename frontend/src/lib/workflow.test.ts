@@ -8,12 +8,77 @@ import {
   initialWorkflowState,
   isPairAlreadySaved,
   isPairCurrent,
+  parseManualQuery,
   savedPairMessage,
   staleNotice,
   workflowReducer,
   type PairAssessment,
   type WorkflowState,
 } from './workflow'
+
+describe('parseManualQuery', () => {
+  const cardPrefix = 'https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/'
+  const card = cardPrefix + '1352/'
+
+  it.each([
+    ['1352', { kind: 'id', id: '1352' }],
+    [' 1352 ', { kind: 'id', id: '1352' }],
+    ['1', { kind: 'id', id: '1' }],
+    ['9223372036854775807', { kind: 'id', id: '9223372036854775807' }],
+    [card, { kind: 'id', id: '1352' }],
+    [' ' + cardPrefix + '9223372036854775807/ ', { kind: 'id', id: '9223372036854775807' }],
+    ['Иванов', { kind: 'name', query: 'Иванов' }],
+    ['  Иван Петров  ', { kind: 'name', query: 'Иван Петров' }],
+    ['', { kind: 'empty' }],
+    [' \t\n ', { kind: 'empty' }],
+  ])('распознаёт %j', (input, result) => {
+    expect(parseManualQuery(input)).toEqual(result)
+  })
+
+  it.each(['0', '-1352', '+1352', '01352', '9223372036854775808', '10000000000000000000'])(
+    'отклоняет неканонический номер %s', (input) => {
+      expect(parseManualQuery(input)).toEqual({ kind: 'invalid-id' })
+    },
+  )
+
+  it.each([
+    card.replace('https:', 'http:'),
+    card.replace('bitrix.podari-zhizn.ru', 'evil.example'),
+    card.replace('.ru/', '.ru.evil.example/'),
+    card.replace('://bitrix', '://evilbitrix'),
+    card.replace('/type/135/', '/type/136/'),
+    card.replace('://bitrix', '://user:pass@bitrix'),
+    card.replace('.ru/', '.ru:443/'),
+    card.replace('.ru/', '.ru:8443/'),
+    card + '?x=1',
+    card + '#frag',
+    card.slice(0, -1),
+    card + 'extra/',
+    card.replace('/deti/', '/%64eti/'),
+    card.replace('/1352/', '/%31352/'),
+    card.replace('/details/', '\\details/'),
+    'https://bitrix.podari-zhizn.ru/',
+    cardPrefix,
+    cardPrefix + 'abc/',
+    cardPrefix + '0/',
+    cardPrefix + '-1352/',
+    cardPrefix + '+1352/',
+    cardPrefix + '01352/',
+    cardPrefix + '9223372036854775808/',
+    cardPrefix + '1352\n/',
+    card.replace('https:', 'HTTPS:'),
+    'http:example.test',
+    'https:example.test',
+    '//example.test',
+    'prefix://example.test',
+    'www.example.test',
+    'bitrix.podari-zhizn.ru',
+    'foo/bar',
+    'foo\\bar',
+  ])('отклоняет неканонический адрес %j', (input) => {
+    expect(parseManualQuery(input)).toEqual({ kind: 'invalid-url' })
+  })
+})
 
 const clientA = { id: '1352', fullName: 'Иванов Иван', birthday: '1982-04-15', clinic: 'Организация' }
 const clientC = { id: '1354', fullName: 'Королёв Пётр', birthday: '2001-09-09', clinic: 'НИИ' }

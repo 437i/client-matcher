@@ -44,9 +44,41 @@ export type ManualSearchState = {
   candidates: CrmClient[]
   requestId?: number
   errorMessage?: string
+  validationError?: string
 }
 
 const initialManualSearch: ManualSearchState = { query: '', status: 'idle', candidates: [] }
+
+const bitrixCardPrefix = 'https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/'
+
+type ManualQuery =
+  | { kind: 'empty' }
+  | { kind: 'name'; query: string }
+  | { kind: 'id'; id: string }
+  | { kind: 'invalid-id' }
+  | { kind: 'invalid-url' }
+
+function isCanonicalCrmId(id: string): boolean {
+  return /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
+}
+
+export function parseManualQuery(input: string): ManualQuery {
+  const query = input.trim()
+  if (!query) return { kind: 'empty' }
+
+  if (/^(?:https?:|www\.|bitrix\.)|[/\\]/i.test(query)) {
+    if (query.startsWith(bitrixCardPrefix) && query.endsWith('/')) {
+      const id = query.slice(bitrixCardPrefix.length, -1)
+      if (isCanonicalCrmId(id)) return { kind: 'id', id }
+    }
+    return { kind: 'invalid-url' }
+  }
+
+  if (/^[+-]?\d+$/.test(query)) {
+    return isCanonicalCrmId(query) ? { kind: 'id', id: query } : { kind: 'invalid-id' }
+  }
+  return { kind: 'name', query }
+}
 
 export type WorkflowState = {
   selected?: SelectedCrmClient | undefined
@@ -82,6 +114,7 @@ export const initialWorkflowState: WorkflowState = {
 export type WorkflowAction =
   | { type: 'crm-search-started' }
   | { type: 'manual-query-changed'; query: string }
+  | { type: 'manual-query-invalid'; message: string }
   | { type: 'manual-search-started'; requestId: number }
   | { type: 'manual-search-succeeded'; requestId: number; candidates: CrmClient[] }
   | { type: 'manual-search-failed'; requestId: number; message: string }
@@ -131,6 +164,9 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
         selected: undefined,
         choosingCrm: false,
       })
+
+    case 'manual-query-invalid':
+      return { ...state, manual: { ...state.manual, validationError: action.message } }
 
     case 'manual-search-started':
       if (state.site.status !== 'loaded' || !state.manual.query.trim() || state.manual.status === 'loading') return state

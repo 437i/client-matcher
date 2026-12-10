@@ -1,34 +1,34 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import type { ManualSearchState } from '@/lib/workflow'
 
 type CrmSearchFormProps = {
-  query: string
+  manual: Pick<ManualSearchState, 'query' | 'status' | 'validationError'>
   disabled: boolean
-  isLoading: boolean
   onQueryChange: (query: string) => void
   onSearch: () => void
   onClear: () => void
 }
 
-export function CrmSearchForm({ query, disabled, isLoading, onQueryChange, onSearch, onClear }: CrmSearchFormProps) {
+export function CrmSearchForm({ manual, disabled, onQueryChange, onSearch, onClear }: CrmSearchFormProps) {
+  const { query, status, validationError } = manual
+  const isLoading = status === 'loading'
   const [isOpen, setIsOpen] = useState(false)
-  const [invalid, setInvalid] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const inputId = useId()
   const hintId = useId()
   const errorId = useId()
 
+  useEffect(() => {
+    if (manual.validationError) inputRef.current?.focus()
+  }, [manual])
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (disabled || isLoading) return
-    if (!query.trim()) {
-      setInvalid(true)
-      inputRef.current?.focus()
-      return
-    }
     onSearch()
   }
 
@@ -39,9 +39,9 @@ export function CrmSearchForm({ query, disabled, isLoading, onQueryChange, onSea
       </summary>
       <form hidden={!isOpen} className={isOpen ? 'flex flex-col gap-3 pb-4' : undefined} onSubmit={handleSubmit} noValidate>
         <div className="flex flex-col gap-2">
-          <Label htmlFor={inputId}>Имя или фамилия клиента</Label>
+          <Label htmlFor={inputId}>ФИО, ID или ссылка на карточку Bitrix</Label>
           <p id={hintId} className="text-base text-muted-foreground">
-            Введите фамилию или часть имени — например, Иванов. Поиск начнётся автоматически.
+            Введите фамилию или часть имени, номер карточки Bitrix или полную ссылку на неё. Поиск по имени начнётся автоматически.
           </p>
           <Input
             id={inputId}
@@ -52,15 +52,13 @@ export function CrmSearchForm({ query, disabled, isLoading, onQueryChange, onSea
             enterKeyHint="search"
             autoComplete="off"
             disabled={disabled}
-            onChange={(event) => {
-              setInvalid(false)
-              onQueryChange(event.target.value)
-            }}
-            aria-describedby={invalid ? [hintId, errorId].join(' ') : hintId}
-            aria-invalid={invalid}
+            onChange={(event) => onQueryChange(event.target.value)}
+            aria-describedby={validationError ? [hintId, errorId].join(' ') : hintId}
+            aria-invalid={Boolean(validationError)}
+            className="focus-visible:outline-2 focus-visible:outline-ring"
           />
           <p id={errorId} role="alert" className="text-base font-medium text-destructive empty:sr-only">
-            {invalid ? 'Введите имя или фамилию клиента' : undefined}
+            {validationError}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -69,7 +67,6 @@ export function CrmSearchForm({ query, disabled, isLoading, onQueryChange, onSea
           </Button>
           {query !== '' && (
             <Button type="button" variant="outline" className="max-w-full whitespace-normal text-base" disabled={disabled} onClick={() => {
-              setInvalid(false)
               onClear()
               inputRef.current?.focus()
             }}>

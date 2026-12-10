@@ -86,13 +86,18 @@ describe('выгрузка CSV', () => {
 
 
 describe('ручной поиск CRM', () => {
+  const queryLabel = 'ФИО, ID или ссылка на карточку Bitrix'
+  const bitrixCard = 'https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/1352/'
+  const invalidUrl = 'Неверная ссылка на карточку Bitrix. Скопируйте полный адрес карточки или введите её номер.'
+  const invalidId = 'Введите положительный номер карточки Bitrix цифрами, без знака и нулей в начале.'
   const summary = () => screen.getByText('Поиск вручную', { selector: 'summary' })
-  const input = () => screen.getByRole('searchbox', { name: 'Имя или фамилия клиента' })
+  const input = () => screen.getByRole('searchbox', { name: queryLabel })
   const searchButton = () => screen.getByRole('button', { name: 'искать' })
   const clearButton = () => screen.getByRole('button', { name: 'Очистить поиск' })
   const candidates = () => within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
   const manualCalls = (calls: FetchCall[]) => calls.filter(({ pathname }) => pathname === manualSearchPath)
   const manualRoute = (handler: Route['handler']): Route => ({ method: 'POST', path: manualSearchPath, handler })
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
   async function setup(routes: Route[] = []) {
     const user = userEvent.setup()
@@ -103,7 +108,7 @@ describe('ручной поиск CRM', () => {
     expect(await screen.findByText('Поиск вручную', { selector: 'summary' })).toBeVisible()
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
     await user.click(summary())
-    await screen.findByRole('searchbox', { name: 'Имя или фамилия клиента' })
+    await screen.findByRole('searchbox', { name: queryLabel })
     return { user, calls }
   }
 
@@ -118,7 +123,6 @@ describe('ручной поиск CRM', () => {
 
   it('отправляет один POST через 300 мс после последнего ввода и показывает выдачу рядом с SITE', async () => {
     const { calls } = await setup()
-    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     vi.useFakeTimers()
     try {
       enterQuery('Коро')
@@ -135,6 +139,122 @@ describe('ручной поиск CRM', () => {
     }
     expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
     expect(candidates().queryByRole('heading', { name: crmClientA.full_name })).not.toBeInTheDocument()
+    expectSitePreserved()
+  })
+
+  it.each([
+    ['1352', 'Enter'],
+    [bitrixCard, 'кнопку'],
+  ])('ищет %s только по ID после отправки через %s', async (query, submit) => {
+    const { user, calls } = await setup()
+    await user.click(input())
+    if (submit === 'Enter') enterQuery(query)
+    else await user.paste(query)
+    expect(input()).toHaveValue(query)
+    expect(candidates().queryByRole('button', { name: /^выбрать:/ })).not.toBeInTheDocument()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)) })
+    expect(manualCalls(calls)).toHaveLength(0)
+
+    if (submit === 'Enter') {
+      await user.keyboard('{Enter}')
+    } else {
+      await user.click(searchButton())
+    }
+    expect(await candidates().findByRole('heading', { name: crmClientA.full_name })).toBeVisible()
+    expect(candidates().queryByRole('heading', { name: crmClientC.full_name })).not.toBeInTheDocument()
+    expect(manualCalls(calls)).toEqual([expect.objectContaining({
+      method: 'POST', pathname: manualSearchPath, body: { mode: 'id', id: '1352' },
+    })])
+    expect(calls.some(({ url }) => new URL(url, window.location.href).hostname === 'bitrix.podari-zhizn.ru')).toBe(false)
+    expect(candidates().getByRole('link', { name: /Карточка в Bitrix/ })).toHaveAttribute('href', crmClientA.bitrix_url)
+    expectSitePreserved()
+
+    await user.click(clearButton())
+    expect(input()).toHaveValue('')
+    expect(input()).toHaveFocus()
+    expect(candidates().getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      crmClientA.full_name, crmClientC.full_name,
+    ])
+    expect(manualCalls(calls)).toHaveLength(1)
+  })
+
+  it.each([
+    [bitrixCard.replace('https:', 'http:'), invalidUrl],
+    [bitrixCard.replace('bitrix.podari-zhizn.ru', 'evil.example'), invalidUrl],
+    [bitrixCard.replace('.ru/', '.ru:443/'), invalidUrl],
+    [bitrixCard + '?x=1', invalidUrl],
+    [bitrixCard.slice(0, -1), invalidUrl],
+    [bitrixCard + 'extra/', invalidUrl],
+    [bitrixCard.replace('/1352/', '/%31352/'), invalidUrl],
+    ['0', invalidId],
+    ['-5', invalidId],
+    ['+5', invalidId],
+    ['05', invalidId],
+    ['9223372036854775808', invalidId],
+  ])('показывает ошибку поля для %s и возвращает автоматическую выдачу без POST', async (query, message) => {
+    const { user, calls } = await setup()
+    vi.useFakeTimers()
+    try {
+      enterQuery(query)
+      await advance(600)
+      expect(manualCalls(calls)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    await user.click(searchButton())
+    expect(screen.getByText(message)).toHaveAttribute('role', 'alert')
+    expect(input()).toHaveAttribute('aria-invalid', 'true')
+    expect(input()).toHaveAccessibleDescription(expect.stringContaining(message))
+    expect(input()).toHaveFocus()
+    expect(input()).toHaveValue(query)
+    expect(candidates().getByRole('heading', { name: crmClientA.full_name })).toBeVisible()
+    expect(candidates().getByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+    expect(manualCalls(calls)).toHaveLength(0)
+    expectSitePreserved()
+
+    await user.click(clearButton())
+    expect(input()).toHaveValue('')
+    expect(input()).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(candidates().getByRole('heading', { name: crmClientA.full_name })).toBeVisible()
+    expect(manualCalls(calls)).toHaveLength(0)
+  })
+
+  it('игнорирует позднюю выдачу по имени после отправки ссылки', async () => {
+    const slow = deferred<Response>()
+    const { user, calls } = await setup([manualRoute(({ body }) =>
+      (body as { mode: string }).mode === 'name' ? slow.promise : jsonResponse([crmClientA]))])
+    enterQuery('Королёв')
+    await user.click(searchButton())
+    await waitFor(() => expect(manualCalls(calls)).toHaveLength(1))
+    expect(candidates().getByRole('status')).toHaveTextContent('Ищем в Bitrix…')
+
+    enterQuery(bitrixCard)
+    await user.click(searchButton())
+    expect(await candidates().findByRole('heading', { name: crmClientA.full_name })).toBeVisible()
+    await act(async () => slow.resolve(jsonResponse([crmClientC])))
+    expect(candidates().getByRole('heading', { name: crmClientA.full_name })).toBeVisible()
+    expect(candidates().queryByRole('heading', { name: crmClientC.full_name })).not.toBeInTheDocument()
+    expect(manualCalls(calls).map(({ body }) => body)).toEqual([
+      { mode: 'name', query: 'Королёв' }, { mode: 'id', id: '1352' },
+    ])
+    expectSitePreserved()
+  })
+
+  it.each([
+    [404, 'crm_client_not_found', 'Карточка с таким номером не найдена в основной базе. Проверьте номер или ссылку.'],
+    [404, 'internal_error', 'Не удалось выполнить поиск. Попробуйте ещё раз.'],
+    [502, 'crm_search_failed', 'Не удалось получить кандидатов. Попробуйте ещё раз.'],
+    [503, 'crm_source_unavailable', 'Не удалось получить кандидатов. Попробуйте ещё раз.'],
+  ])('для поиска по ID отображает ошибку %s %s в области кандидатов', async (status, code, message) => {
+    const { user, calls } = await setup([manualRoute(() => jsonResponse({ code }, status))])
+    enterQuery('1354')
+    await user.click(searchButton())
+    expect(await candidates().findByRole('alert')).toHaveTextContent(message)
+    expect(input()).toHaveAttribute('aria-invalid', 'false')
+    expect(input()).toHaveValue('1354')
+    expect(manualCalls(calls).map(({ body }) => body)).toEqual([{ mode: 'id', id: '1354' }])
     expectSitePreserved()
   })
 
@@ -194,16 +314,16 @@ describe('ручной поиск CRM', () => {
     expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
   })
 
-  it('отличает пропущенный автопоиск, пустой ввод и пустую ручную выдачу', async () => {
+  it.each(['', '  '])('отличает пропущенный автопоиск, пустой ввод %j и пустую ручную выдачу', async (emptyQuery) => {
     const { user, calls } = await setup([{
       method: 'GET', path: siteCandidatesPath(siteClientB.id),
       handler: () => siteCandidatesResponse({ search_status: 'not_performed', search_reason: 'no_searchable_name', candidates: [] }),
     }])
     expect(candidates().getByText('По имени этой записи нельзя найти кандидатов автоматически.')).toBeVisible()
-    enterQuery('  ')
+    enterQuery(emptyQuery)
     await user.click(searchButton())
     expect(input()).toHaveAttribute('aria-invalid', 'true')
-    expect(input()).toHaveAccessibleDescription(/Введите имя или фамилию клиента/)
+    expect(input()).toHaveAccessibleDescription(/Введите имя, номер карточки Bitrix или полную ссылку./)
     expect(input()).toHaveFocus()
     expect(manualCalls(calls)).toHaveLength(0)
 

@@ -36,6 +36,7 @@ export type Link = components['schemas']['handlers.LinkResponse']
 export type Assessment = components['schemas']['handlers.AssessmentResponse']
 export type CreateLinkRequest = components['schemas']['handlers.CreateRequest']
 export type ApiErrorBody = components['schemas']['handlers.ErrorResponse']
+export type ManualSearchRequest = paths['/api/v1/crm-clients/search']['post']['requestBody']['content']['application/json']
 
 /**
  * Ответ без JSON (страница шлюза при недоступном backend) не содержит кода
@@ -59,10 +60,8 @@ export function useManualCrmSearch() {
     networkMode: 'always',
     retry: false,
     gcTime: 0,
-    mutationFn: async (query: string) => {
-      const { data, error, response } = await api.POST('/api/v1/crm-clients/search', {
-        body: { mode: 'name', query },
-      })
+    mutationFn: async (body: ManualSearchRequest) => {
+      const { data, error, response } = await api.POST('/api/v1/crm-clients/search', { body })
       if (!response.ok || !Array.isArray(data)) {
         throw toApiError(response.status, error, response)
       }
