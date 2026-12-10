@@ -4,8 +4,8 @@
 
 ## Снимок на 2026-12-10
 
-- Ветка: `feat/crm-name-search`, upstream `organization/feat/crm-name-search` (впереди на 16 коммитов; push НЕ выполнялся).
-- HEAD: `d1170d4` — «feat(link): require assessment token for save and cover token matrix (3.11, 3.18-3.22)».
+- Ветка: `feat/crm-name-search`, upstream `organization/feat/crm-name-search` (локально впереди upstream; push НЕ выполнялся).
+- HEAD — коммит с этим handoff («docs: handoff for clean coordinator session»). Предыдущий рабочий коммит — `d1170d4` (3.11, 3.18–3.22).
 - Рабочее дерево чистое (`git status --short --untracked-files=all` пуст).
 - Активный change: `deliver-site-first-matching` — **29 из 48** закрыто, 19 открыто (из них 1.1–1.3 — исторические маркеры, см. ниже).
 - Локальные заметки владельца в корне (`m.md`, `аномалии сайта`, `замечания по макету`, `улучшение поиска.md`) в `.gitignore` — не читать и не трогать.
