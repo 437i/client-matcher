@@ -2,6 +2,12 @@
 
 Дата обновления 2026-12-10. [Дорожная карта](roadmap.md)
 
+## SITE-first — backend-пакет 22: Backend Verify (3.8, закрыт)
+
+Задача 3.8 «Backend Verify» закрыта по фактическим результатам прогона (координатор выполнил проверки сам; 3.13 Code Review — отдельный следующий gate). Счётчик — 32/48.
+
+Проверки из `backend/`: `go test ./... -count=1` PASS (все пакеты `ok`); `go test -race ./... -count=1` PASS (warning/data race нет); `go vet ./...` 0; `go build ./...` 0; `gofmt -l .` пусто; из корня `git diff --check` чисто; рабочее дерево чистое. Production/PostgreSQL/PgBouncer integration с реальными источниками по-прежнему не запускались (нужны env-флаги), зафиксировано как непроверенное. Следующий пакет — 3.13 (Backend Code Review).
+
 ## SITE-first — backend-пакет 21: OpenAPI parity (3.29, закрыт)
 
 Задача 3.29 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES без подтверждённых дефектов. Счётчик — 31/48. Часть 1 закоммичена (`2cd3331`); остаток (M1/L2/L4) — в текущем коммите.
