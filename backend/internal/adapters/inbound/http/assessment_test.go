@@ -7,12 +7,18 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/437i/client-matcher/backend/internal/adapters/inbound/http/handlers"
+	"github.com/437i/client-matcher/backend/internal/adapters/outbound"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
+	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
 
 const assessmentPath = "/api/v1/link-assessments"
@@ -104,8 +110,8 @@ func TestLinkAssessmentHTTP(t *testing.T) {
 			t.Fatalf("want %d %s, got %d %s", status, code, rec.Code, rec.Body)
 		}
 	}
-	create(nil, true, "Проверено", 422, "confirmation_required")
-	create(a.Token, true, "  ", 400, "invalid_confirmation")
+	create(nil, true, "Проверено", 400, "assessment_token_required")
+	create(a.Token, false, "", 422, "confirmation_required")
 	create(a.Token, true, strings.Repeat("я", 1001), 400, "invalid_confirmation")
 	create(a.Token, true, "Проверено", 201, "")
 	site.found = validSite
@@ -134,7 +140,7 @@ func TestLinkAssessmentHTTP(t *testing.T) {
 		for _, size := range []int{16 * 1024, 16*1024 + 1} {
 			want := 413
 			if size == 16*1024 {
-				want = 409
+				want = 400
 				if path == assessmentPath {
 					want = 200
 				}
@@ -220,4 +226,152 @@ func assessmentParityScenarios() []parityScenario {
 		out = append(out, parityScenario{name: "оценка " + http.StatusText(tc.status), specKey: key, method: http.MethodPost, path: assessmentPath, body: tc.body, want: tc.status, setup: func(c *stubCRM, _ *stubSite, _ *stubLink) { c.getErr = tc.err }})
 	}
 	return append(out, parityScenario{name: "связь: слишком большой запрос", specKey: "POST " + linksPath, method: http.MethodPost, path: linksPath, body: strings.Repeat(" ", 16*1024+1), want: 413})
+}
+
+func requireAssessmentToken(t *testing.T, srv http.Handler, pair string) *string {
+	t.Helper()
+	rec := do(t, srv, http.MethodPost, assessmentPath, pair)
+	var assessment handlers.AssessmentResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &assessment); err != nil || rec.Code != http.StatusOK || assessment.Token == nil || *assessment.Token == "" {
+		t.Fatalf("assessment did not issue a token: HTTP %d status=%s err=%v", rec.Code, assessment.Status, err)
+	}
+	return assessment.Token
+}
+
+// A source error prevents assessment from issuing a token and precedes comparison of fingerprints.
+func tokenForFailedSourceRead(t *testing.T, clock ports.Clock, crmID string, siteID int64) *string {
+	t.Helper()
+	now := clock.Now().UTC()
+	codec := outbound.NewHMACToken([32]byte{1}, clock)
+	token, err := codec.Issue(t.Context(), ports.TokenClaims{
+		CRMID: crmID, SiteID: siteID, IssuedAt: now, ExpiresAt: now.Add(ports.TokenTTL),
+		TokenVersion: ports.TokenVersion, RuleVersion: matcher.RuleVersion,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &token
+}
+
+func withAssessmentToken(t *testing.T, pair string, token *string) string {
+	t.Helper()
+	var request handlers.CreateRequest
+	if err := json.Unmarshal([]byte(pair), &request); err != nil {
+		t.Fatal(err)
+	}
+	request.AssessmentToken = token
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func TestCreateLinkRejectsMissingTokenBeforeService(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	srv := gin.New()
+	srv.Use(gin.RecoveryWithWriter(nil))
+	srv.POST(linksPath, handlers.NewLinkHandler(nil).CreateLink)
+	for _, tc := range []struct{ name, fields, code string }{
+		{"omitted", "", "assessment_token_required"},
+		{"null", `,"assessment_token":null`, "assessment_token_required"},
+		{"empty", `,"assessment_token":""`, "assessment_token_required"},
+		{"whitespace", `,"assessment_token":" \u2003 "`, "assessment_token_required"},
+		{"number", `,"assessment_token":42`, "invalid_body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(t, srv, http.MethodPost, linksPath, strings.TrimSuffix(pairJSON, "}")+tc.fields+"}")
+			if rec.Code != http.StatusBadRequest || errCode(t, rec) != tc.code {
+				t.Fatalf("got %d %s, want 400 %s", rec.Code, rec.Body, tc.code)
+			}
+		})
+	}
+}
+
+func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		manual       bool
+		fields, code string
+		status       int
+		reason       string
+		pair         string
+		prepare      func(*testing.T, *stubSite, *assessmentClock, *string)
+	}{
+		{name: "ready", status: 201},
+		{name: "foreign pair", status: 400, code: "invalid_assessment_token", pair: `{"crm_id":"1","site_id":"2"}`},
+		{name: "bad signature", status: 400, code: "invalid_assessment_token", prepare: func(_ *testing.T, _ *stubSite, _ *assessmentClock, token *string) { *token += "AAA" }},
+		{name: "expired", status: 409, code: "assessment_expired", prepare: func(_ *testing.T, _ *stubSite, clock *assessmentClock, _ *string) {
+			clock.now = clock.now.Add(ports.TokenTTL)
+		}},
+		{name: "stale fingerprint", status: 409, code: "assessment_stale", prepare: func(_ *testing.T, site *stubSite, _ *assessmentClock, _ *string) {
+			site.found.FullName = " Иван Иванов "
+		}},
+		{name: "stale rule version", status: 409, code: "assessment_stale", prepare: func(t *testing.T, site *stubSite, clock *assessmentClock, token *string) {
+			codec := outbound.NewHMACToken([32]byte{1}, clock)
+			claims, err := codec.Verify(t.Context(), *token, "1", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claims.RuleVersion = 2
+			*token, err = codec.Issue(t.Context(), claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			site.getErr = client.ErrSiteNotFound
+		}},
+		{name: "no confirmed", manual: true, status: 422, code: "confirmation_required"},
+		{name: "reason omitted", manual: true, fields: `,"confirmed":true`, status: 201},
+		{name: "reason null", manual: true, fields: `,"confirmed":true,"reason":null`, status: 201},
+		{name: "reason empty", manual: true, fields: `,"confirmed":true,"reason":""`, status: 201},
+		{name: "reason whitespace", manual: true, fields: `,"confirmed":true,"reason":" \u2003 "`, status: 201},
+		{name: "reason not a string", manual: true, fields: `,"confirmed":true,"reason":42`, status: 400, code: "invalid_body"},
+		{name: "reason too long", manual: true, fields: `,"confirmed":true,"reason":" ` + strings.Repeat("я", 1001) + ` "`, status: 400, code: "invalid_confirmation"},
+		{name: "reason provided", manual: true, reason: "Проверено", fields: `,"confirmed":true,"reason":"  Проверено  "`, status: 201},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			crm := &stubCRM{found: validCRM}
+			site := &stubSite{found: validSite}
+			if tc.manual {
+				site.found.ShortName = "Ваня"
+			}
+			links := &stubLink{}
+			clock := &assessmentClock{now: time.Unix(2000, 0).UTC()}
+			srv := newParityServerWithClock(t, crm, site, links, nil, clock)
+			token := requireAssessmentToken(t, srv, pairJSON)
+			if tc.prepare != nil {
+				tc.prepare(t, site, clock, token)
+			}
+			pair := tc.pair
+			if pair == "" {
+				pair = pairJSON
+			}
+			body := strings.TrimSuffix(withAssessmentToken(t, pair, token), "}") + tc.fields + "}"
+			rec := do(t, srv, http.MethodPost, linksPath, body)
+			if rec.Code != tc.status || tc.code != "" && errCode(t, rec) != tc.code {
+				t.Fatalf("got %d %s, want %d %s", rec.Code, rec.Body, tc.status, tc.code)
+			}
+			if tc.status != http.StatusCreated {
+				if len(links.decisions) != 0 {
+					t.Fatalf("rejected save reached repository: %+v", links.decisions)
+				}
+				return
+			}
+			if len(links.decisions) != 1 {
+				t.Fatalf("writes: %d", len(links.decisions))
+			}
+			decision := links.decisions[0]
+			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 3 {
+				t.Fatalf("decision: %+v", decision)
+			}
+			audit := decision.Confirmation
+			if tc.manual {
+				if audit == nil || audit.Reason != tc.reason || !audit.At.Equal(clock.now) || !slices.Equal(audit.Codes, []string{"name:alias_match"}) {
+					t.Fatalf("audit: %+v", audit)
+				}
+			} else if audit != nil {
+				t.Fatalf("unexpected ready audit: %+v", audit)
+			}
+		})
+	}
 }

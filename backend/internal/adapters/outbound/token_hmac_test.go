@@ -10,10 +10,12 @@ import (
 	"time"
 
 	crmcsv "github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/csv"
+	"github.com/437i/client-matcher/backend/internal/adapters/outbound/site/shared"
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
+	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
 
 type testClock struct{ now time.Time }
@@ -202,3 +204,52 @@ func (s *snapshotLinks) Create(context.Context, link.Decision) (link.ClientLink,
 	return link.ClientLink{}, nil
 }
 func (*snapshotLinks) List(context.Context) ([]link.ClientLink, error) { return nil, nil }
+
+// published is present in the SITE row but outside the adapter's read projection.
+type publishedSiteRow struct {
+	id        int64
+	title     string
+	birthday  *client.Date
+	published bool
+}
+
+func (r *publishedSiteRow) GetByID(context.Context, int64) (client.SiteClient, error) {
+	unstructured, first, last := shared.ParseTitle(r.title)
+	return client.SiteClient{ID: r.id, FullName: r.title, UnstructuredName: unstructured, ShortName: first, LastName: last, Birthday: r.birthday}, nil
+}
+
+func TestAssessmentTokenIgnoresSitePublished(t *testing.T) {
+	crm, err := crmcsv.NewCSVCRMRepo("crm/csv/testdata/stage0/crm.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := crm.Search(t.Context(), "Иван", 1)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("synthetic CRM fixture: %v", err)
+	}
+	record, err := crm.GetByID(t.Context(), records[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := &publishedSiteRow{id: 1, title: record.FirstName + " " + record.LastName, birthday: record.Birthday, published: true}
+	clock := &testClock{now: time.Unix(1000, 0).UTC()}
+	codec := NewHMACToken([32]byte{1}, clock)
+	links := &snapshotLinks{}
+	svc := services.NewClientLinkService(crm, site, links, codec, clock)
+	a, err := svc.Assess(t.Context(), record.ID, site.id)
+	if err != nil || a.Token == nil || a.Status != matcher.StatusReady {
+		t.Fatalf("assessment status=%s err=%v", a.Status, err)
+	}
+	claims, err := codec.Verify(t.Context(), *a.Token, record.ID, site.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.published = !site.published
+	fresh, err := site.GetByID(t.Context(), site.id)
+	if err != nil || codec.Fingerprint(record, fresh) != claims.Fingerprint {
+		t.Fatalf("SITE published changed the fingerprint: %v", err)
+	}
+	if _, err := svc.CreateLink(t.Context(), record.ID, site.id, a.Token, false, ""); err != nil || links.created != 1 {
+		t.Fatalf("save after changing SITE published: %v, writes=%d", err, links.created)
+	}
+}

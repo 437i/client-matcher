@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -551,7 +552,22 @@ func TestCreateLinkErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newTestServer(t, &memLinkRepo{createErr: tc.createErr})
-			rec := do(t, srv, http.MethodPost, "/api/v1/links", tc.body)
+			body := tc.body
+			switch tc.wantStatus {
+			case http.StatusNotFound:
+				var pair handlers.CreateRequest
+				if err := json.Unmarshal([]byte(body), &pair); err != nil {
+					t.Fatal(err)
+				}
+				siteID, err := strconv.ParseInt(pair.SiteID, 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = withAssessmentToken(t, body, tokenForFailedSourceRead(t, ports.SystemClock{}, pair.CRMID, siteID))
+			case http.StatusUnprocessableEntity, http.StatusConflict, http.StatusInternalServerError:
+				body = withAssessmentToken(t, body, requireAssessmentToken(t, srv, body))
+			}
+			rec := do(t, srv, http.MethodPost, linksPath, body)
 			if rec.Code != tc.wantStatus || errCode(t, rec) != tc.wantCode {
 				t.Errorf("got %d %s, want %d %s", rec.Code, rec.Body, tc.wantStatus, tc.wantCode)
 			}
@@ -570,7 +586,8 @@ func TestCreateListAndExport(t *testing.T) {
 		`{"crm_id":"1352","site_id":"3586"}`,
 		`{"crm_id":" 1354 ","site_id":" 3588 "}`,
 	} {
-		rec := do(t, srv, http.MethodPost, "/api/v1/links", body)
+		req := withAssessmentToken(t, body, requireAssessmentToken(t, srv, body))
+		rec := do(t, srv, http.MethodPost, linksPath, req)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create %s: %d %s", body, rec.Code, rec.Body)
 		}

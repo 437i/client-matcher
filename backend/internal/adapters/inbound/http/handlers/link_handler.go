@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -26,7 +27,7 @@ func NewLinkHandler(svc *services.ClientLinkService) *LinkHandler {
 // CreateLink сохраняет связь: POST /api/v1/links {"crm_id": "...", "site_id": "..."}
 //
 //	@Summary		Создать связь CRM и сайта
-//	@Description	Повторно получает обе записи. Для ready достаточно двух ID. Для requires_confirmation передайте актуальный assessment_token, confirmed=true и причину длиной 1–1000 символов после обрезки пробелов. Не указывайте ФИО и даты рождения в причине.
+//	@Description	Повторно получает обе записи. Для ready и requires_confirmation передайте актуальный assessment_token. Для requires_confirmation также передайте confirmed=true. Комментарий необязателен и может содержать от 0 до 1000 символов после удаления пробелов по краям.
 //	@Tags			links
 //	@Accept			json
 //	@Produce		json
@@ -56,6 +57,14 @@ func (h *LinkHandler) CreateLink(c *gin.Context) {
 	}
 	siteID, ok := parseSiteID(c, req.SiteID)
 	if !ok {
+		return
+	}
+	if strings.TrimSpace(req.CRMID) == "" {
+		respondError(c, services.ErrInvalidID)
+		return
+	}
+	if req.AssessmentToken == nil || strings.TrimSpace(*req.AssessmentToken) == "" {
+		respondError(c, services.ErrAssessmentTokenRequired)
 		return
 	}
 	confirmed := req.Confirmed != nil && *req.Confirmed

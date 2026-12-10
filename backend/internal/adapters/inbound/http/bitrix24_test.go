@@ -12,6 +12,7 @@ import (
 
 	"github.com/437i/client-matcher/backend/internal/adapters/inbound/http/handlers"
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/bitrix24"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	b24 "github.com/bitrix24/b24gosdk"
 	"github.com/bitrix24/b24gosdk/b24test"
@@ -123,7 +124,11 @@ func TestBitrixWorkflow(t *testing.T) {
 		}
 	}
 	for _, path := range []string{assessmentPath, linksPath} {
-		rec := do(t, srv, http.MethodPost, path, strings.Replace(pairJSON, `"1"`, `"001"`, 1))
+		body := strings.Replace(pairJSON, `"1"`, `"001"`, 1)
+		if path == linksPath {
+			body = withAssessmentToken(t, body, tokenForFailedSourceRead(t, ports.SystemClock{}, "001", 1))
+		}
+		rec := do(t, srv, http.MethodPost, path, body)
 		if rec.Code != 400 || errCode(t, rec) != "invalid_id" {
 			t.Fatalf("invalid id: %d %s", rec.Code, rec.Body)
 		}
@@ -131,7 +136,7 @@ func TestBitrixWorkflow(t *testing.T) {
 	if len(portal.CallsTo(get)) != 0 || len(links.decisions) != 0 {
 		t.Fatal("invalid ID reached a source")
 	}
-	portal.On(get, card(readyTitle), card(" "+readyTitle), card(readyTitle), card(extraTitle), card(extraTitle))
+	portal.On(get, card(readyTitle), card(" "+readyTitle), card(extraTitle), card(extraTitle))
 	ready := assess()
 	if ready.Status != "ready" {
 		t.Fatalf("ready: %+v", ready)
@@ -140,7 +145,10 @@ func TestBitrixWorkflow(t *testing.T) {
 	if len(links.decisions) != 0 {
 		t.Fatal("stale create wrote a link")
 	}
-	create(nil, false, 201, "")
+	create(nil, false, 400, "assessment_token_required")
+	if len(portal.CallsTo(get)) != 2 || len(links.decisions) != 0 {
+		t.Fatal("missing token reached CRM or wrote a link")
+	}
 	extra := assess()
 	if extra.Status != "requires_confirmation" || len(extra.Checks) != 3 {
 		t.Fatalf("confirmation: %+v", extra)
@@ -150,10 +158,10 @@ func TestBitrixWorkflow(t *testing.T) {
 		t.Fatalf("compatible check: %+v", last)
 	}
 	create(extra.Token, true, 201, "")
-	if len(links.decisions) != 2 || links.decisions[0].Confirmation != nil || links.decisions[1].Confirmation == nil || !slices.Equal(links.decisions[1].Confirmation.Codes, []string{"name:mismatch"}) {
+	if len(links.decisions) != 1 || links.decisions[0].Confirmation == nil || !slices.Equal(links.decisions[0].Confirmation.Codes, []string{"name:mismatch"}) {
 		t.Fatalf("audit: %+v", links.decisions)
 	}
-	if len(portal.CallsTo(get)) != 5 {
+	if len(portal.CallsTo(get)) != 4 {
 		t.Fatal("each assess and create must read a fresh card")
 	}
 
@@ -177,7 +185,7 @@ func TestBitrixWorkflow(t *testing.T) {
 			}
 		}
 	}
-	if len(portal.CallsTo(get)) != 9 || len(links.decisions) != 2 {
+	if len(portal.CallsTo(get)) != 8 || len(links.decisions) != 1 {
 		t.Fatal("failed read must be fresh and must not write a link")
 	}
 }

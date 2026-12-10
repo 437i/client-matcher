@@ -13,10 +13,11 @@ import (
 )
 
 var (
-	ErrInvalidID            = errors.New("invalid id")
-	ErrConfirmationRequired = errors.New("confirmation required")
-	ErrInvalidConfirmation  = errors.New("invalid confirmation")
-	ErrAssessmentStale      = errors.New("assessment stale")
+	ErrInvalidID               = errors.New("invalid id")
+	ErrConfirmationRequired    = errors.New("confirmation required")
+	ErrInvalidConfirmation     = errors.New("invalid confirmation")
+	ErrAssessmentTokenRequired = errors.New("assessment token required")
+	ErrAssessmentStale         = errors.New("assessment stale")
 )
 
 type ClientLinkService struct {
@@ -36,16 +37,15 @@ func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID
 	if crmID == "" {
 		return link.ClientLink{}, ErrInvalidID
 	}
-	var claims ports.TokenClaims
-	if token != nil {
-		var err error
-		claims, err = s.tokens.Verify(ctx, *token, crmID, siteID)
-		if err != nil {
-			return link.ClientLink{}, err
-		}
-		if claims.RuleVersion != matcher.RuleVersion {
-			return link.ClientLink{}, ErrAssessmentStale
-		}
+	if token == nil || strings.TrimSpace(*token) == "" {
+		return link.ClientLink{}, ErrAssessmentTokenRequired
+	}
+	claims, err := s.tokens.Verify(ctx, *token, crmID, siteID)
+	if err != nil {
+		return link.ClientLink{}, err
+	}
+	if claims.RuleVersion != matcher.RuleVersion {
+		return link.ClientLink{}, ErrAssessmentStale
 	}
 	crm, err := s.readCRM(ctx, crmID)
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID
 	if err != nil {
 		return link.ClientLink{}, err
 	}
-	if token != nil && claims.Fingerprint != s.tokens.Fingerprint(crm, site) {
+	if claims.Fingerprint != s.tokens.Fingerprint(crm, site) {
 		return link.ClientLink{}, ErrAssessmentStale
 	}
 	crmOccupied, siteOccupied, err := s.linkRepo.LookupBySourceIDs(ctx, crmID, siteID)
@@ -72,10 +72,10 @@ func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID
 	reason = strings.TrimSpace(reason)
 	decision := link.Decision{CRMID: crmID, SiteID: siteID, RuleVersion: matcher.RuleVersion}
 	if assessment.ConfirmationRequired {
-		if token == nil || !confirmed {
+		if !confirmed {
 			return link.ClientLink{}, ErrConfirmationRequired
 		}
-		if n := utf8.RuneCountInString(reason); n == 0 || n > 1000 || strings.ContainsRune(reason, 0) {
+		if utf8.RuneCountInString(reason) > 1000 || strings.ContainsRune(reason, 0) {
 			return link.ClientLink{}, ErrInvalidConfirmation
 		}
 		now := s.clock.Now().UTC()

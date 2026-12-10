@@ -36,14 +36,16 @@ func mapError(err error) apiError {
 		return apiError{http.StatusBadRequest, "query_empty", "Введите имя клиента"}
 	case errors.Is(err, services.ErrInvalidID):
 		return apiError{400, "invalid_id", "Укажите оба ID"}
+	case errors.Is(err, services.ErrAssessmentTokenRequired):
+		return apiError{http.StatusBadRequest, "assessment_token_required", "Проверьте пару заново и сохраните связь"}
 	case errors.Is(err, ports.ErrAssessmentExpired):
 		return apiError{409, "assessment_expired", "Срок проверки истёк. Повторите проверку пары"}
 	case errors.Is(err, services.ErrAssessmentStale):
 		return apiError{409, "assessment_stale", "Данные изменились. Повторите проверку пары"}
 	case errors.Is(err, services.ErrConfirmationRequired):
-		return apiError{http.StatusUnprocessableEntity, "confirmation_required", "Подтвердите расхождения и укажите причину"}
+		return apiError{http.StatusUnprocessableEntity, "confirmation_required", "Подтвердите расхождения"}
 	case errors.Is(err, services.ErrInvalidConfirmation):
-		return apiError{http.StatusBadRequest, "invalid_confirmation", "Проверьте подтверждение и причину (от 1 до 1000 символов)"}
+		return apiError{http.StatusBadRequest, "invalid_confirmation", "Проверьте подтверждение и комментарий (от 0 до 1000 символов)"}
 	case errors.Is(err, ports.ErrInvalidAssessmentToken):
 		return apiError{http.StatusBadRequest, "invalid_assessment_token", "Проверка пары устарела. Повторите проверку"}
 	case errors.Is(err, ports.ErrSiteSourceUnavailable):

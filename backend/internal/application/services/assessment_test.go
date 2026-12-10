@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound"
+	"github.com/437i/client-matcher/backend/internal/adapters/outbound/site/shared"
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
@@ -244,8 +245,8 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 		want        error
 		calls       []string
 	}{
-		{name: "previous", ruleVersion: matcher.RuleVersion - 1, want: ErrAssessmentStale},
-		{name: "current", ruleVersion: matcher.RuleVersion, calls: []string{"crm", "site", "lookup", "create"}},
+		{name: "previous", ruleVersion: 2, want: ErrAssessmentStale},
+		{name: "current", ruleVersion: 3, calls: []string{"crm", "site", "lookup", "create"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s := setup()
@@ -262,35 +263,59 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = s.CreateLink(ctx, f.crm.ID, f.site.ID, &token, false, "")
+			result, err := s.CreateLink(ctx, f.crm.ID, f.site.ID, &token, false, "")
 			if !errors.Is(err, tc.want) || !slices.Equal(f.calls, tc.calls) {
 				t.Fatalf("err=%v calls=%v, want %v %v", err, f.calls, tc.want, tc.calls)
+			}
+			if tc.want != nil {
+				assertNoCreate(t, f, result)
+			} else if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 3 || f.decision.Confirmation != nil {
+				t.Fatalf("ready save: result=%+v decision=%+v", result, f.decision)
 			}
 		})
 	}
 }
 
+func assertNoCreate(t *testing.T, f *fixture, result link.ClientLink) {
+	t.Helper()
+	if result != (link.ClientLink{}) || f.decision != (link.Decision{}) || slices.Contains(f.calls, "create") {
+		t.Fatalf("rejected save wrote a link or audit: result=%+v decision=%+v calls=%v", result, f.decision, f.calls)
+	}
+}
+
 func TestCreateRechecksAndAudits(t *testing.T) {
+	const text = "Тестов Иван, дата рождения 03.02.2001. "
+	limitReason := "  " + text + strings.Repeat("я", 1000-len([]rune(text))) + "  "
 	for _, tc := range []struct {
 		name             string
 		ready            bool
 		alter            func(*fixture, *string)
+		otherSite        bool
 		without, confirm bool
 		reason           string
 		want             error
 		calls            []string
 	}{
-		{name: "legacy", ready: true, without: true},
+		{name: "legacy", ready: true, without: true, want: ErrAssessmentTokenRequired, calls: []string{}},
 		{name: "manual", confirm: true, reason: "  Проверено  "},
-		{name: "unicode limit", confirm: true, reason: strings.Repeat("я", 1000)},
-		{name: "missing token", without: true, confirm: true, reason: "Проверено", want: ErrConfirmationRequired},
+		{name: "unicode limit", confirm: true, reason: limitReason},
+		{name: "missing token", without: true, confirm: true, reason: "Проверено", want: ErrAssessmentTokenRequired, calls: []string{}},
+		{name: "ready empty token", ready: true, alter: func(_ *fixture, p *string) { *p = "" }, want: ErrAssessmentTokenRequired, calls: []string{}},
+		{name: "ready whitespace token", ready: true, alter: func(_ *fixture, p *string) { *p = "   " }, want: ErrAssessmentTokenRequired, calls: []string{}},
+		{name: "confirmation empty token", confirm: true, alter: func(_ *fixture, p *string) { *p = "" }, want: ErrAssessmentTokenRequired, calls: []string{}},
+		{name: "confirmation whitespace token", confirm: true, alter: func(_ *fixture, p *string) { *p = "   " }, want: ErrAssessmentTokenRequired, calls: []string{}},
+		{name: "foreign pair", ready: true, otherSite: true, want: ports.ErrInvalidAssessmentToken, calls: []string{}},
+		{name: "bad signature", ready: true, alter: func(_ *fixture, p *string) { *p += "AAA" }, want: ports.ErrInvalidAssessmentToken, calls: []string{}},
+		{name: "empty reason", confirm: true},
+		{name: "NUL in reason", confirm: true, reason: "до\x00после", want: ErrInvalidConfirmation},
+		{name: "CRM became occupied", ready: true, alter: func(f *fixture, _ *string) { f.crmBusy = true }, want: link.ErrCRMAlreadyLinked},
 		{name: "not confirmed", want: ErrConfirmationRequired},
-		{name: "blank reason", confirm: true, reason: "\u2003", want: ErrInvalidConfirmation},
+		{name: "blank reason", confirm: true, reason: "\u2003"},
 		{name: "long reason", confirm: true, reason: strings.Repeat("я", 1001), want: ErrInvalidConfirmation},
 		{name: "ready confirmed", ready: true, confirm: true, want: ErrInvalidConfirmation},
 		{name: "ready reason", ready: true, reason: "Проверено", want: ErrInvalidConfirmation},
-		{name: "invalid before reading", ready: true, alter: func(f *fixture, p *string) { *p = ""; f.crmErr = client.ErrCRMNotFound }, want: ports.ErrInvalidAssessmentToken, calls: []string{}},
-		{name: "expired", alter: func(f *fixture, _ *string) { f.now = f.now.Add(ports.TokenTTL) }, want: ports.ErrAssessmentExpired, calls: []string{}},
+		{name: "invalid before reading", ready: true, alter: func(f *fixture, p *string) { *p = ""; f.crmErr = client.ErrCRMNotFound }, want: ErrAssessmentTokenRequired, calls: []string{}},
+		{name: "expired", ready: true, alter: func(f *fixture, _ *string) { f.now = f.now.Add(ports.TokenTTL) }, want: ports.ErrAssessmentExpired, calls: []string{}},
 		{name: "missing before stale", alter: func(f *fixture, _ *string) { f.siteErr = client.ErrSiteNotFound }, want: client.ErrSiteNotFound, calls: []string{"crm", "site"}},
 		{name: "invalid source", alter: func(f *fixture, _ *string) { f.crmErr = client.ErrInvalidSourceData }, want: client.ErrInvalidSourceData, calls: []string{"crm"}},
 		{name: "cosmetic before occupied", alter: func(f *fixture, _ *string) { f.crm.LastName = "ТЕСТОВ"; f.crmBusy = true }, want: ErrAssessmentStale, calls: []string{"crm", "site"}},
@@ -307,6 +332,13 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 			if err != nil || r.Token == nil {
 				t.Fatalf("assessment: %v", err)
 			}
+			wantStatus := matcher.StatusRequiresConfirmation
+			if tc.ready {
+				wantStatus = matcher.StatusReady
+			}
+			if r.Status != wantStatus {
+				t.Fatalf("assessment status %s, want %s", r.Status, wantStatus)
+			}
 			tok := r.Token
 			if tc.without {
 				tok = nil
@@ -315,7 +347,11 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 				tc.alter(f, tok)
 			}
 			f.calls = nil
-			_, err = s.CreateLink(ctx, " c ", 9007199254740993, tok, tc.confirm, tc.reason)
+			siteID := f.site.ID
+			if tc.otherSite {
+				siteID++
+			}
+			result, err := s.CreateLink(ctx, " c ", siteID, tok, tc.confirm, tc.reason)
 			calls := tc.calls
 			if calls == nil {
 				calls = []string{"crm", "site", "lookup"}
@@ -326,7 +362,12 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 			if !errors.Is(err, tc.want) || !slices.Equal(f.calls, calls) {
 				t.Fatalf("err=%v calls=%v, want %v %v", err, f.calls, tc.want, calls)
 			}
-			if tc.want == nil {
+			if tc.want != nil {
+				assertNoCreate(t, f, result)
+			} else {
+				if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 3 {
+					t.Fatalf("save: result=%+v decision=%+v", result, f.decision)
+				}
 				audit := f.decision.Confirmation
 				if tc.ready {
 					if audit != nil {
@@ -335,6 +376,79 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 				} else if audit == nil || audit.Reason != strings.TrimSpace(tc.reason) || !audit.At.Equal(f.now) || !slices.Equal(audit.Codes, []string{"name:alias_match"}) {
 					t.Fatalf("audit: %+v", audit)
 				}
+			}
+		})
+	}
+}
+
+func TestCreatePersistsTitleUFConfirmationCode(t *testing.T) {
+	for _, tc := range []struct{ name, surname, code string }{
+		{"conflict", "Тестов", "name:crm_title_uf_conflict"},
+		{"uncertain role", "", "name:crm_title_uf_role_uncertain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := setup()
+			f.crm.SourceFullName = "Тестов Иван"
+			f.crm.LastName = tc.surname
+			f.crm.FirstName = "Пётр"
+			a, err := s.Assess(t.Context(), f.crm.ID, f.site.ID)
+			if err != nil || a.Status != matcher.StatusRequiresConfirmation || a.Token == nil {
+				t.Fatalf("assessment status=%s err=%v", a.Status, err)
+			}
+			f.calls = nil
+			result, err := s.CreateLink(t.Context(), f.crm.ID, f.site.ID, a.Token, true, "")
+			audit := f.decision.Confirmation
+			if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 3 || !slices.Equal(f.calls, []string{"crm", "site", "lookup", "create"}) || audit == nil || audit.Reason != "" || !audit.At.Equal(f.now) || !slices.Equal(audit.Codes, []string{tc.code}) {
+				t.Fatalf("save: result=%+v decision=%+v audit=%+v err=%v calls=%v", result, f.decision, audit, err, f.calls)
+			}
+		})
+	}
+}
+
+func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*fixture)
+		stale  bool
+	}{
+		{"SITE FullName whitespace", func(f *fixture) { f.site.FullName = " Иван  Тестов " }, true},
+		{"SITE Birthday", func(f *fixture) { f.site.Birthday = &client.Date{Year: 2001, Month: 2, Day: 4} }, true},
+		{"CRM SourceFullName", func(f *fixture) { f.crm.SourceFullName = "Тестов Пётр" }, true},
+		{"CRM LastName", func(f *fixture) { f.crm.LastName = "ТЕСТОВ" }, true},
+		{"CRM FirstName", func(f *fixture) { f.crm.FirstName = "Пётр" }, true},
+		{"CRM Patronymic", func(f *fixture) { f.crm.Patronymic = "Петрович" }, true},
+		{"CRM Birthday", func(f *fixture) { f.crm.Birthday = &client.Date{Year: 2001, Month: 2, Day: 4} }, true},
+		{"CRM Clinic", func(f *fixture) { f.crm.Clinic = "Тестовая клиника" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := setup()
+			f.crm.SourceFullName = "Тестов Иван"
+			f.site.FullName = "Иван Тестов"
+			a, err := s.Assess(t.Context(), f.crm.ID, f.site.ID)
+			if err != nil || a.Status != matcher.StatusReady || a.Token == nil {
+				t.Fatalf("assessment status=%s err=%v", a.Status, err)
+			}
+			claims, err := s.tokens.Verify(t.Context(), *a.Token, f.crm.ID, f.site.ID)
+			if err != nil || claims.TokenVersion != 2 || claims.RuleVersion != 3 {
+				t.Fatalf("token version=%d rule version=%d err=%v", claims.TokenVersion, claims.RuleVersion, err)
+			}
+			tc.change(f)
+			unstructured, first, last := shared.ParseTitle(f.site.FullName)
+			if unstructured != f.site.UnstructuredName || first != f.site.ShortName || last != f.site.LastName {
+				t.Fatal("fixture changed the parsed SITE title")
+			}
+			if changed := claims.Fingerprint != s.tokens.Fingerprint(f.crm, f.site); changed != tc.stale {
+				t.Fatalf("fingerprint changed=%v, want %v", changed, tc.stale)
+			}
+			f.calls = nil
+			result, err := s.CreateLink(t.Context(), f.crm.ID, f.site.ID, a.Token, false, "")
+			if tc.stale {
+				if !errors.Is(err, ErrAssessmentStale) || !slices.Equal(f.calls, []string{"crm", "site"}) {
+					t.Fatalf("stale save: err=%v calls=%v", err, f.calls)
+				}
+				assertNoCreate(t, f, result)
+			} else if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 3 || f.decision.Confirmation != nil {
+				t.Fatalf("fresh save: result=%+v decision=%+v err=%v", result, f.decision, err)
 			}
 		})
 	}

@@ -3,8 +3,6 @@ package http_test
 import (
 	"context"
 	"errors"
-	tokenOutbound "github.com/437i/client-matcher/backend/internal/adapters/outbound"
-	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"net/http"
 	"sort"
 	"strconv"
@@ -16,6 +14,8 @@ import (
 
 	web "github.com/437i/client-matcher/backend/internal/adapters/inbound/http"
 	"github.com/437i/client-matcher/backend/internal/adapters/inbound/http/handlers"
+	tokenOutbound "github.com/437i/client-matcher/backend/internal/adapters/outbound"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
@@ -104,14 +104,16 @@ var (
 // parityScenario — один проверяемый вызов: источники настроены так, чтобы
 // обработчик вернул ожидаемый статус.
 type parityScenario struct {
-	name    string
-	specKey string
-	method  string
-	path    string
-	body    string
-	setup   func(crm *stubCRM, site *stubSite, links *stubLink)
-	health  error
-	want    int
+	name            string
+	specKey         string
+	method          string
+	path            string
+	body            string
+	setup           func(crm *stubCRM, site *stubSite, links *stubLink)
+	withToken       bool
+	afterAssessment func(crm *stubCRM, site *stubSite, links *stubLink)
+	health          error
+	want            int
 }
 
 func parityScenarios() []parityScenario {
@@ -191,7 +193,7 @@ func parityScenarios() []parityScenario {
 
 		{
 			name: "связь: успех", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusCreated,
 		},
 		{
@@ -205,23 +207,23 @@ func parityScenarios() []parityScenario {
 		},
 		{
 			name: "связь: клиента CRM нет", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusNotFound,
-			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+			afterAssessment: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
 				crm.getErr = client.ErrCRMNotFound
 			},
 		},
 		{
 			name: "связь: клиента сайта нет", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusNotFound,
-			setup: func(_ *stubCRM, site *stubSite, _ *stubLink) {
+			afterAssessment: func(_ *stubCRM, site *stubSite, _ *stubLink) {
 				site.getErr = client.ErrSiteNotFound
 			},
 		},
 		{
 			name: "связь: фамилии не совпадают", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusUnprocessableEntity,
 			setup: func(_ *stubCRM, site *stubSite, _ *stubLink) {
 				site.found = client.SiteClient{
@@ -232,7 +234,7 @@ func parityScenarios() []parityScenario {
 		},
 		{
 			name: "связь: пустая фамилия", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: 422,
 			setup: func(_ *stubCRM, site *stubSite, _ *stubLink) {
 				site.found = client.SiteClient{ID: 1, Birthday: &client.Date{Year: 1990, Month: 1, Day: 1}}
@@ -240,41 +242,41 @@ func parityScenarios() []parityScenario {
 		},
 		{
 			name: "связь: некорректная дата рождения", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusBadGateway,
-			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+			afterAssessment: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
 				crm.found.Birthday = &client.Date{}
 			},
 		},
 		{
 			name: "связь: уже связана", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusConflict,
-			setup: func(_ *stubCRM, _ *stubSite, links *stubLink) {
+			afterAssessment: func(_ *stubCRM, _ *stubSite, links *stubLink) {
 				links.createErr = link.ErrCRMAlreadyLinked
 			},
 		},
 		{
 			name: "связь: запрос отменён", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: 499,
-			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+			afterAssessment: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
 				crm.getErr = context.Canceled
 			},
 		},
 		{
 			name: "связь: время ожидания истекло", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: 504,
-			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+			afterAssessment: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
 				crm.getErr = context.DeadlineExceeded
 			},
 		},
 		{
 			name: "связь: база недоступна", specKey: "POST /api/v1/links",
-			method: http.MethodPost, path: "/api/v1/links", body: `{"crm_id":"1","site_id":"1"}`,
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
 			want: http.StatusInternalServerError,
-			setup: func(_ *stubCRM, _ *stubSite, links *stubLink) {
+			afterAssessment: func(_ *stubCRM, _ *stubSite, links *stubLink) {
 				links.createErr = errors.New("база недоступна")
 			},
 		},
@@ -357,7 +359,14 @@ func TestSpecDocumentsHandlerStatuses(t *testing.T) {
 			}
 
 			srv := newParityServer(t, crm, site, links, sc.health)
-			rec := do(t, srv, sc.method, sc.path, sc.body)
+			body := sc.body
+			if sc.withToken {
+				body = withAssessmentToken(t, body, requireAssessmentToken(t, srv, body))
+			}
+			if sc.afterAssessment != nil {
+				sc.afterAssessment(crm, site, links)
+			}
+			rec := do(t, srv, sc.method, sc.path, body)
 			if rec.Code != sc.want {
 				t.Errorf("статус %d, ожидался %d (тело %s)", rec.Code, sc.want, rec.Body.String())
 			}
