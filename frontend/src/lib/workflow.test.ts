@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  assessmentExpiry,
   saveRequest,
   siteRecordMatches,
   currentSiteRecord,
@@ -10,6 +11,7 @@ import {
   savedPairMessage,
   staleNotice,
   workflowReducer,
+  type PairAssessment,
   type WorkflowState,
 } from './workflow'
 
@@ -32,8 +34,8 @@ function stateWithLoadedPair(): WorkflowState {
 
 function withReadyAssessment(state: WorkflowState, token: string | null = null): WorkflowState {
   return workflowReducer(state, {
-    type: 'assessment-finished', version: state.version,
-    assessment: { status: 'ready', result: { status: 'ready', token } },
+    type: 'assessment-finished', now: 0, version: state.version,
+    assessment: { status: 'ready', result: { status: 'ready', token, expires_at: '2030-01-01T00:00:00Z' } },
   })
 }
 
@@ -88,7 +90,7 @@ describe('актуальность пары', () => {
     const state = workflowReducer(stateWithLoadedPair(), { type: 'change-site-id', value: ' 3586 ' })
 
     expect(isPairCurrent(state)).toBe(true)
-    expect(state.assessment?.status).toBe('ready')
+    expect(state.assessment?.status).toBe('failed')
     expect(saveRequest(state, 0)).toBeUndefined()
   })
 
@@ -147,7 +149,7 @@ describe('устаревшие ответы поиска', () => {
     state = workflowReducer(state, { type: 'select-crm', client: clientC })
     state = workflowReducer(state, { type: 'select-crm', client: clientA })
     expect(workflowReducer(state, {
-      type: 'assessment-finished', version: first.version,
+      type: 'assessment-finished', now: 0, version: first.version,
       assessment: { status: 'ready', result: { status: 'ready' } },
     })).toBe(state)
     expect(canSave(state)).toBe(false)
@@ -227,10 +229,8 @@ describe('повторное сохранение той же пары', () => {
   it('новый поиск скрывает прежнее подтверждение и сохраняет защиту от дубля', () => {
     let state = stateWithLoadedPair()
     state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: clientA.id, siteId: siteRecord.id })
-    state = workflowReducer(state, { type: 'crm-search-started' })
+    state = { ...stateWithLoadedPair(), savedPairs: state.savedPairs }
     expect(savedPairMessage(state)).toBeUndefined()
-
-    state = workflowReducer(state, { type: 'select-crm', client: clientA })
     expect(isPairCurrent(state)).toBe(true)
     expect(savedPairMessage(state)).toBeUndefined()
     expect(isPairAlreadySaved(state)).toBe(true)
@@ -241,8 +241,9 @@ describe('повторное сохранение той же пары', () => {
     let state = stateWithLoadedPair()
     state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: '1352', siteId: '3586' })
 
-    expect(isPairAlreadySaved(state)).toBe(true)
-    expect(canSave(state)).toBe(false)
+    const repeated = withReadyAssessment({ ...stateWithLoadedPair(), assessment: undefined, savedPairs: state.savedPairs }, 'token')
+    expect(isPairAlreadySaved(repeated)).toBe(true)
+    expect(canSave(repeated)).toBe(false)
   })
 
   it('подтверждение показывается только для сохранённой пары', () => {
@@ -275,7 +276,7 @@ describe('повторное сохранение той же пары', () => {
     })
 
     state = workflowReducer(state, { type: 'select-crm', client: clientC })
-    expect(saveRequest(withReadyAssessment(state), 0)).toBeUndefined()
+    expect(saveRequest(state, 0)).toBeUndefined()
     expect(saveRequest(withReadyAssessment(state, 'token'), 0)).toEqual({
       crm_id: clientC.id, site_id: '3587', assessment_token: 'token',
     })
@@ -284,22 +285,54 @@ describe('повторное сохранение той же пары', () => {
 
 
 describe('токен и причина подтверждения', () => {
-  it('отклоняет просроченный или отсутствующий токен и некорректную причину', () => {
-    const expiry = 300_000
-    const state: WorkflowState = {
-      ...stateWithLoadedPair(),
-      assessment: {
-        status: 'requires_confirmation',
-        result: { token: 'token', expires_at: new Date(expiry).toISOString() },
-      },
-      confirmed: true,
-      reason: 'Сверено',
-    }
-    expect(saveRequest(state, expiry - 1)).toMatchObject({ assessment_token: 'token' })
+  const expiry = 300_000
+  const expires_at = new Date(expiry).toISOString()
+  const assessedPair = {
+    ...stateWithLoadedPair(),
+    assessment: { status: 'requires_confirmation', result: { token: 'token', expires_at } },
+    confirmed: true,
+  } satisfies WorkflowState
+
+  it.each(['ready', 'requires_confirmation'] as const)('проверяет токен и срок для %s', (status) => {
+    const assessment = { status, result: { token: 'token', expires_at } } satisfies PairAssessment
+    const state = { ...assessedPair, assessment }
+    expect(assessmentExpiry(assessment)).toBe(expiry)
+    expect(saveRequest(state, expiry - 1)).toEqual({
+      crm_id: clientA.id, site_id: siteRecord.id, assessment_token: 'token',
+      ...(status === 'requires_confirmation' && { confirmed: true }),
+    })
     expect(saveRequest(state, expiry)).toBeUndefined()
-    expect(saveRequest({ ...state, assessment: { status: 'requires_confirmation', result: {} } }, 0)).toBeUndefined()
-    expect(saveRequest({ ...state, reason: ' ' }, 0)).toBeUndefined()
-    expect(saveRequest({ ...state, reason: 'я'.repeat(1001) }, 0)).toBeUndefined()
+    for (const token of [undefined, null, '', '  ']) {
+      const invalid = { status, result: { expires_at, ...(token !== undefined && { token }) } }
+      expect(assessmentExpiry(invalid)).toBeUndefined()
+      expect(saveRequest({ ...state, assessment: invalid }, 0)).toBeUndefined()
+    }
+  })
+
+  it.each([null, '2030-01-01', '2030-02-30T00:00:00Z', '2030-01-01T00:00:00+00:60'])('отклоняет некорректный срок %s', (expires_at) => {
+    expect(assessmentExpiry({ status: 'ready', result: { token: 'token', expires_at } })).toBeUndefined()
+  })
+
+  it('принимает дату с допустимым смещением и долями секунды', () => {
+    expect(assessmentExpiry({ status: 'ready', result: { token: 'token', expires_at: '1970-01-01T03:05:00.000+03:00' } })).toBe(expiry)
+    expect(assessmentExpiry({ status: 'blocked', result: { token: 'token', expires_at } })).toBeUndefined()
+  })
+
+  it.each([
+    ['', {}],
+    [' \t ', {}],
+    ['  Сверено ', { reason: 'Сверено' }],
+    [' ' + '🙂'.repeat(1000) + ' ', { reason: '🙂'.repeat(1000) }],
+  ])('собирает подтверждение с допустимой причиной %#', (reason, expected) => {
+    expect(saveRequest({ ...assessedPair, reason }, 0)).toEqual({
+      crm_id: clientA.id, site_id: siteRecord.id, assessment_token: 'token', confirmed: true, ...expected,
+    })
+  })
+
+  it('отклоняет отсутствие отметки, слишком длинную причину и NUL', () => {
+    expect(saveRequest({ ...assessedPair, confirmed: false }, 0)).toBeUndefined()
+    expect(saveRequest({ ...assessedPair, reason: ' ' + '🙂'.repeat(1001) + ' ' }, 0)).toBeUndefined()
+    expect(saveRequest({ ...assessedPair, reason: 'текст\0' }, 0)).toBeUndefined()
   })
 
   it('сверяет канонический номер сайта без потери точности int64', () => {
@@ -342,7 +375,7 @@ describe('актуальность пары SITE-first', () => {
   })
 
   it('сбрасывает оценку при смене CRM, SITE и повторной загрузке SITE', () => {
-    const previous = withReadyAssessment(siteFirstPair)
+    const previous = { ...withReadyAssessment(siteFirstPair, 'token'), confirmed: true, reason: 'Сверено' }
     const changedCrm = workflowReducer(previous, { type: 'select-crm', client: clientC })
     expect(isPairCurrent(changedCrm)).toBe(true)
     const changedSite = workflowReducer(previous, { type: 'change-site-id', value: '3587' })
@@ -355,6 +388,43 @@ describe('актуальность пары SITE-first', () => {
     for (const state of [changedCrm, changedSite, reloadedSite]) {
       expect(state.assessment).toBeUndefined()
       expect(state.version).toBe(previous.version + 1)
+      expect(state.confirmed).toBe(false)
+      expect(state.reason).toBe('')
     }
+  })
+})
+
+
+describe('ответ сохранения', () => {
+  const pair = { crmId: clientA.id, siteId: siteRecord.id }
+
+  it('201 для текущей версии возвращает старт и оставляет подтверждение', () => {
+    const previous = { ...withReadyAssessment(siteFirstPair, 'token'), confirmed: true, reason: 'Сверено', saveError: 'Ошибка' }
+    const state = workflowReducer(previous, { type: 'link-saved', version: previous.version, ...pair })
+    expect(state).toEqual({
+      ...initialWorkflowState, version: previous.version + 1,
+      savedPairs: [pair], savedConfirmation: pair,
+    })
+  })
+
+  it('201 для прежней версии добавляет запись один раз и сохраняет экран', () => {
+    const current = { ...siteFirstPair, selected: clientC, version: 2, confirmed: true, reason: 'Текущий комментарий' }
+    const success = { type: 'link-saved', version: 1, ...pair } as const
+    const state = workflowReducer(current, success)
+    expect(state).toEqual({ ...current, savedPairs: [pair] })
+    expect(workflowReducer(state, success)).toEqual(state)
+  })
+
+  it.each([undefined, 'Срок проверки истёк. Проверяем пару ещё раз.'])('поздний отказ не сбрасывает новую пару (notice=%s)', (notice) => {
+    const current = { ...siteFirstPair, selected: clientC, version: 2, confirmed: true, reason: 'Текущий комментарий' }
+    const failure = {
+      type: 'link-save-failed', version: 1, ...pair, message: 'Ошибка',
+      ...(notice && { reassessmentNotice: notice }),
+    } as const
+    const state = workflowReducer(current, failure)
+    expect(state).toEqual({ ...current, previousSaveFailures: [pair] })
+    expect(workflowReducer(state, failure)).toBe(state)
+    expect(workflowReducer(state, { type: 'dismiss-previous-save-failure', ...pair })).toEqual(current)
+    expect(workflowReducer(state, { type: 'link-saved', version: 1, ...pair })).toEqual({ ...current, savedPairs: [pair] })
   })
 })

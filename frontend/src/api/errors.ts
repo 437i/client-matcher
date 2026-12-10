@@ -34,6 +34,12 @@ const messagesByCode: Record<string, string> = {
   invalid_query: 'Введите имя или фамилию клиента и попробуйте ещё раз.',
   query_empty: 'Введите имя или фамилию клиента — были введены только пробелы.',
   invalid_body: 'Что-то пошло не так при сохранении. Попробуйте ещё раз.',
+  assessment_token_required: 'Для сохранения сначала проверьте пару.',
+  invalid_assessment_token: 'Не удалось сохранить связь по предыдущей проверке.',
+  assessment_expired: 'Не удалось сохранить связь: срок проверки истёк.',
+  assessment_stale: 'Не удалось сохранить связь: данные пары изменились.',
+  confirmation_required: 'Для сохранения этой пары нужно подтвердить совпадение.',
+  invalid_confirmation: 'Не удалось сохранить связь с указанным подтверждением.',
   invalid_id: 'Введите номер записи цифрами.',
   crm_client_not_found:
     'Клиент с таким номером не найден в основной базе. Повторите поиск и выберите клиента заново.',
@@ -88,5 +94,21 @@ export function messageForCandidateSearchError(error: unknown): string | undefin
     case 'crm_search_failed':
     case 'invalid_source_client_data':
       return candidateSearchErrorMessage
+  }
+}
+
+export const expiredAssessmentNotice = 'Срок проверки истёк. Проверяем пару ещё раз.'
+
+export function noticeForReassessment(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined
+
+  switch (error.code) {
+    case 'assessment_expired':
+      return expiredAssessmentNotice
+    case 'assessment_stale':
+    case 'invalid_assessment_token':
+    case 'confirmation_required':
+    case 'invalid_confirmation':
+      return 'Нужна новая проверка пары. Проверяем данные ещё раз.'
   }
 }

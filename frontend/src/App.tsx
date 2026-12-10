@@ -1,12 +1,17 @@
 import { useEffect, useReducer, useRef } from 'react'
 
-import { useLinkAssessment, useLinks, useSiteCandidates, useSiteClientLookup } from '@/api/client'
-import { ApiError, messageForCandidateSearchError, messageForError } from '@/api/errors'
+import { useCreateLink, useLinkAssessment, useLinks, useSiteCandidates, useSiteClientLookup } from '@/api/client'
+import { ApiError, expiredAssessmentNotice, messageForCandidateSearchError, messageForError, noticeForReassessment } from '@/api/errors'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { CrmCandidates } from '@/features/crm-search/CrmCandidates'
 import { LinkReviewStep } from '@/features/link-review/LinkReviewStep'
 import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
-import { currentSiteRecord, initialWorkflowState, workflowReducer } from '@/lib/workflow'
+import {
+  assessmentExpiry, currentSiteRecord, initialWorkflowState, isPairAlreadySaved,
+  prepareSaveRequest, savedPairMessage, saveRequest, workflowReducer,
+} from '@/lib/workflow'
 
 export default function App() {
   const [state, dispatch] = useReducer(workflowReducer, initialWorkflowState)
@@ -17,10 +22,15 @@ export default function App() {
   const lookup = useSiteClientLookup()
   const links = useLinks()
   const { mutateAsync: assessPair } = useLinkAssessment()
+  const { mutateAsync: createLink, isPending: isSaving } = useCreateLink()
+  const savingRef = useRef(false)
   const requestedAssessmentVersion = useRef<number | undefined>(undefined)
   const { assessment, selected, site, version } = state
   const crmId = state.choosingCrm ? undefined : selected?.id.trim()
   const siteId = currentSiteRecord(state)?.id
+  const expiry = assessmentExpiry(assessment)
+  const alreadySaved = isPairAlreadySaved(state)
+  const confirmation = savedPairMessage(state)
 
   useEffect(() => {
     if (!crmId || !siteId || requestedAssessmentVersion.current === version) return
@@ -31,17 +41,39 @@ export default function App() {
         if (result.status !== 'ready' && result.status !== 'requires_confirmation' && result.status !== 'blocked') {
           throw new Error('Unexpected assessment status')
         }
-        dispatch({ type: 'assessment-finished', version, assessment: { status: result.status, result } })
+        dispatch({ type: 'assessment-finished', version, now: Date.now(), assessment: { status: result.status, result } })
       })
       .catch(() => dispatch({
-        type: 'assessment-finished', version,
+        type: 'assessment-finished', version, now: Date.now(),
         assessment: { status: 'failed', message: 'Не удалось проверить пару. Попробуйте ещё раз.' },
       }))
   }, [assessPair, crmId, siteId, version])
 
-  const result = assessment?.status === 'failed' ? undefined : assessment?.result
-  const crmSnapshot = result?.crm_client
-  const siteSnapshot = result?.site_client
+  useEffect(() => {
+    if (expiry === undefined || isSaving || alreadySaved) return
+
+    let timer: ReturnType<typeof setTimeout>
+    function checkExpiry(expiresAt: number) {
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 0) {
+        if (!savingRef.current) {
+          dispatch({ type: 'retry-assessment', version, notice: expiredAssessmentNotice })
+        }
+      } else {
+        timer = setTimeout(() => checkExpiry(expiresAt), Math.min(remaining, 2_147_483_647))
+      }
+    }
+    checkExpiry(expiry)
+    return () => clearTimeout(timer)
+  }, [alreadySaved, expiry, isSaving, version])
+
+  useEffect(() => {
+    if (confirmation) siteInputRef.current?.focus()
+  }, [confirmation])
+
+  const snapshot = (assessment?.status === 'failed' ? undefined : assessment?.result) ?? state.reviewSnapshot
+  const crmSnapshot = snapshot?.crm_client
+  const siteSnapshot = snapshot?.site_client
   const displayedSite = site.result && siteSnapshot
     ? { ...site, result: { ...site.result, site_client: siteSnapshot } }
     : site
@@ -53,6 +85,7 @@ export default function App() {
     : site.result?.candidates?.find((candidate) => candidate.id?.trim() === crmId)?.bitrix_url
 
   function handleSiteIdChange(value: string) {
+    if (savingRef.current || isSaving) return
     if (value.trim() !== state.siteIdInput.trim()) {
       pendingRequestId.current = undefined
     }
@@ -60,7 +93,7 @@ export default function App() {
   }
 
   async function handleSiteLookup() {
-    if (pendingRequestId.current !== undefined) return
+    if (savingRef.current || isSaving || pendingRequestId.current !== undefined) return
 
     const siteId = state.siteIdInput.trim()
     const requestId = ++nextRequestId.current
@@ -99,6 +132,34 @@ export default function App() {
     }
   }
 
+  async function handleSave() {
+    if (savingRef.current || isSaving) return
+    const now = Date.now()
+    const body = saveRequest(state, now)
+    if (!body) {
+      if (!alreadySaved && expiry !== undefined && expiry <= now) {
+        dispatch({ type: 'retry-assessment', version, notice: expiredAssessmentNotice })
+      }
+      return
+    }
+
+    const pair = { crmId: body.crm_id, siteId: body.site_id }
+    savingRef.current = true
+    dispatch({ type: 'link-save-started' })
+    try {
+      await createLink(body)
+      dispatch({ type: 'link-saved', version, ...pair })
+    } catch (error) {
+      const notice = noticeForReassessment(error)
+      dispatch({
+        type: 'link-save-failed', version, ...pair, message: messageForError(error),
+        ...(notice && { reassessmentNotice: notice }),
+      })
+    } finally {
+      savingRef.current = false
+    }
+  }
+
   return (
     <div className="min-h-svh bg-background">
       <header className="border-b border-border bg-card">
@@ -110,10 +171,26 @@ export default function App() {
       </header>
 
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8">
+        <p role="status" className="rounded-lg bg-success-surface p-3 text-success empty:sr-only">
+          {confirmation}
+        </p>
+        {state.previousSaveFailures.map((pair) => (
+          <Alert key={pair.crmId + ':' + pair.siteId} variant="destructive" className="gap-2 border-destructive text-base">
+            <p className="font-semibold">Не удалось сохранить ранее отправленную пару</p>
+            <p>Клиент основной базы № {pair.crmId} и запись на сайте № {pair.siteId}.</p>
+            <Button type="button" variant="outline" className="w-fit max-w-full whitespace-normal text-base" onClick={() => {
+              dispatch({ type: 'dismiss-previous-save-failure', ...pair })
+              siteInputRef.current?.focus()
+            }}>
+              Скрыть сообщение
+            </Button>
+          </Alert>
+        ))}
         <div className="site-workspace">
           <SiteLookupStep
             siteIdInput={state.siteIdInput}
             site={displayedSite}
+            disabled={isSaving}
             inputRef={siteInputRef}
             onSiteIdChange={handleSiteIdChange}
             onSubmit={() => void handleSiteLookup()}
@@ -124,8 +201,12 @@ export default function App() {
             selected={displayedCrm}
             isChoosing={state.choosingCrm}
             siteInputRef={siteInputRef}
-            onSelect={(client) => dispatch({ type: 'select-crm', client })}
-            onStartChanging={() => dispatch({ type: 'start-changing-crm' })}
+            onSelect={(client) => {
+              if (!savingRef.current && !isSaving) dispatch({ type: 'select-crm', client })
+            }}
+            onStartChanging={() => {
+              if (!savingRef.current && !isSaving) dispatch({ type: 'start-changing-crm' })
+            }}
           />
         </div>
 
@@ -133,6 +214,16 @@ export default function App() {
           crmId={crmId && siteId ? displayedCrm?.id : undefined}
           bitrixUrl={bitrixUrl}
           assessment={assessment}
+          confirmed={state.confirmed}
+          reason={state.reason}
+          isSaving={isSaving}
+          canSave={expiry !== undefined && Boolean(prepareSaveRequest(state))}
+          alreadySaved={alreadySaved}
+          saveError={state.saveError}
+          reassessmentNotice={state.reassessmentNotice}
+          onSave={() => void handleSave()}
+          onConfirm={(checked) => dispatch({ type: 'set-confirmed', checked })}
+          onReasonChange={(value) => dispatch({ type: 'set-reason', value })}
           onRetryAssessment={() => dispatch({ type: 'retry-assessment', version })}
         />
 

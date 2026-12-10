@@ -132,6 +132,8 @@ export const assessmentPath = '/api/v1/link-assessments'
 export function readyAssessment(overrides: Partial<Assessment> = {}): Response {
   return jsonResponse({
     status: 'ready',
+    token: 'assessment-token',
+    expires_at: new Date(Date.now() + 300_000).toISOString(),
     confirmation_required: false,
     checks: [
       { field: 'first_name', code: 'exact' },
@@ -144,7 +146,7 @@ export function readyAssessment(overrides: Partial<Assessment> = {}): Response {
   } satisfies Assessment)
 }
 
-export function confirmationAssessment(): Response {
+export function confirmationAssessment(overrides: Partial<Assessment> = {}): Response {
   return readyAssessment({
     status: 'requires_confirmation',
     confirmation_required: true,
@@ -157,6 +159,7 @@ export function confirmationAssessment(): Response {
       { field: 'first_name', code: 'crm_title_uf_conflict' },
       { field: 'patronymic', code: 'crm_title_uf_role_uncertain' },
     ],
+    ...overrides,
   })
 }
 

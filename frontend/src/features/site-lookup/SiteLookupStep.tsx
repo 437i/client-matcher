@@ -10,12 +10,13 @@ import type { SiteLookupState } from '@/lib/workflow'
 type SiteLookupStepProps = {
   siteIdInput: string
   site: SiteLookupState
+  disabled?: boolean
   inputRef?: RefObject<HTMLInputElement | null>
   onSiteIdChange: (value: string) => void
   onSubmit: () => void
 }
 
-export function SiteLookupStep({ siteIdInput, site, inputRef, onSiteIdChange, onSubmit }: SiteLookupStepProps) {
+export function SiteLookupStep({ siteIdInput, site, disabled = false, inputRef, onSiteIdChange, onSubmit }: SiteLookupStepProps) {
   const [validationMessage, setValidationMessage] = useState<string | undefined>()
   const localInputRef = useRef<HTMLInputElement>(null)
   const fieldRef = inputRef ?? localInputRef
@@ -28,7 +29,7 @@ export function SiteLookupStep({ siteIdInput, site, inputRef, onSiteIdChange, on
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isLoading) return
+    if (disabled || isLoading) return
 
     const id = siteIdInput.trim()
     if (id === '' || !/^[+-]?\d+$/.test(id)) {
@@ -59,6 +60,7 @@ export function SiteLookupStep({ siteIdInput, site, inputRef, onSiteIdChange, on
                 inputMode="numeric"
                 enterKeyHint="search"
                 autoComplete="off"
+                disabled={disabled}
                 required
                 onChange={(event) => {
                   setValidationMessage(undefined)
@@ -72,7 +74,7 @@ export function SiteLookupStep({ siteIdInput, site, inputRef, onSiteIdChange, on
               </p>
             </div>
 
-            <Button type="submit" disabled={isLoading} className="w-fit max-w-full whitespace-normal text-base">
+            <Button type="submit" disabled={disabled || isLoading} className="w-fit max-w-full whitespace-normal text-base">
               загрузить запись
             </Button>
           </form>
@@ -80,7 +82,7 @@ export function SiteLookupStep({ siteIdInput, site, inputRef, onSiteIdChange, on
       </Card>
 
       <p role="status" className="text-base empty:sr-only">
-        {isLoading ? 'Загружаем запись сайта и ищем кандидатов…' : ''}
+        {disabled ? 'Сохраняем связь…' : isLoading ? 'Загружаем запись сайта и ищем кандидатов…' : ''}
       </p>
 
       {record && (

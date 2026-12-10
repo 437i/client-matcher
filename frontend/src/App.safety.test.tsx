@@ -1,13 +1,14 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   assessmentPath, baseRoutes, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
   deferred, failedAssessment, installFetchMock, lookupSiteRecord, readyAssessment, renderApp,
-  selectFirstCandidate, siteCandidatesPath, siteClientB, siteClientD,
-  jsonResponse, type FetchCall,
+  selectFirstCandidate, siteCandidatesResponse, siteCandidatesPath, siteClientB, siteClientD,
+  jsonResponse, type FetchCall, type Route,
 } from '@/test/utils'
+import * as workflow from '@/lib/workflow'
 
 describe('проверка номера записи на сайте', () => {
   it('пустой номер объясняет ошибку, помечает поле и запрос не отправляет', async () => {
@@ -84,37 +85,6 @@ describe('выгрузка CSV', () => {
 })
 
 
-describe('сохранение связи', () => {
-  it.todo('показывает старый отказ отдельно, пока новая пара проходит проверку и сохраняется (4.7)')
-  it.todo('повторный запоздавший отказ той же пары виден один раз, а последующий успех снимает уведомление (4.7)')
-  it.todo('повторное сохранение той же пары не отправляет второй запрос (4.7)')
-  it.todo('подтверждение называет именно сохранённую пару и исчезает при её изменении (4.7)')
-  it.todo('во время сохранения клиента и номер записи менять нельзя (4.7)')
-  it.todo('поиск записи сайта во время сохранения недоступен и запрос не уходит (4.7)')
-  it.todo('после неудачного сохранения данные можно исправить и попробовать снова (4.7)')
-  it.todo('подтверждение появляется до обновления списка, а список обновляется после (4.7)')
-  it.todo('требует отметку и причину и отправляет актуальный токен (4.7)')
-  it.todo('по истечении срока автоматически обновляет оценку и сбрасывает отметку (4.7)')
-  it.todo('сохраняет ошибку сохранения, если токен истёк до ответа (4.7)')
-  it.todo('новый поиск очищает отметку и причину даже при повторном выборе того же клиента (4.7)')
-  it.todo('ответ сохранения 201 после нового поиска относится к прежней паре (4.7)')
-  it.todo('ответ сохранения 500 после нового поиска относится к прежней паре (4.7)')
-  it.todo('ответ сохранения 409 после нового поиска относится к прежней паре (4.7)')
-  it.todo('предлагает повторить только оценку, если нет токена (4.7)')
-  it.todo('предлагает повторить только оценку, если нет срока действия (4.7)')
-  it.todo('предлагает повторить только оценку, если срок действия без времени (4.7)')
-  it.todo('предлагает повторить только оценку, если несуществующая дата (4.7)')
-  it.todo('предлагает повторить только оценку, если срок уже истёк (4.7)')
-  it.todo('после assessment_expired получает новый токен и требует новую отметку (4.7)')
-  it.todo('после assessment_stale получает новый токен и требует новую отметку (4.7)')
-  it.todo('после invalid_assessment_token получает новый токен и требует новую отметку (4.7)')
-  it.todo('сохраняет CRM после ответа SITE 500 и автоматически проверяет исправленную пару (4.7)')
-  it.todo('сохраняет CRM после ответа SITE 404 и автоматически проверяет исправленную пару (4.7)')
-  it.todo('сохраняет CRM после ответа SITE 200 и автоматически проверяет исправленную пару (4.7)')
-  it.todo('явно сохраняет готовую пару (4.7)')
-  it.todo('показывает причину блокировки и запрещает сохранение (4.7)')
-})
-
 describe('ручной поиск CRM', () => {
   it.todo('новый поиск Королёв сразу сбрасывает пару и сохраняет карточку сайта (4.3)')
   it.todo('новый поиск Иванов сразу сбрасывает пару и сохраняет карточку сайта (4.3)')
@@ -151,8 +121,6 @@ describe('автоматическая проверка пары', () => {
 
   afterEach(() => {
     expect(calls.filter(({ method, pathname }) => method === 'POST' && pathname === '/api/v1/links')).toEqual([])
-    expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
-    expect(screen.queryByText(/Связь сохранена/)).not.toBeInTheDocument()
   })
 
   it('показывает совпадения и заменяет обе карточки свежим снимком после одного POST', async () => {
@@ -191,8 +159,8 @@ describe('автоматическая проверка пары', () => {
       'имя — в карточке Bitrix указаны разные значения. Сверьте данные в карточке.',
       'отчество — по данным карточки Bitrix неясно, какая часть ФИО относится к этому полю. Сверьте данные в карточке.',
     ])
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-    expect(review().queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(review().getByRole('textbox')).toHaveValue('')
   })
 
   it('показывает отдельную блокировку и оставляет исходные карточки', async () => {
@@ -308,5 +276,481 @@ describe('автоматическая проверка пары', () => {
     await screen.findByRole('heading', { name: readyHeading })
     expect(calls.filter(({ pathname }) => pathname === siteCandidatesPath(siteClientB.id))).toHaveLength(2)
     expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+  })
+})
+
+const linksPath = '/api/v1/links'
+const saveName = 'Сохранить связь'
+const confirmationHeading = 'Требуется подтверждение'
+const failedSaveMessage = 'Что-то пошло не так. Попробуйте чуть позже или сообщите администратору.'
+const expiredNotice = 'Срок проверки истёк. Проверяем пару ещё раз.'
+const previousFailure = 'Не удалось сохранить ранее отправленную пару'
+const savedLink = { ...originalPair, id: 'saved-link', created_at: '2026-11-12T16:50:46Z' }
+const success = () => jsonResponse(savedLink, 201)
+const saveButton = () => screen.getByRole('button', { name: saveName })
+const siteInput = () => screen.getByRole('textbox', { name: 'Номер записи на сайте' })
+const checkbox = () => screen.getByRole('checkbox', { name: 'Подтверждаю, что это один и тот же человек' })
+const reason = () => screen.getByRole('textbox', { name: 'Причина подтверждения' })
+const saveBodies = (calls: FetchCall[]) => calls.filter(({ method, pathname }) =>
+  method === 'POST' && pathname === linksPath).map(({ body }) => body)
+const saveRoute = (handler: Route['handler']): Route => ({ method: 'POST', path: linksPath, handler })
+const assessmentRoute = (handler: Route['handler']): Route => ({ method: 'POST', path: assessmentPath, handler })
+
+async function setupSave(routes: Route[] = [], heading = readyHeading) {
+  const { calls } = installFetchMock(baseRoutes(routes))
+  const user = userEvent.setup()
+  renderApp()
+  await choosePair(user)
+  await screen.findByRole('heading', { name: heading })
+  return { calls, user }
+}
+
+async function expectStartAfterSave() {
+  const message = await screen.findByText(/Готово\. Связь сохранена/)
+  expect(message).toHaveAttribute('role', 'status')
+  expect(message).toHaveClass('bg-success-surface', 'text-success')
+  expect(message).toHaveTextContent('клиент основной базы № 1352 и запись на сайте № 3586')
+  expect(siteInput()).toHaveValue('')
+  expect(siteInput()).toHaveFocus()
+  expect(screen.queryByRole('heading', { name: 'База сайта' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: reviewName })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Найденные клиенты' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: 'Причина подтверждения' })).not.toBeInTheDocument()
+}
+
+describe('явное сохранение пары', () => {
+  it('сохраняет готовую пару вручную с токеном и возвращает старт после 201', async () => {
+    const { user, calls } = await setupSave()
+    expect(saveBodies(calls)).toEqual([])
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    saveButton().focus()
+    await user.keyboard('{Enter}')
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'assessment-token' }])
+  })
+
+  it('имена сохранённых записей остаются в статусе до смены номера SITE', async () => {
+    const { user } = await setupSave()
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    await user.type(siteInput(), siteClientD.id)
+    expect(screen.queryByText(/Связь сохранена/)).not.toBeInTheDocument()
+  })
+
+  it('показывает подтверждение до фонового обновления списка', async () => {
+    const refresh = deferred<Response>()
+    let saved = false
+    const { user, calls } = await setupSave([
+      saveRoute(() => { saved = true; return success() }),
+      { method: 'GET', path: linksPath, handler: () => saved ? refresh.promise : jsonResponse([]) },
+    ])
+    await screen.findByRole('link', { name: 'Скачать CSV' })
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(calls.filter(({ method, pathname }) => method === 'GET' && pathname === linksPath)).toHaveLength(2)
+    refresh.resolve(jsonResponse([savedLink]))
+    const table = within(await screen.findByRole('table'))
+    expect(table.getByText(crmClientA.id)).toBeVisible()
+    expect(table.getByText(siteClientB.id)).toBeVisible()
+    expect(screen.getByText(/Связь сохранена/)).toBeVisible()
+  })
+
+  it('отметка обязательна, комментарий необязателен', async () => {
+    const { user, calls } = await setupSave([assessmentRoute(() => confirmationAssessment())], confirmationHeading)
+    const confirmationHint = 'Отметьте совпадение, чтобы сохранить связь.'
+    expect(checkbox()).toBeRequired()
+    expect(saveButton()).toBeDisabled()
+    expect(saveButton()).toHaveAccessibleDescription(confirmationHint)
+    expect(review().getByText(confirmationHint)).toBeVisible()
+    await user.click(saveButton())
+    expect(saveBodies(calls)).toEqual([])
+    await user.click(checkbox())
+    expect(saveButton()).toBeEnabled()
+    expect(saveButton()).not.toHaveAccessibleDescription()
+    expect(review().queryByText(confirmationHint)).not.toBeInTheDocument()
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'assessment-token', confirmed: true }])
+  })
+
+  it.each([['   ', {}], ['  Сверено  ', { reason: 'Сверено' }]])('отправляет необязательную причину после trim %#', async (comment, fields) => {
+    const { user, calls } = await setupSave([assessmentRoute(() => confirmationAssessment())], confirmationHeading)
+    await user.click(checkbox())
+    await user.type(reason(), comment)
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'assessment-token', confirmed: true, ...fields }])
+  })
+
+  it('ограничивает причину 1000 Unicode-символами после trim', async () => {
+    const { user, calls } = await setupSave([assessmentRoute(() => confirmationAssessment())], confirmationHeading)
+    await user.click(checkbox())
+    fireEvent.change(reason(), { target: { value: ' ' + '🙂'.repeat(1001) + ' ' } })
+    expect(saveButton()).toBeDisabled()
+    expect(reason()).toHaveAccessibleDescription(/Сократите причину подтверждения до 1000 символов/)
+    expect(saveBodies(calls)).toEqual([])
+    const valid = '🙂'.repeat(1000)
+    fireEvent.change(reason(), { target: { value: ' ' + valid + ' ' } })
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'assessment-token', confirmed: true, reason: valid }])
+  })
+
+  it('объясняет блокировку и не отправляет POST', async () => {
+    const { user, calls } = await setupSave([assessmentRoute(() => blockedAssessment())], 'Связь сохранить нельзя')
+    expect(saveButton()).toBeDisabled()
+    expect(review().getByText(/уже связана с записью Bitrix/)).toBeVisible()
+    await user.click(saveButton())
+    expect(saveBodies(calls)).toEqual([])
+  })
+
+  it('двойное нажатие отправляет один POST и отключает форму', async () => {
+    const pending = deferred<Response>()
+    const { user, calls } = await setupSave([
+      assessmentRoute(() => confirmationAssessment()), saveRoute(() => pending.promise),
+    ], confirmationHeading)
+    await user.click(checkbox())
+    await user.dblClick(saveButton())
+    expect(screen.getByRole('button', { name: 'Сохраняем связь…' })).toBeDisabled()
+    expect(checkbox()).toBeDisabled()
+    expect(reason()).toBeDisabled()
+    await waitFor(() => expect(saveBodies(calls)).toHaveLength(1))
+    pending.resolve(success())
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toHaveLength(1)
+  })
+
+  it('не отправляет повторный POST для уже сохранённой пары', async () => {
+    const { user, calls } = await setupSave()
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    await choosePair(user)
+    expect(await screen.findByRole('heading', { name: 'Связь уже сохранена' })).toBeVisible()
+    expect(review().queryByRole('heading', { name: readyHeading })).not.toBeInTheDocument()
+    expect(review().queryByText(/существенных расхождений в данных пары нет/)).not.toBeInTheDocument()
+    const savedHint = 'Эта пара уже сохранена. Повторно сохранять её не нужно.'
+    expect(review().getByText(savedHint)).toBeVisible()
+    expect(saveButton()).toHaveAccessibleDescription(savedHint)
+    expect(saveButton()).toBeDisabled()
+    await user.click(saveButton())
+    expect(saveBodies(calls)).toHaveLength(1)
+  })
+
+  it('игнорирует смену номера и сброс выбора во время POST', async () => {
+    const pending = deferred<Response>()
+    const { user, calls } = await setupSave([saveRoute(() => pending.promise)])
+    await user.click(saveButton())
+    // Нативное поле отключено. Синтетическое событие также проверяет гард App.
+    fireEvent.change(siteInput(), { target: { value: '' } })
+    await user.type(siteInput(), '9')
+    await user.click(changeChoice())
+    expect(siteInput()).toHaveValue(siteClientB.id)
+    expect(screen.getByText(crmClientA.full_name)).toBeVisible()
+    expect(assessmentBodies(calls)).toEqual([originalPair])
+    pending.resolve(success())
+    await expectStartAfterSave()
+  })
+
+  it('игнорирует загрузку SITE кнопкой и Enter во время POST', async () => {
+    const pending = deferred<Response>()
+    const { user, calls } = await setupSave([saveRoute(() => pending.promise)])
+    await user.click(saveButton())
+    const lookupButton = screen.getByRole('button', { name: 'загрузить запись' })
+    expect(siteInput()).toBeDisabled()
+    expect(lookupButton).toBeDisabled()
+    const savingStatus = screen.getByText('Сохраняем связь…', { selector: '[role="status"]' })
+    expect(savingStatus).toBeVisible()
+    await user.click(lookupButton)
+    siteInput().focus()
+    await user.keyboard('{Enter}')
+    expect(calls.filter(({ pathname }) => pathname.startsWith('/api/v1/site-clients/'))).toHaveLength(1)
+    pending.resolve(success())
+    await expectStartAfterSave()
+    expect(siteInput()).toBeEnabled()
+    expect(lookupButton).toBeEnabled()
+    expect(savingStatus).toBeEmptyDOMElement()
+  })
+
+  it('сохраняет карточки, отметку и причину после 500 и позволяет повторить POST', async () => {
+    let attempts = 0
+    const { user, calls } = await setupSave([
+      assessmentRoute(() => confirmationAssessment({ crm_client: crmSnapshot, site_client: siteSnapshot })),
+      saveRoute(() => ++attempts === 1 ? failedAssessment() : success()),
+    ], confirmationHeading)
+    await user.click(checkbox())
+    await user.type(reason(), 'Сверено')
+    await user.click(saveButton())
+    expect(await screen.findByText(failedSaveMessage)).toHaveAttribute('role', 'alert')
+    expect(screen.queryByText(/Готово|Связь сохранена/)).not.toBeInTheDocument()
+    expect(siteInput()).toHaveValue(siteClientB.id)
+    expect(screen.getByText(crmSnapshot.full_name)).toBeVisible()
+    expect(screen.getByText(siteSnapshot.full_name)).toBeVisible()
+    expect(checkbox()).toBeChecked()
+    expect(reason()).toHaveValue('Сверено')
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toHaveLength(2)
+    expect(saveBodies(calls)[1]).toEqual(saveBodies(calls)[0])
+  })
+
+  it('новый поиск сбрасывает отметку и причину даже для прежнего CRM', async () => {
+    const { user, calls } = await setupSave([assessmentRoute(() => confirmationAssessment())], confirmationHeading)
+    await user.click(checkbox())
+    await user.type(reason(), 'Сверено')
+    await choosePair(user)
+    await screen.findByRole('heading', { name: confirmationHeading })
+    expect(checkbox()).not.toBeChecked()
+    expect(reason()).toHaveValue('')
+    expect(saveButton()).toBeDisabled()
+    expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+  })
+
+  it.each([
+    [500, () => failedAssessment()],
+    [404, () => jsonResponse({ code: 'site_client_not_found' }, 404)],
+    [200, () => siteCandidatesResponse({ site_client: siteClientD })],
+  ] as const)('после смены SITE и ответа %s проверяет только заново выбранную пару', async (_, lookupResponse) => {
+    let attempts = 0
+    const { user, calls } = await setupSave([{
+      method: 'GET', path: siteCandidatesPath(siteClientD.id),
+      handler: () => ++attempts === 1 ? lookupResponse() : siteCandidatesResponse({ site_client: siteClientD }),
+    }])
+    await lookupSiteRecord(user, siteClientD.id)
+    expect(screen.queryByRole('region', { name: reviewName })).not.toBeInTheDocument()
+    if (attempts === 0 || !screen.queryByRole('region', { name: 'Найденные клиенты' })) {
+      await waitFor(() => expect(screen.getByRole('button', { name: 'загрузить запись' })).toBeEnabled())
+    }
+    if (!screen.queryByRole('region', { name: 'Найденные клиенты' })) {
+      await user.click(screen.getByRole('button', { name: 'загрузить запись' }))
+    }
+    await selectFirstCandidate(user)
+    await screen.findByRole('heading', { name: readyHeading })
+    expect(screen.getByText(siteClientD.full_name)).toBeVisible()
+    expect(assessmentBodies(calls)).toEqual([originalPair, { ...originalPair, site_id: siteClientD.id }])
+  })
+})
+
+describe('срок оценки и повторная проверка пары', () => {
+  it.each([
+    ['без токена', { token: null }],
+    ['без срока', { expires_at: null }],
+    ['со сроком без времени', { expires_at: '2099-01-01' }],
+    ['с несуществующей датой', { expires_at: '2099-02-30T10:00:00Z' }],
+    ['с истёкшим сроком', { expires_at: '2000-01-01T00:00:00Z' }],
+  ] as const)('предлагает повторить оценку %s в обеих ветках сохранения', async (_, fields) => {
+    for (const assessment of [readyAssessment, confirmationAssessment]) {
+      let attempts = 0
+      const { calls } = installFetchMock(baseRoutes([
+        assessmentRoute(() => ++attempts === 1 ? assessment(fields) : assessment()),
+      ]))
+      const { unmount } = renderApp()
+      const user = userEvent.setup()
+      await choosePair(user)
+      const retry = await screen.findByRole('button', { name: retryName })
+      expect(review().getByRole('alert')).toHaveTextContent('Не удалось получить результат проверки. Повторите проверку пары.')
+      expect(review().queryByRole('checkbox')).not.toBeInTheDocument()
+      expect(review().queryByRole('button', { name: saveName })).not.toBeInTheDocument()
+      await user.click(retry)
+      expect(await screen.findByRole('button', { name: saveName })).toBeVisible()
+      expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+      expect(saveBodies(calls)).toEqual([])
+      unmount()
+    }
+  })
+
+  it.each([readyHeading, confirmationHeading])('по TTL автоматически переоценивает %s и больше не отправляет старый токен', async (heading) => {
+    const next = deferred<Response>()
+    let attempts = 0
+    const assessment = heading === readyHeading ? readyAssessment : confirmationAssessment
+    const { user, calls } = await setupSave([assessmentRoute(() => ++attempts === 1
+      ? assessment({ token: 'old-token', expires_at: new Date(Date.now() + 650).toISOString(), crm_client: crmSnapshot, site_client: siteSnapshot })
+      : next.promise)], heading)
+    if (heading === confirmationHeading) {
+      await user.click(checkbox())
+      await user.type(reason(), 'Сверено')
+    }
+    expect(saveButton()).toBeEnabled()
+    expect((await screen.findByText(expiredNotice, {}, { timeout: 2500 })).closest('[role="status"]')).toBeVisible()
+    expect(review().queryByRole('button', { name: saveName })).not.toBeInTheDocument()
+    expect(screen.getByText(crmSnapshot.full_name)).toBeVisible()
+    expect(screen.getByText(siteSnapshot.full_name)).toBeVisible()
+    expect(saveBodies(calls)).toEqual([])
+    next.resolve(confirmationAssessment({ token: 'fresh-token' }))
+    await screen.findByRole('heading', { name: confirmationHeading })
+    expect(checkbox()).not.toBeChecked()
+    expect(reason()).toHaveValue('')
+    expect(saveButton()).toBeDisabled()
+    await user.click(checkbox())
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+    expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'fresh-token', confirmed: true }])
+  })
+
+  it.each([
+    [409, 'assessment_expired', expiredNotice],
+    [409, 'assessment_stale', 'Нужна новая проверка пары. Проверяем данные ещё раз.'],
+    [400, 'invalid_assessment_token', 'Нужна новая проверка пары. Проверяем данные ещё раз.'],
+    [422, 'confirmation_required', 'Нужна новая проверка пары. Проверяем данные ещё раз.'],
+    [400, 'invalid_confirmation', 'Нужна новая проверка пары. Проверяем данные ещё раз.'],
+  ])('после %i %s требует свежую отметку и отправляет новый токен', async (status, code, notice) => {
+    const next = deferred<Response>()
+    let assessments = 0
+    let saves = 0
+    const { user, calls } = await setupSave([
+      assessmentRoute(() => ++assessments === 1 ? confirmationAssessment({ token: 'old-token' }) : next.promise),
+      saveRoute(() => ++saves === 1 ? jsonResponse({ code }, status) : success()),
+    ], confirmationHeading)
+    await user.click(checkbox())
+    await user.type(reason(), 'Сверено')
+    await user.click(saveButton())
+    expect((await screen.findByText(notice)).closest('[role="status"]')).toBeVisible()
+    expect(review().queryByRole('button', { name: saveName })).not.toBeInTheDocument()
+    expect(review().getByRole('alert')).toBeVisible()
+    next.resolve(confirmationAssessment({ token: 'fresh-token' }))
+    await screen.findByRole('heading', { name: confirmationHeading })
+    expect(checkbox()).not.toBeChecked()
+    expect(reason()).toHaveValue('')
+    expect(saveButton()).toBeDisabled()
+    await user.click(checkbox())
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+    expect(saveBodies(calls)).toEqual([
+      { ...originalPair, assessment_token: 'old-token', confirmed: true, reason: 'Сверено' },
+      { ...originalPair, assessment_token: 'fresh-token', confirmed: true },
+    ])
+  })
+
+  it('сохраняет ошибку 500 и проверяет пару заново, если срок истёк во время POST', async () => {
+    const pending = deferred<Response>()
+    const next = deferred<Response>()
+    const expiry = Date.now() + 300_000
+    let attempts = 0
+    const { user, calls } = await setupSave([
+      assessmentRoute(() => ++attempts === 1 ? readyAssessment({ expires_at: new Date(expiry).toISOString() }) : next.promise),
+      saveRoute(() => pending.promise),
+    ])
+    await user.click(saveButton())
+    await screen.findByRole('button', { name: 'Сохраняем связь…' })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(expiry + 1)
+    try {
+      expect(assessmentBodies(calls)).toEqual([originalPair])
+      pending.resolve(failedAssessment())
+      await screen.findByText(expiredNotice)
+      expect(review().getByRole('alert')).toHaveTextContent(failedSaveMessage)
+      next.resolve(readyAssessment({ token: 'fresh-token' }))
+      await screen.findByRole('heading', { name: readyHeading })
+      expect(review().getByRole('alert')).toHaveTextContent(failedSaveMessage)
+      expect(screen.queryByText(/Связь сохранена/)).not.toBeInTheDocument()
+      expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+      expect(saveBodies(calls)).toHaveLength(1)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+})
+
+describe('поздний ответ сохранения', () => {
+  it.each([201, 500, 409])('ответ %i относится к прежней паре после смены версии', async (status) => {
+    const pending = deferred<Response>()
+    let saved = false
+    const { user, calls } = await setupSave([
+      saveRoute(() => pending.promise),
+      { method: 'GET', path: linksPath, handler: () => jsonResponse(saved ? [savedLink] : []) },
+    ])
+    await user.click(saveButton())
+    await screen.findByRole('button', { name: 'Сохраняем связь…' })
+
+    // Обработчики App блокируют новый поиск во время POST. Имитируем более новую
+    // версию на границе reducer, оставляя сетевой ответ и отображение реальными.
+    const reduce = workflow.workflowReducer
+    const spy = vi.spyOn(workflow, 'workflowReducer').mockImplementation((state, action) => {
+      if (action.type === 'link-saved' || action.type === 'link-save-failed') {
+        const next = reduce(state, { type: 'change-site-id', value: siteClientD.id })
+        return reduce(next, action)
+      }
+      return reduce(state, action)
+    })
+    try {
+      saved = status === 201
+      pending.resolve(saved ? success() : jsonResponse({ code: status === 409 ? 'assessment_expired' : 'internal_error' }, status))
+      await waitFor(() => expect(siteInput()).toHaveValue(siteClientD.id))
+      expect(screen.queryByText(/Связь сохранена/)).not.toBeInTheDocument()
+      expect(assessmentBodies(calls)).toEqual([originalPair])
+      if (saved) {
+        const table = within(await screen.findByRole('table'))
+        expect(table.getByText(crmClientA.id)).toBeVisible()
+        expect(table.getByText(siteClientB.id)).toBeVisible()
+        expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
+      } else {
+        const alert = (await screen.findByText(previousFailure)).closest('[role="alert"]') as HTMLElement
+        expect(alert).toHaveTextContent('№ 1352 и запись на сайте № 3586')
+        await user.click(within(alert).getByRole('button', { name: 'Скрыть сообщение' }))
+        expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
+        expect(siteInput()).toHaveFocus()
+        expect(siteInput()).toHaveValue(siteClientD.id)
+      }
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('показывает прежний отказ отдельно, пока другая пара проверяется и сохраняется', async () => {
+    const pending = deferred<Response>()
+    let attempts = 0
+    const { user } = await setupSave([saveRoute(() => ++attempts === 1 ? pending.promise : jsonResponse({
+      ...savedLink, crm_id: crmClientC.id,
+    }, 201))])
+    await user.click(saveButton())
+    await screen.findByRole('button', { name: 'Сохраняем связь…' })
+    const reduce = workflow.workflowReducer
+    const spy = vi.spyOn(workflow, 'workflowReducer').mockImplementation((state, action) => {
+      if (action.type === 'link-save-failed') {
+        return reduce(reduce(state, { type: 'start-changing-crm' }), action)
+      }
+      return reduce(state, action)
+    })
+    try {
+      pending.resolve(failedAssessment())
+      expect(await screen.findByText(previousFailure)).toBeVisible()
+      await user.click(await screen.findByRole('button', { name: /выбрать: Королёв/ }))
+      await screen.findByRole('heading', { name: readyHeading })
+      await user.click(saveButton())
+      expect(await screen.findByText(/Готово.*№ 1354/)).toBeVisible()
+      expect(screen.getByText(previousFailure)).toBeVisible()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('объединяет поздние отказы одной пары и убирает сообщение после её сохранения', async () => {
+    let attempts = 0
+    const { user } = await setupSave([saveRoute(() => ++attempts < 3 ? failedAssessment() : success())])
+    const reduce = workflow.workflowReducer
+    const spy = vi.spyOn(workflow, 'workflowReducer').mockImplementation((state, action) => {
+      if (action.type === 'link-save-failed') {
+        return reduce(reduce(state, { type: 'start-changing-crm' }), action)
+      }
+      return reduce(state, action)
+    })
+    try {
+      await user.click(saveButton())
+      expect(await screen.findByText(previousFailure)).toBeVisible()
+      await selectFirstCandidate(user)
+      await screen.findByRole('heading', { name: readyHeading })
+      await user.click(saveButton())
+      await screen.findByRole('region', { name: 'Найденные клиенты' })
+      expect(screen.getAllByText(previousFailure)).toHaveLength(1)
+      await selectFirstCandidate(user)
+      await screen.findByRole('heading', { name: readyHeading })
+      await user.click(saveButton())
+      await expectStartAfterSave()
+      expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

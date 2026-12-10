@@ -46,6 +46,7 @@ export type WorkflowState = {
   // Версия меняется даже при повторном выборе той же пары.
   version: number
   assessment?: PairAssessment | undefined
+  reviewSnapshot?: Assessment | undefined
   confirmed: boolean
   reason: string
   savedPairs: Pair[]
@@ -75,7 +76,7 @@ export type WorkflowAction =
   | { type: 'site-lookup-succeeded'; requestId: number; siteId: string; record: SiteRecord }
   | { type: 'site-lookup-failed'; requestId: number; message: string }
   | { type: 'site-candidates-finished'; requestId: number; outcome: SiteCandidateOutcome }
-  | { type: 'assessment-finished'; version: number; assessment: PairAssessment }
+  | { type: 'assessment-finished'; version: number; assessment: PairAssessment; now: number }
   | { type: 'retry-assessment'; version: number; notice?: string }
   | { type: 'set-confirmed'; checked: boolean }
   | { type: 'set-reason'; value: string }
@@ -94,6 +95,7 @@ function invalidateAssessment(state: WorkflowState): WorkflowState {
     ...state,
     version: state.version + 1,
     assessment: undefined,
+    reviewSnapshot: undefined,
     confirmed: false,
     reason: '',
     savedConfirmation: undefined,
@@ -217,16 +219,32 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
         },
       }
 
-    case 'assessment-finished':
-      return state.version === action.version && !state.assessment && isPairCurrent(state)
-        ? { ...state, assessment: action.assessment }
-        : state
+    case 'assessment-finished': {
+      if (state.version !== action.version || state.assessment || !isPairCurrent(state)) return state
+
+      const { assessment } = action
+      if (assessment.status === 'ready' || assessment.status === 'requires_confirmation') {
+        const expiry = assessmentExpiry(assessment)
+        if (expiry === undefined || expiry <= action.now) {
+          return {
+            ...state,
+            assessment: {
+              status: 'failed',
+              message: 'Не удалось получить результат проверки. Повторите проверку пары.',
+            },
+          }
+        }
+      }
+      return { ...state, assessment }
+    }
 
     case 'retry-assessment':
       return state.version === action.version && isPairCurrent(state) && !isPairAlreadySaved(state)
         ? {
             ...invalidateAssessment(state),
-            reason: state.reason,
+            reviewSnapshot: state.assessment && state.assessment.status !== 'failed'
+              ? state.assessment.result
+              : state.reviewSnapshot,
             saveError: state.saveError,
             reassessmentNotice: action.notice,
           }
@@ -242,8 +260,16 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       const pair = { crmId: action.crmId, siteId: action.siteId }
       const current = action.version === state.version
       return {
-        ...(current ? invalidateAssessment(state) : state),
-        savedPairs: [...state.savedPairs, pair],
+        ...(current ? invalidateAssessment({
+          ...state,
+          siteIdInput: '',
+          site: { status: 'idle' },
+          selected: undefined,
+          choosingCrm: false,
+        }) : state),
+        savedPairs: state.savedPairs.some((saved) => samePair(saved, pair))
+          ? state.savedPairs
+          : [...state.savedPairs, pair],
         savedConfirmation: current ? pair : state.savedConfirmation,
         previousSaveFailures: state.previousSaveFailures.filter((failure) => !samePair(failure, pair)),
       }
@@ -252,9 +278,10 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
     case 'link-save-failed': {
       if (state.version === action.version) {
         const { reassessmentNotice } = action
+        const failed = { ...state, saveError: action.message }
         return reassessmentNotice
-          ? workflowReducer(state, { type: 'retry-assessment', version: action.version, notice: reassessmentNotice })
-          : { ...state, saveError: action.message }
+          ? workflowReducer(failed, { type: 'retry-assessment', version: action.version, notice: reassessmentNotice })
+          : failed
       }
       if (state.previousSaveFailures.some((failure) => samePair(failure, action))) {
         return state
@@ -302,11 +329,15 @@ export function isPairAlreadySaved(state: WorkflowState): boolean {
   return state.savedPairs.some((pair) => pair.crmId === crmId && pair.siteId === siteId)
 }
 
-export function confirmationExpiry(assessment: PairAssessment | undefined): number | undefined {
-  if (assessment?.status !== 'requires_confirmation' || !assessment.result.token?.trim()) {
+export function assessmentExpiry(assessment: PairAssessment | undefined): number | undefined {
+  if (
+    (assessment?.status !== 'ready' && assessment?.status !== 'requires_confirmation') ||
+    typeof assessment.result.token !== 'string' || !assessment.result.token.trim()
+  ) {
     return undefined
   }
-  const expiresAt = assessment.result.expires_at ?? ''
+  const expiresAt = assessment.result.expires_at
+  if (typeof expiresAt !== 'string') return undefined
   // Backend передаёт RFC 3339. Date.parse также принимает неполные даты и нормализует некоторые несуществующие даты.
   if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(expiresAt)) {
     return undefined
@@ -320,30 +351,34 @@ export function confirmationExpiry(assessment: PairAssessment | undefined): numb
   return Number.isFinite(expiry) ? expiry : undefined
 }
 
-// Таймер обновляет состояние формы. Перед отправкой дополнительно проверяем текущее время.
-export function saveRequest(state: WorkflowState, now?: number): CreateLinkRequest | undefined {
+export function confirmationReasonError(reason: string): string | undefined {
+  if (Array.from(reason.trim()).length > 1000) return 'Сократите причину подтверждения до 1000 символов.'
+  if (reason.includes('\0')) return 'Удалите недопустимый символ из причины подтверждения.'
+  return undefined
+}
+
+export function saveRequest(state: WorkflowState, now: number): CreateLinkRequest | undefined {
+  const expiry = assessmentExpiry(state.assessment)
+  return expiry !== undefined && now < expiry ? prepareSaveRequest(state) : undefined
+}
+
+// Таймер убирает форму по истечении срока. Обработчик отправки дополнительно проверяет часы.
+export function prepareSaveRequest(state: WorkflowState): CreateLinkRequest | undefined {
   const crm_id = state.selected?.id.trim()
   const site_id = currentSiteRecord(state)?.id
   if (!crm_id || !site_id || !isPairCurrent(state) || isPairAlreadySaved(state)) {
     return undefined
   }
-  if (state.assessment?.status === 'ready') {
-    const token = state.assessment.result.token?.trim()
-    return token ? { crm_id, site_id, assessment_token: token } : undefined
-  }
-  if (state.assessment?.status !== 'requires_confirmation' || !state.confirmed) {
-    return undefined
-  }
-  const expiry = confirmationExpiry(state.assessment)
-  const token = state.assessment.result.token
+  const assessment = state.assessment
+  if (assessment?.status !== 'ready' && assessment?.status !== 'requires_confirmation') return undefined
+  const token = assessment.result.token
+  if (!token) return undefined
+
+  const request = { crm_id, site_id, assessment_token: token }
+  if (assessment.status === 'ready') return request
+  if (!state.confirmed || confirmationReasonError(state.reason)) return undefined
   const reason = state.reason.trim()
-  if (
-    !token || expiry === undefined || (now !== undefined && now >= expiry) ||
-    !reason || Array.from(reason).length > 1000 || reason.includes('\0')
-  ) {
-    return undefined
-  }
-  return { crm_id, site_id, assessment_token: token, confirmed: true, reason }
+  return { ...request, confirmed: true, ...(reason && { reason }) }
 }
 
 export function savedPairMessage(state: WorkflowState): string | undefined {

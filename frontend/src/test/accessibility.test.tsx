@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
@@ -38,7 +38,7 @@ describe('доступность рабочего экрана', () => {
 
   it.each([
     ['ready', () => readyAssessment(), 'heading', 'Связь можно сохранить'],
-    ['requires_confirmation', confirmationAssessment, 'heading', 'Требуется подтверждение'],
+    ['requires_confirmation', () => confirmationAssessment(), 'heading', 'Требуется подтверждение'],
     ['blocked', () => blockedAssessment(), 'heading', 'Связь сохранить нельзя'],
     ['ошибка оценки', failedAssessment, 'button', 'Повторить проверку пары'],
   ] as const)('состояние %s не содержит серьёзных нарушений', async (_, handler, role, name) => {
@@ -48,9 +48,36 @@ describe('доступность рабочего экрана', () => {
     await lookupSiteRecord(user)
     await selectFirstCandidate(user)
     expect(await screen.findByRole(role, { name })).toBeVisible()
+    if (name === 'Связь можно сохранить') {
+      expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeEnabled()
+    }
 
     await expectNoSeriousViolations(container)
   })
 
-  it.todo('форма подтверждения имеет доступные подписи, подсказку и связанные ошибки (4.7)')
+  it('форма подтверждения имеет доступные подписи, подсказку и связанные ошибки', async () => {
+    installFetchMock(baseRoutes([{ method: 'POST', path: assessmentPath, handler: () => confirmationAssessment() }]))
+    const { container } = renderApp()
+    const user = userEvent.setup()
+    await lookupSiteRecord(user)
+    await selectFirstCandidate(user)
+    const checkbox = await screen.findByRole('checkbox', { name: 'Подтверждаю, что это один и тот же человек' })
+    const reason = screen.getByRole('textbox', { name: 'Причина подтверждения' })
+    const hint = 'Необязательно. Не указывайте имена и даты рождения. До 1000 символов.'
+    expect(checkbox).toBeRequired()
+    expect(reason).toHaveAccessibleDescription(hint)
+    expect(reason).toHaveAttribute('aria-invalid', 'false')
+    checkbox.focus()
+    await user.keyboard(' ')
+    expect(checkbox).toBeChecked()
+    await user.tab()
+    expect(reason).toHaveFocus()
+    fireEvent.change(reason, { target: { value: 'я'.repeat(1001) } })
+    const error = screen.getByText('Сократите причину подтверждения до 1000 символов.')
+    expect(error).toHaveAttribute('role', 'alert')
+    expect(reason).toHaveAttribute('aria-invalid', 'true')
+    expect(reason).toHaveAccessibleDescription(hint + ' ' + error.textContent)
+    expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeDisabled()
+    await expectNoSeriousViolations(container)
+  })
 })

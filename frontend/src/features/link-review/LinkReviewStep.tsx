@@ -3,7 +3,7 @@ import { useEffect, useId, useRef } from 'react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import type { PairAssessment } from '@/lib/workflow'
+import { confirmationReasonError, type PairAssessment } from '@/lib/workflow'
 
 const headings = {
   ready: 'Связь можно сохранить',
@@ -38,14 +38,32 @@ const blockedMessages: Record<string, string> = {
 
 const blockedFallback = 'Проверьте выбранные записи или сообщите администратору.'
 
-export function LinkReviewStep({ crmId, bitrixUrl, assessment, onRetryAssessment }: {
+export function LinkReviewStep({
+  crmId, bitrixUrl, assessment, confirmed, reason, isSaving, canSave, alreadySaved, saveError, reassessmentNotice,
+  onSave, onConfirm, onReasonChange, onRetryAssessment,
+}: {
   crmId: string | undefined
   bitrixUrl: string | undefined
   assessment: PairAssessment | undefined
+  confirmed: boolean
+  reason: string
+  isSaving: boolean
+  canSave: boolean
+  alreadySaved: boolean
+  saveError: string | undefined
+  reassessmentNotice: string | undefined
+  onSave: () => void
+  onConfirm: (checked: boolean) => void
+  onReasonChange: (value: string) => void
   onRetryAssessment: () => void
 }) {
   const headingId = useId()
   const blockedHeadingId = useId()
+  const checkboxId = useId()
+  const reasonId = useId()
+  const reasonHintId = useId()
+  const reasonErrorId = useId()
+  const saveHintId = useId()
   const statusRef = useRef<HTMLDivElement>(null)
   const previousAssessmentStatus = useRef<PairAssessment['status'] | undefined>(undefined)
 
@@ -71,6 +89,12 @@ export function LinkReviewStep({ crmId, bitrixUrl, assessment, onRetryAssessment
   const reasons = (result?.blocked_reasons ?? []).map((code) =>
     Object.hasOwn(blockedMessages, code) ? blockedMessages[code] ?? blockedFallback : blockedFallback,
   )
+  const reasonError = confirmationReasonError(reason)
+  const saveHint = alreadySaved
+    ? 'Эта пара уже сохранена. Повторно сохранять её не нужно.'
+    : assessment?.status === 'requires_confirmation' && !confirmed
+      ? 'Отметьте совпадение, чтобы сохранить связь.'
+      : undefined
 
   return (
     <section aria-labelledby={headingId} hidden={!crmId}>
@@ -78,10 +102,10 @@ export function LinkReviewStep({ crmId, bitrixUrl, assessment, onRetryAssessment
         <CardContent className="flex flex-col gap-3 py-4 text-base">
           <h2 id={headingId} className="text-lg font-semibold">Проверка выбранной пары</h2>
           <div ref={statusRef} role="status" aria-atomic="true" tabIndex={-1} className="empty:sr-only">
-            {crmId && (!assessment ? <p>Проверяем пару…</p> : assessment.status !== 'failed' && (
+            {crmId && (!assessment ? <p>{reassessmentNotice ?? 'Проверяем пару…'}</p> : assessment.status !== 'failed' && (
               <>
-                <h3 className="text-lg font-semibold">{headings[assessment.status]}</h3>
-                {assessment.status === 'ready' && <p>существенных расхождений в данных пары нет.</p>}
+                <h3 className="text-lg font-semibold">{alreadySaved ? 'Связь уже сохранена' : headings[assessment.status]}</h3>
+                {!alreadySaved && assessment.status === 'ready' && <p>существенных расхождений в данных пары нет.</p>}
               </>
             ))}
           </div>
@@ -123,6 +147,62 @@ export function LinkReviewStep({ crmId, bitrixUrl, assessment, onRetryAssessment
             >
               Карточка в Bitrix
             </a>
+          )}
+          {saveError && (
+            <Alert variant="destructive" className="border-destructive text-base">{saveError}</Alert>
+          )}
+          {assessment && assessment.status !== 'failed' && (
+            <form className="flex flex-col gap-3" aria-labelledby={headingId} onSubmit={(event) => {
+              event.preventDefault()
+              onSave()
+            }}>
+              {assessment.status === 'requires_confirmation' && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      id={checkboxId}
+                      name="confirmed"
+                      required
+                      checked={confirmed}
+                      disabled={isSaving}
+                      onChange={(event) => onConfirm(event.target.checked)}
+                      className="size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    />
+                    <label htmlFor={checkboxId} className="flex min-h-11 items-center font-medium">
+                      Подтверждаю, что это один и тот же человек
+                    </label>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={reasonId} className="font-medium">Причина подтверждения</label>
+                    <p id={reasonHintId} className="text-sm text-muted-foreground">
+                      Необязательно. Не указывайте имена и даты рождения. До 1000 символов.
+                    </p>
+                    <textarea
+                      id={reasonId}
+                      name="reason"
+                      rows={3}
+                      value={reason}
+                      disabled={isSaving}
+                      onChange={(event) => onReasonChange(event.target.value)}
+                      aria-invalid={Boolean(reasonError)}
+                      aria-describedby={reasonError ? reasonHintId + ' ' + reasonErrorId : reasonHintId}
+                      className="min-h-11 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-ring aria-invalid:border-destructive disabled:opacity-50"
+                    />
+                    <p id={reasonErrorId} role="alert" className="text-sm font-medium text-destructive empty:sr-only">{reasonError}</p>
+                  </div>
+                </>
+              )}
+              <Button
+                type="submit"
+                disabled={isSaving || !canSave}
+                aria-describedby={saveHintId}
+                className="w-fit max-w-full whitespace-normal text-base"
+              >
+                {isSaving ? 'Сохраняем связь…' : 'Сохранить связь'}
+              </Button>
+              <p id={saveHintId} className="text-base text-muted-foreground empty:sr-only">{saveHint}</p>
+            </form>
           )}
         </CardContent>
       </Card>
