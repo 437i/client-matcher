@@ -2,189 +2,203 @@
 
 Точечный handoff-артефакт. Каноническое состояние — `docs/PROJECT_STATUS.md` и `docs/roadmap.md`; порядок задач — `openspec/changes/deliver-site-first-matching/tasks.md`. Этот файл можно удалить после успешного старта новой сессии.
 
-## Снимок на 2026-12-10
+## Снимок на 2026-12-10 (вторая сессия координатора)
 
-- Ветка: `feat/crm-name-search`, upstream `organization/feat/crm-name-search` (локально впереди upstream; push НЕ выполнялся).
-- HEAD — коммит с этим handoff («docs: handoff for clean coordinator session»). Предыдущий рабочий коммит — `d1170d4` (3.11, 3.18–3.22).
+- Ветка: `feat/crm-name-search`, upstream `organization/feat/crm-name-search` (локально впереди на 20 коммитов; push НЕ выполнялся и не разрешён).
+- HEAD — коммит с этим handoff («docs: handoff for clean coordinator session (3.7 closed, 3.29 in progress)»). Предыдущий рабочий коммит — `2cd3331` (3.29, часть 1).
 - Рабочее дерево чистое (`git status --short --untracked-files=all` пуст).
-- Активный change: `deliver-site-first-matching` — **29 из 48** закрыто, 19 открыто (из них 1.1–1.3 — исторические маркеры, см. ниже).
+- Активный change: `deliver-site-first-matching` — **30 из 48** закрыто. Открыты: 3.29 (в работе), 3.8, 3.13, 4.8, 4.1, 4.2, 4.4, 4.7, 4.3, 4.6, 4.5, 5.1, 5.3, 5.2, 5.4, и исторические 1.1–1.3 (не выполнять).
 - Локальные заметки владельца в корне (`m.md`, `аномалии сайта`, `замечания по макету`, `улучшение поиска.md`) в `.gitignore` — не читать и не трогать.
-- Следующий пакет: **3.7 «CSV и генерация OpenAPI»** (все зависимости 3.27, 3.4, 3.15, 3.21, 3.22 закрыты).
+- Следующий пакет: **3.29 «OpenAPI parity» — ОСТАТОК** (часть 1 уже закоммичена). Затем 3.8.
 
-### Закрытые в этой сессии пакеты (коммиты)
+### Закрытые/зафиксированные в этой сессии пакеты (коммиты)
 
 | Коммит | Пакет | Суть |
 |---|---|---|
-| `07d7091` | 3.5 | Детектор конфликта CRM title и UF в `domain/matcher` (`crm_title_uf_conflict`, `crm_title_uf_role_uncertain`, `Assessment.CRMNameConflicts`, namespace `name:` в `ConfirmationCodes()`). Ревью: NOT READY → fix (роли только из разбиений `LastName FirstName [Patronymic]`) → READY WITH NOTES. |
-| `1759377` | 3.15 | Миграция `backend/migrations/20261207120000_expand_confirmation_codes.sql`: Up `LOCK TABLE` + 8 кодов + нижняя граница `char_length(btrim(...))` 1→0; Down `RAISE` при конфликтных строках. Обновлены hardcoded-счётчики миграций в `internal/platform/db/production_integration_test.go` (3→4) и `cmd/server/production_test.go` (список версий +`20261207120000`). Проверено на одноразовой PostgreSQL 16. |
-| `759ad1f` | 3.6 | `POST /link-assessments` → ровно 9 ключей (+`site_client`, `crm_client`, `crm_name_conflicts`); из `checks` убраны `crm_value`/`site_value`; карточки из того же чтения, что fingerprint; ошибка карточки → 502 `invalid_source_client_data`. READY WITH NOTES. |
-| `a992fe6` | 3.10 + 3.17 | `sourceBytes` + `field("site.full_name", site.FullName)` в fingerprint; `matcher.RuleVersion` 2→3; `CreateLink` сравнивает RuleVersion после `Verify` и ДО чтений, fingerprint — после чтений. READY WITH NOTES. |
-| `d1170d4` | 3.11 + 3.18–3.22 | Обязательный `assessment_token` для `ready` и `requires_confirmation`; `ErrAssessmentTokenRequired` → 400 `assessment_token_required`; пустой комментарий 0..1000 допустим; матрицы тестов fingerprint/CreateLink/HTTP; адаптация `bitrix24_test`, `router_test`, `openapi_parity_test`, `read_errors_test`. READY WITH NOTES. |
+| `640292b` | 3.7 | Шестиколоночный CSV сохранённых связей (`site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday`) с обогащением в Application; генерация OpenAPI (`go generate`) для обоих SITE-first маршрутов, обоих режимов ручного POST, точных DTO/ключей assessment, обязательного token, nullable reason; `TestSpecPathsMatchRouter` стал зелёным. Ревью GLM 5.4 READY WITH NOTES, подтверждённых дефектов нет. Секция «backend-пакет 20» в PROJECT_STATUS. |
+| `2cd3331` | 3.29 часть 1 | (a) 3.29-fix — устранён drift статусов ошибок источников: добавлены 502/503 в spec для `GET /crm-clients`, `GET /site-clients/{id}`, `POST /link-assessments`, `POST /links` (runtime не менялся). (b) schema-level parity тесты: `VisitJSON`-валидация реальных JSON (assessment 4 сценария, candidates 3, manual search 2, links), enum-сверка, отсутствие исключённых полей, CSV-паритет (заголовок/экранирование/пустые/ошибка), `oneOf`. **Пакет НЕ закрыт** — см. остаток ниже. |
 
 ## Kickoff для новой сессии координатора
 
-1. Preflight: `git status --short --untracked-files=all`, ветка, HEAD, `git log --oneline -5`.
-2. Прочитать: `AGENTS.md`, `backend/AGENTS.md`, `docs/agent-workflow.md`, `docs/roadmap.md`, `docs/PROJECT_STATUS.md`, `rules/*.md`, `tasks.md` и `design.md` активного change.
-3. Взять пакет 3.7 по готовому prompt ниже (Codex запускает владелец вручную; автоматического моста нет).
-4. После отчёта Codex: проверить diff и проверки, отправить на независимое ревью GLM 5.4 (`reviewer`, read-only), при положительном вердикте минимально закрыть 3.7 (tasks.md `[x]`, PROJECT_STATUS новая секция «backend-пакет 20», roadmap §10) и закоммитить.
+1. Preflight: `git status --short --untracked-files=all`, `git branch --show-current`, `git log --oneline -5`, `git rev-list --count organization/feat/crm-name-search..HEAD`.
+2. Прочитать: `AGENTS.md`, `backend/AGENTS.md`, `docs/agent-workflow.md`, `docs/roadmap.md` §10, `docs/PROJECT_STATUS.md` (пакеты 21 и 20), `rules/*.md`, `tasks.md` и `design.md` активного change.
+3. Взять остаток 3.29 по готовому prompt в конце этого файла (Codex запускает владелец вручную; автоматического моста нет).
+4. После отчёта Codex: сверить diff, повторить ключевые проверки, отправить на независимое ревью GLM 5.4 (`reviewer`, read-only). **Вкладывать СЫРОЙ `git diff`, а не сжатую сводку** (см. урок ниже). При положительном вердикте закрыть 3.29: `tasks.md [x]`, новая секция «backend-пакет 21» → дополнение, `roadmap.md` §10 счётчик 31/48, `openspec validate deliver-site-first-matching --strict`, коммит `feat(openapi): ... (3.29)`.
 
 ## Договорённости и решения этой сессии
 
-Часть уже отражена в `PROJECT_STATUS.md`/`roadmap.md`; здесь собраны все, включая процессные, чтобы новая сессия не восстанавливала их по истории диалога.
+Часть отражена в `PROJECT_STATUS.md`/`roadmap.md`; здесь собраны все, включая процессные, чтобы новая сессия не восстанавливала их по истории диалога.
+
+**Решения владельца**
+- **Имена колонок CSV (вариант A) зафиксированы:** `site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday`. Влияет на frontend 4.5. Менять только по новому решению владельца.
+- **Полный охват 3.29-fix подтверждён и выполнен:** drift статусов исправлен для ВСЕХ четырёх операций (не только assessment). Причина: parity-тест ловит drift только там, где есть сценарий; оставлять неверный контракт у трёх маршрутов нельзя.
 
 **Процесс и ускорение**
-- Батчинг связанных пакетов разрешён владельцем (пример: Run 2 = 3.11+3.18+3.19+3.20+3.21+3.22 одним вертикальным срезом). Каждый батч закрывается отдельным коммитом.
-- Для промежуточных пакетов зелёный сигнал — `go test -skip '^TestSpecPathsMatchRouter$' ./... -count=1`. Полный `go test ./...` (с ожидаемым падением только `TestSpecPathsMatchRouter`) — в пакете 3.8 (Verify).
-- **Правило scope №7:** тест/фикстура, ставшая противоречивой из-за одобренного изменения семантики, входит в scope исходного пакета (применялось к `bitrix24_test.go` в 3.5 и 3.22, `read_errors_test.go`, `router_test.go`, `openapi_parity_test.go`). Не выносить такие правки в отдельный пакет.
-- Стиль коммита: `feat(scope): summary (3.x)`; перед коммитом — `openspec validate deliver-site-first-matching --strict`.
-- PROJECT_STATUS использует сквозной счётчик «backend-пакет N»: 18 = 3.10+3.17, **19 = Run 2 (3.11+3.18–3.22)**, следующий = **20** (3.7).
+- Батчинг связанных пакетов разрешён владельцем; каждый батч закрывается отдельным коммитом. 3.7 — отдельный пакет. 3.29 разбит на «часть 1 (закоммичена)» и «остаток» из-за объёма.
+- **Правило scope №7:** тест/фикстура, ставшая противоречивой из-за одобренного изменения семантики, входит в scope исходного пакета. Не выносить в отдельный пакет.
+- Стиль коммита: `feat(scope): summary (3.x)`; перед закрытием пакета — `openspec validate deliver-site-first-matching --strict`.
+- PROJECT_STATUS использует сквозной счётчик «backend-пакет N»: 20 = 3.7, 21 = 3.29 (секция уже создана как «ЧАСТЬ 1; пакет НЕ закрыт»; при закрытии обновить формулировку).
+- Зелёный сигнал промежуточных пакетов: `go test ./... -count=1` (сейчас полный прогон зелёный — `TestSpecPathsMatchRouter` починен в 3.7).
 
-**Технические принятые следствия**
-- `matcher.RuleVersion = 3`, `ports.TokenVersion = 2` (структура claims и формат подписи не менялись). Токены с RuleVersion=2 отклоняются как `assessment_stale` — принятое следствие, не дефект.
-- Пустой комментарий при `requires_confirmation` допустим (0..1000 Unicode после trim); миграция 3.15 снизила нижнюю границу `char_length(btrim(confirmation_reason))` до 0. `NUL` и >1000 → `invalid_confirmation`. Для `ready` наличие `confirmed=true` или непустого reason → `invalid_confirmation`.
-- Порядок `CreateLink`: trim crmID → наличие токена → `Verify` → сверка RuleVersion (stale до чтений) → чтение CRM/SITE → сверка fingerprint (stale) → занятость ID → `matcher.Assess` → подтверждение → `linkRepo.Create`. Проверка контекста перед `Create`.
+**Ревью — важный урок**
+- Reviewer (GLM 5.4) read-only: не читает репозиторий, не запускает git/тесты. В задание вкладывать **сырой `git diff`** (полный, включая сгенерированные файлы или их точные фрагменты), фрагменты контекста, обязательный фрагмент из `docs/agent-workflow.md` и релевантный фрагмент `rules/domain.md`.
+- **Не вкладывать сжатую/сокращённую сводку diff** — в этой сессии сжатый DIFF3 по swagger ввёл ревьюера в заблуждение (ложный finding L1 о «расхождении описаний 503»; в реальности swagger побайтно совпадает с аннотациями handlers).
+- Low/Info не создают цикл повторного ревью. Каждый finding координатор проверяет фактами (код/тест/прямой прогон), а не принимает на веру.
+
+**Технические принятые следствия (подтверждены в этой сессии)**
+- `bindLinkJSON` использует `json.Unmarshal`, а НЕ Gin `ShouldBindJSON`. Поэтому `binding:"required"` на DTO (например `CreateRequest.assessment_token`) влияет ТОЛЬКО на swag-генерацию и НЕ меняет runtime-валидацию. Runtime-код ошибок `assessment_token_required`/`invalid_body` сохраняется (проверено `TestCreateLinkRejectsMissingTokenBeforeService`).
+- `publish_openapi.go` изменён в 3.7 вынужденно: swag v2 для `$ref`-свойств эмитит `{"$ref":..., "x-nullable":true}` без `type`; старая `normalizeNullable` падала. Новая ветка превращает в `anyOf: [{$ref}, {type: null}]`. Для типизированных полей поведение прежнее.
+- `readSite` уже валидирует `Birthday.IsValid() → client.ErrInvalidSourceData` (симметрия с CRM) — отдельная проверка в экспорте для SITE не нужна.
+- `kin-openapi v0.153.0` `Schema.VisitJSON` **валидирует** `format: date` (проверено прямым прогоном: invalid date rejected). Форматы дат в JSON покрыты schema-level тестами.
+- `matcher.RuleVersion = 3`, `ports.TokenVersion = 2`. Порядок `CreateLink`: trim crmID → наличие токена → `Verify` → сверка RuleVersion (stale до чтений) → чтение CRM/SITE → сверка fingerprint (stale) → занятость ID → `matcher.Assess` → подтверждение → `linkRepo.Create`.
+- Пустой комментарий при `requires_confirmation` допустим (0..1000 Unicode после trim); `NUL` и >1000 → `invalid_confirmation`. Для `ready` наличие `confirmed=true` или непустого reason → `invalid_confirmation`. HTTP-матрица reason (omitted/null/empty/whitespace → 201) уже покрыта в `assessment_test.go` (НЕ переделывать).
 
 **Данные и адаптеры (известные ограничения, вне scope текущих пакетов)**
-- CSV SITE-адаптер (`site/csv/repo.go parseRow`) НЕ заполняет `SiteClient.FullName` (только `UnstructuredName`, `ShortName`, `LastName`). PostgreSQL-адаптер `buildSite` присваивает `FullName = title.String` дословно. Это осознанно; 3.9/3.10 не меняли.
+- CSV SITE-адаптер (`site/csv/repo.go parseRow`) НЕ заполняет `SiteClient.FullName` (только `UnstructuredName`, `ShortName`, `LastName`) → в CSV-экспорте обязателен fallback `siteClientFullName` (FullName → UnstructuredName → ShortName+LastName). PostgreSQL-адаптер `buildSite` присваивает `FullName = title.String`.
 - CSV проекта и fixtures — синтетические, подтверждены владельцем.
 
 **Тестовая PostgreSQL (Docker разрешён владельцем)**
 - Образ `postgres:16-alpine`, DSN `postgres://postgres:synthetic@127.0.0.1:<port>/cmtest?sslmode=disable` (порты 55433/55435 использовались), `goose` в `/Users/alexfisher/go/bin/goose`.
-- Интеграционный тест требует ПУСТУЮ БД: `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` перед прогоном. Контейнеры после проверки удалять (`docker rm -f`). Уже удалены `cm-35-od-test`, `cm-315-od`, `cm-run2-od`.
-
-**Ревью**
-- Reviewer (GLM 5.4) read-only: не читает репозиторий, не запускает git/тесты. В задание вкладывать полный `git diff` + фрагменты контекста (helper'ы вроде `NameSpan.Present`, `ConfirmedTitleRoles`, `ConfirmationCodes` и т.п.) + обязательный фрагмент из `docs/agent-workflow.md` + релевантный фрагмент `rules/domain.md`.
-- Low/Info не создают цикл повторного ревью.
-- Run 2 findings проверены координатором: F1 (пустой reason / 1000 кириллицы в реальной PostgreSQL) — не дефект (проверено на PG 16: `length 0` и 1000 рун/2000 байт вставляются); F2 (frontend/OpenAPI drift) — подтверждённый известный drift, закрывается в 3.7/4.8; F3 (blocked в CreateLink) — недостижим, `matcher.Assess` возвращает только ready/requires_confirmation, занятость проверена выше; F5–F8 — Low/Info.
+- Интеграционный тест требует ПУСТУЮ БД: `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` перед прогоном. Контейнеры после проверки удалять (`docker rm -f`). В этой сессии Docker не запускался.
 
 ## Ограничения текущей схемы
 
 - Автоматического моста OpenCode → Codex CLI нет. Codex запускает владелец вручную; координатор готовит самодостаточный prompt и ждёт отчёт + `git diff`.
-- `TestSpecPathsMatchRouter` ожидаемо красный до 3.7/3.29; сейчас перечисляет `POST /api/v1/crm-clients/search` и `GET /api/v1/site-clients/{id}/candidates` (роуты зарегистрированы, но без swag-аннотаций в OpenAPI). OpenAPI руками не править — только через `go generate ./openapi`.
-- Production integration-тесты не запускались (нужны `CLIENT_MATCHER_DIRECT_INTEGRATION=1`, loopback SITE 10.23 / OD 16.15); фиксировать как непроверенное.
+- OpenAPI руками не править — только через `go generate ./openapi` (swag v2.0.0-rc6 + `publish_openapi.go`). Два прогона подряд дают побайтово идентичные `swagger.{json,yaml}`.
+- Production/PostgreSQL/PgBouncer интеграционные тесты не запускались (нужны env-флаги и loopback SITE/OD); фиксировать как непроверенное.
 - Задачи 1.1–1.3 — legacy «Claude Plan Review», закрыты решением владельца, в `tasks.md` остаются `[ ]`; не выполнять.
-- Commit разрешён владельцем; push и изменение истории — нет.
-- **Известный OpenAPI drift до 3.7:** `backend/openapi/swagger.{yaml,json}` и `frontend/src/api/schema.d.ts` ещё содержат `crm_value`/`site_value`, `clinic`/`first_name`/`last_name`/`patronymic` в CRM-карточке, не содержат `site_client`/`crm_client`/`crm_name_conflicts`, и описывают сохранение как «для ready достаточно двух ID» / «1–1000 символов». Frontend `schema.d.ts` закрывается в 4.8, не в 3.7.
-- Frontend `saveRequest` (`frontend/src/lib/workflow.ts`) для `ready` шлёт `{crm_id,site_id}` без токена → после 3.11 даст 400. Это осознанный drift, закрывается в 4.7.
+- Commit разрешён владельцем; push и изменение истории Git — НЕТ.
+
+## Известный frontend drift (закрывается в 4.7/4.8, НЕ в backend-пакетах)
+
+- `frontend/src/api/schema.d.ts` ещё содержит `crm_value`/`site_value` и `clinic`/`patronymic` (старый контракт) — закрывается в **4.8** (`api:types` из обновлённого swagger).
+- `frontend/src/lib/workflow.ts` `saveRequest`: для `assessment.status === 'ready'` шлёт `{crm_id, site_id}` БЕЗ `assessment_token` → после 3.11 backend вернёт 400 `assessment_token_required`. Осознанный drift, закрывается в **4.7**.
+- Не «чинить» frontend в backend-пакетах; не менять backend/OpenAPI ради удобства UI.
 
 ## Порядок дальнейших пакетов (по зависимостям tasks.md)
 
-3.7 (CSV + генерация OpenAPI) → 3.29 (OpenAPI parity) → 3.8 (Backend Verify, полный `go test ./...`, `-race`) → 3.13 (Backend Code Review) → 4.8 (frontend-типы) → 4.1 → 4.2 → 4.4 → 4.7 → 4.3 → 4.6 → 4.5 → 5.1 → 5.3 → 5.2 → 5.4. Брать по одному пакету/батчу, соблюдая зависимости и условия остановки.
+**3.29 (остаток)** → 3.8 (Backend Verify: `go test ./...`, `-race`, vet, build, diff --check) → 3.13 (Backend Code Review) → 4.8 (frontend-типы) → 4.1 → 4.2 → 4.4 → 4.7 → 4.3 → 4.6 → 4.5 → 5.1 → 5.3 → 5.2 → 5.4. Брать по одному пакету/батчу, соблюдая зависимости и условия остановки.
 
 ## Бэклог Low/Info (не блокируют, не создают цикл ревью)
 
+- **CSV-инъекция формул** (F3): имя SITE из внешнего источника, начинающееся с `= + - @`, Excel может выполнить как формулу. Решение — префикс `'` + тест; меняет содержимое ячейки, нужно согласование владельца.
+- **CSV без BOM** (F4): Excel на Windows может показать кириллицу некорректно. Уточнить у владельца средство просмотра; BOM меняет ожидания тестов.
+- **N+1 чтение при экспорте** (F2): по одной паре запросов CRM+SITE на каждую связь; прямо предписано design, масштаб вне scope 3.7. При росте объёма — батч/list-чтение.
 - Матчер N1: однословный CRM title → `role_uncertain` (намеренно консервативно).
 - Матчер N2: UF имени = последнее слово title.
-- F2: `FullNameMismatch` атрибутируется `last_name` (вопрос локализации 4.x).
+- F2 (3.6): `FullNameMismatch` атрибутируется `last_name` (вопрос локализации 4.x).
 - 502 после выпуска токена безвреден (HMAC stateless).
 - Не покрыты тестом: блокировка конкурентных вставок и Down-отказ для reason из одних пробелов.
 - Приоритет Verify над RuleVersion в коде корректен, но отдельным тестом не закреплён.
+- `writeLinksCSV` лог `write csv record` потерял ID связи (можно вернуть через `row.SiteID`/`row.CRMID`, не секрет).
+- Пустые ячейки CSV двусмысленны: «карточка удалена» и «имя отсутствует» неотличимы (следствие формата; отразить в инструкции пользователя).
 
 ---
 
-## Готовый prompt для Codex: пакет 3.7
+## Остаток пакета 3.29 — что именно осталось (проверено координатором)
 
-```
-# Задание Codex: пакет 3.7 — серверный шестиколоночный CSV и генерация OpenAPI
+Часть 1 закоммичена (`2cd3331`): статусы (exact-set), schema-level VisitJSON для assessment/candidates/manual-search/links, enum, исключённые поля, CSV-паритет, `oneOf`. Независимое ревью: **READY WITH NOTES**, findings проверены.
 
-## 1. Цель пакета
-1) Реализовать серверный CSV сохранённых связей из шести колонок в порядке: SITE ID, SITE ФИО, SITE дата рождения, Bitrix ID, Bitrix ФИО, Bitrix дата рождения (design «CSV сохранённых связей»). Данные CRM/SITE читаются существующими портами по сохранённым ID.
-2) Привести OpenAPI в соответствие с фактическим кодом через `go generate ./openapi`: описать оба новых SITE-first маршрута, оба режима POST /crm-clients/search, точные свойства карточек с обязательным nullable birthday, точные ключи assessment и элементов массивов, enum конфликтов, обязательный token, необязательный nullable reason, confirmed=true для requires_confirmation, а также точные заголовки/порядок/формат дат/безопасные JSON-ошибки CSV.
-После пакета `TestSpecPathsMatchRouter` ДОЛЖЕН стать зелёным.
+Остаток (входит в scope `openapi_parity_test.go` и `docs_test.go`):
+1. **M1 (Medium, подтверждён):** нет `VisitJSON` для успешных ответов трёх операций — `200 GET /api/v1/crm-clients`, `200 GET /api/v1/site-clients/{id}`, `201 POST /api/v1/links`. Добавить через готовые `responseSchema` + `assertJSONMatchesSchema`.
+2. **L2 (Low, частично открыт):** в новых сценариях 502/503 проверяется только статус; добавить проверку `code` (`crm_search_failed`, `crm_source_unavailable`, `site_source_unavailable`) по образцу `TestSpecDocumentsAssessmentSourceUnavailable`. (Коды для этих операций уже закреплены в `router_test.go`/`bitrix24_test.go`, но не в parity-тесте.)
+3. **L4 (Low):** CSV-кейс «карточка есть, дата рождения отсутствует» (nil birthday → пустая ячейка) не покрыт; добавить.
+
+Опровергнутые/не требующие действий: L1 (ложный — из-за сжатого diff), L5 (kin-openapi валидирует `date`), L3/L6/L7 (Low/Info, опционально: nil-guard в helpers, симметрия инвариантов assessment для ready/requires_confirmation, `role_uncertain` и нестандартный title).
+
+---
+
+## Готовый prompt для Codex: остаток пакета 3.29
+
+```text
+# Задание Codex: пакет 3.29 (остаток) — закрыть schema-level parity
+
+## 0. Роль и рамки
+Исполнитель в Codex CLI. Это ТЕСТОВЫЙ пакет: менять ТОЛЬКО тесты (scope ниже).
+Production-код, swagger.{json,yaml}, publish_openapi.go, генератор, response.go — НЕ менять.
+Если тест выявит реальный рассинхрон spec ↔ runtime — остановиться и сообщить конкретный
+дефект (операция/статус/поле), НЕ править код и НЕ ослаблять тест.
+Не делай commit/push. Только синтетика. Не читай .env/секреты.
+
+## 1. Контекст
+Часть 1 пакета 3.29 уже закоммичена (коммит 2cd3331): добавлены недостающие 502/503 в spec
+для GET /crm-clients, GET /site-clients/{id}, POST /link-assessments, POST /links; parity-тест
+статусов (exact-set), schema-level VisitJSON для assessment/candidates/manual-search/links,
+enum, отсутствие исключённых полей, CSV-паритет, oneOf. Тебе нужно закрыть ОСТАТОК (M1/L2/L4).
+НЕ дублируй уже сделанное; сначала прочитай текущий openapi_parity_test.go.
 
 ## 2. Обязательное чтение
-- AGENTS.md, backend/AGENTS.md, rules/testing.md, rules/api-contract.md, rules/architecture.md, rules/product-principles.md.
-- openspec/changes/deliver-site-first-matching/design.md — разделы «HTTP contract» (таблица), «CSV сохранённых связей», «Ошибки источников и контекст запроса».
-- openspec/changes/deliver-site-first-matching/specs/link-confirmation/spec.md — требование «Шестиколоночный CSV сохранённых связей».
-- openspec/changes/deliver-site-first-matching/tasks.md — задача 3.7 (полный текст).
-- backend/internal/adapters/inbound/http/handlers/{link_csv.go,link_handler.go,client_handler.go,dto.go,assessment_handler.go,manual_search_decode.go,response.go,openapi.go}.
-- backend/internal/application/services/client_link.go, client_search.go; backend/internal/application/ports/{crm_reader.go,site_reader.go,link_repo.go}.
-- backend/internal/domain/{link/client_link.go,client/{crm_client.go,site_client.go,birthday.go}}.
-- backend/openapi/{generate.go,publish_openapi.go,embed.go}; backend/internal/adapters/inbound/http/{docs.go,docs_test.go,openapi_parity_test.go,router_test.go}.
-- frontend/package.json (только для сведения: api:types использует ../backend/openapi/swagger.yaml).
+AGENTS.md, backend/AGENTS.md, rules/testing.md, rules/api-contract.md, rules/product-principles.md,
+openspec/changes/deliver-site-first-matching/tasks.md (3.29), design.md («HTTP contract», «CSV сохранённых связей»),
+backend/internal/adapters/inbound/http/openapi_parity_test.go (текущее состояние),
+backend/internal/adapters/inbound/http/router_test.go и assessment_test.go (только для helper'ов/фикстур; НЕ менять),
+backend/openapi/swagger.yaml.
 
 ## 3. Точный scope
-Разрешено менять:
-- backend/internal/adapters/inbound/http/handlers/{link_csv.go,link_handler.go,client_handler.go,dto.go,assessment_handler.go} — реализация CSV, аннотации swag, DTO для swag.
-- backend/internal/application/services/client_link.go — метод обогащения связей для экспорта.
-- backend/openapi/swagger.{json,yaml} — ТОЛЬКО через `go generate ./openapi` (не руками).
-- Тесты, ставшие противоречивыми из-за изменения контракта (правило scope №7): backend/internal/adapters/inbound/http/{router_test.go,openapi_parity_test.go,docs_test.go}.
-НЕ менять: бизнес-логику matching/assessment/token, миграции, frontend/src (кроме осознанного drift — не трогать), другие адаптеры.
+Разрешено менять ТОЛЬКО:
+- backend/internal/adapters/inbound/http/openapi_parity_test.go
+- backend/internal/adapters/inbound/http/docs_test.go (если нужен helper)
+НЕ менять: router_test.go, assessment_test.go, bitrix24_test.go, production-код, swagger,
+publish_openapi.go, migrations, frontend.
 
-## 4. Требования к CSV
-- Endpoint остаётся GET /api/v1/links/export.csv, Content-Type `text/csv; charset=utf-8`, Content-Disposition attachment (как сейчас), Cache-Control no-store.
-- Шесть колонок в порядке: site_id, site_full_name, site_birthday, crm_id, crm_full_name, crm_birthday. Заголовок — строка с этими именами (snake_case, согласован с существующим crm_id/site_id). Значения: ID — канонические строки; даты — YYYY-MM-DD (client.Date.String()), отсутствующая дата/имя — пустая ячейка.
-- Имя SITE для колонки: примени ту же логику отображения, что `siteClientFullName` в dto.go (`FullName` → `UnstructuredName` → `ShortName + " " + LastName`). Это обязательно: CSV SITE-адаптер (`site/csv/repo.go parseRow`) НЕ заполняет `FullName`, поэтому без fallback в локальном CSV-режиме колонка SITE ФИО будет пустой. Имя CRM — `CRMClient.FullName()` (он уже делает fallback на UnstructuredName/сборку из частей).
-- Обогащение выполняет Application (сервис), а не handler: новый метод ClientLinkService (напр. ExportLinks(ctx) ([]ExportRow, error)), который берёт связи из linkRepo.List и для каждой читает CRM (crmRepo.GetByID) и SITE (siteRepo.GetByID(int64)) по сохранённым ID. Определи ExportRow с полями под 6 колонок.
-- Обработка ошибок чтения: достоверное отсутствие (errors.Is client.ErrCRMNotFound / client.ErrSiteNotFound) → строка сохраняется, соответствующие ФИО/дата пустые. Любая другая ошибка чтения → возвращается ошибка, handler отдаёт безопасную JSON-ошибку через respondError ДО отправки заголовков CSV (сначала полное обогащение, потом запись файла; не стримить частичный файл).
-- Пустой список → только строка заголовков.
-- CSV экранирование — стандартный encoding/csv; ошибки источника и SQL/данные клиента не попадают в тело/логи.
-- Запись CSV: заменить текущий writeLinksCSV на работу с обогащёнными строками (6 колонок).
+Доступные helper'ы (package http_test, уже есть): do, errCode, assertKeys, assertJSONKeys,
+loadOpenAPIDoc, documentedStatuses, newParityServer, newParityServerWithClock, stubCRM/stubSite/stubLink,
+validCRM/validSite, assessmentParityScenarios, searchParityScenarios, assessmentPath/linksPath/manualSearchPath/pairJSON,
+assertJSONMatchesSchema, responseSchema, assertEnum, assertNoExcludedFields, exportCSVHeader.
 
-## 5. Требования к OpenAPI (через go generate)
-- Добавить swag-аннотации к обработчикам, у которых их сейчас НЕТ:
-  * ClientHandler.SearchSiteCandidates → GET /api/v1/site-clients/{id}/candidates (200 SiteCandidateSearchResponse; ошибки как у GetSiteClient + 502).
-  * ClientHandler.SearchManual → POST /api/v1/crm-clients/search (200 массив CRMClientResponse; 400 invalid_body; 413; 499; 500; 504).
-- Для POST /crm-clients/search описать два режима через `oneOf` двух DTO: {mode:"name"(enum),query(string, required)} и {mode:"id"(enum),id(string, required)}; оба объекта допускают неизвестные свойства (`additionalProperties: true`). Создай DTO-типы для swag, отражающие runtime-семантику decodeManualSearchJSON (не меняй сам decode).
-  * ВАЖНО (подтверждено по коду swag v2): строгий запрет «присутствует известное поле другого режима» на уровне OpenAPI-схемы через аннотации НЕВЫРАЗИМ — генератор не эмитит `not`/`dependentSchemas`, а `oneOf` с `additionalProperties:true` пропускает лишнее поле другого режима. Поэтому: (а) фактический запрет обеспечивает runtime `decodeManualSearchJSON` (400 invalid_body), (б) в OpenAPI опиши режимы максимально точно через oneOf+enum, (в) в описании операции явно укажи, что одновременная передача query и id отклоняется. Не пытайся добиться schema-level `not` правкой swagger вручную.
-- AssessmentResponse: ровно status, checks, confirmation_required, blocked_reasons, token, expires_at, site_client, crm_client, crm_name_conflicts; AssessmentCheckResponse — только field+code (без crm_value/site_value); AssessmentConflictResponse — field+code с enum crm_title_uf_conflict/crm_title_uf_role_uncertain; CRMClientResponse — id, full_name, birthday(nullable), bitrix_url (без clinic/first_name/last_name/patronymic); SiteClientResponse — id, full_name, birthday(nullable). birthday обязателен и nullable.
-- CreateRequest: assessment_token обязателен (required), reason необязателен и nullable, confirmed описан; текст POST /links: для ready и requires_confirmation нужен токен, комментарий 0..1000 после trim, для requires_confirmation confirmed=true.
-- export.csv: 200 text/csv с описанием шести заголовков и формата дат YYYY-MM-DD; ошибки (499, 500, 502, 503, 504) — application/json со схемой handlers.ErrorResponse.
-- Ограничение publish_openapi.go: у export.csv только 200 = text/csv, все прочие статусы = application/json с handlers.ErrorResponse. Остальные операции — application/json.
-- Прогнать `go generate ./openapi` ДВА раза подряд; артефакты должны быть побайтово идентичны (воспроизводимость). Не редактировать swagger.{json,yaml} вручную.
+## 4. Задачи остатка (ровно три)
 
-## 6. Обязательные правки противоречивых тестов (правило scope №7)
-- backend/internal/adapters/inbound/http/router_test.go: ожидания тела CSV (`crm_id,site_id\n...`) перевести на 6 колонок с обогащением; убедиться, что пустой экспорт даёт строку заголовков.
-- backend/internal/adapters/inbound/http/openapi_parity_test.go:
-  * TestNullableResponseSchemas: убрать запись `handlers.AssessmentCheckResponse: {"crm_value","site_value"}` (полей больше нет); проверить nullable birthday/token/expires_at.
-  * TestSpecDocumentsHandlerStatuses использует `sameStatuses` — ТОЧНОЕ равенство множеств статусов (len + каждый ключ) для каждой операции. Поэтому набор задокументированных статусов export.csv и набор статусов, реально полученных в parity-сценариях, должны совпадать ровно. Если добавляешь в OpenAPI 502/503 у export.csv — добавь и parity-сценарии, дающие 502 (client.ErrInvalidSourceData от чтения CRM/SITE при обогащении) и 503 (ports.ErrSiteSourceUnavailable / ErrCRMSourceUnavailable). Если решаешь не документировать эти статусы — не добавляй и сценарии. Не оставляй рассинхрон.
-  * Для сценариев обогащения CSV засей `stubLink` непустым списком связей и настрой `stubCRM`/`stubSite` так, чтобы `GetByID` вернул записи (сейчас `stubLink.List` всегда возвращает nil, а `GetByID` у stub отдаёт фиксированные `validCRM`/`validSite` — этого достаточно для успеха; для 502/503 переопредели `crm.getErr`/`site.getErr` после получения списка). Убедись, что `stubLink` умеет отдавать заданный список (при необходимости добавь поле `links []link.ClientLink`).
-  * Убедиться, что новые маршруты (POST /crm-clients/search, GET /site-clients/{id}/candidates) описаны и роуты совпадают.
-- backend/internal/adapters/inbound/http/docs_test.go: TestSpecPathsMatchRouter должен проходить; не ослаблять проверку.
+### 4.1 M1 — VisitJSON для успешных ответов трёх операций
+Добавить (новый тест или расширение TestRuntimeJSONMatchesOpenAPISchemas) валидацию через
+responseSchema + assertJSONMatchesSchema для:
+- GET /api/v1/crm-clients, 200: непустой массив CRM-карточек (stubCRM.searchResults или
+  существующий механизм выдачи результатов поиска; верни ≥1 карточку). Также валидируй пустой массив ([]).
+- GET /api/v1/site-clients/{id}, 200: одна SiteClientResponse (stubSite.found=validSite).
+- POST /api/v1/links, 201: одна LinkResponse. Пару создай через POST /links с валидным токеном
+  (withToken/requireAssessmentToken как в parityScenarios) ИЛИ напрямую через newParityServer +
+  stubLink; главное — провалидировать реальный 201-ответ против схемы и проверить ключи
+  {id, crm_id, site_id, created_at}. Не меняй runtime.
 
-## 7. Инварианты и граничные случаи
-- Не менять RuleVersion/TokenVersion, порядок CreateLink, правила подтверждения, миграции.
-- Не читать реальные данные; только синтетические.
-- Отсутствующая карточка (ErrCRMNotFound/ErrSiteNotFound) не роняет экспорт; техническая ошибка — роняет до выдачи файла.
-- Даты — календарные YYYY-MM-DD, без времени/зоны.
-- gofmt -w по изменённым Go-файлам. Без commit/push.
-- При неоднозначности design (напр. точные имена заголовков CSV) — остановиться и явно описать вопрос, не выдумывать молча.
+### 4.2 L2 — проверка code в новых 502/503 сценариях
+В TestSpecDocumentsAssessmentSourceUnavailable уже проверяется code для assessment. Добавь
+аналогичную проверку code для новых сценариев из parityScenarios:
+- GET /crm-clients 502 → crm_search_failed (или crm_source_invalid_response — сверь с mapError/тем,
+  что даёт сценарий; используй фактический код).
+- GET /crm-clients 503 → crm_source_unavailable.
+- GET /site-clients/{id} 503 → site_source_unavailable.
+- POST /links 503 → crm_source_unavailable.
+Не меняй существующие сценарии сверх добавления assert по code; не ослабляй проверки.
 
-## 8. Критерии приёмки
-- GET /api/v1/links/export.csv отдаёт 6 колонок в заданном порядке; пустой список — только заголовок; отсутствующая карточка — пустые ячейки; техническая ошибка источника — безопасный JSON до тела файла.
-- `go generate ./openapi` дважды даёт одинаковые артефакты; publish-проверки (типы содержимого, равенство JSON/YAML) проходят.
-- TestSpecPathsMatchRouter зелёный; parity-тесты статусов и типов содержимого согласованы.
-- `go test -skip '^TestSpecPathsMatchRouter$' ./...` зелёный; полный `go test ./...` зелёный (3.7 должен устранить единственное ожидаемое падение).
+### 4.3 L4 — CSV: карточка есть, дата рождения отсутствует
+В TestCSVExportMatchesDocumentedSemantics добавь кейс: связь существует, CRM/SITE найдены, но
+Birthday == nil у одной из карточек (или у обеих) → соответствующая ячейка пустая, остальные
+колонки заполнены. Ожидаемую строку бери из фактического encoding/csv поведения, но зафиксируй
+её литералом (не вычисляй из того же кода, что проверяешь).
 
-## 9. Команды проверки (из backend/)
-gofmt -w <изменённые .go>
-go generate ./openapi && git status --short backend/openapi   # затем повторить и убедиться в отсутствии diff
+## 5. Инварианты
+- Не ослаблять/удалять существующие тесты; не дублировать уже покрытое.
+- Только тесты; production/swagger/генератор не менять.
+- Только синтетика. gofmt -w по изменённым файлам. Без commit/push.
+- При реальном рассинхроне — стоп с конкретным отчётом (операция/статус/поле/факт vs spec).
+
+## 6. Команды проверки (из backend/)
+gofmt -w internal/adapters/inbound/http/openapi_parity_test.go internal/adapters/inbound/http/docs_test.go
 go test ./internal/adapters/inbound/http/... -count=1
-go test ./internal/application/services/... -count=1
 go test ./... -count=1
 go vet ./...
 go build ./...
 git diff --check
-Ожидаемо: TestSpecPathsMatchRouter теперь PASS. Если он всё ещё падает — это дефект пакета, не «известный drift».
+Ожидаемо: всё зелёное.
 
-## 10. Условия остановки
-- Остановиться после реализации CSV, аннотаций, перегенерации OpenAPI и адаптации тестов.
-- Не менять бизнес-логику matching/assessment/token, frontend, миграции.
-- Не переходить к 3.29/3.8.
-- При неоднозначности (имена заголовков CSV, форма oneOf для manual search) — остановиться с конкретным вопросом.
+## 7. Условия остановки
+- Остановиться после M1/L2/L4. Не менять код/spec/генератор. Не переходить к 3.8/3.13.
+- При неоднозначности (какой именно code даёт сценарий) — свериться с mapError и фактическим
+  ответом, зафиксировать в отчёте; не выдумывать.
 
-## 11. Формат отчёта
-1. Изменённые файлы и структура ExportRow/метода обогащения.
-2. Таблица: сценарий CSV → результат (6 колонок, пустые ячейки, ошибка до файла).
-3. Подтверждение: какие swag-аннотации добавлены, какие схемы/ключи появились, что убрано.
-4. Воспроизводимость `go generate` (два прогона без diff).
-5. Точные результаты команд; отдельно — статус TestSpecPathsMatchRouter.
-6. Открытые вопросы/риски.
-7. git diff --stat.
+## 8. Формат отчёта
+1. Изменённые файлы; какие тесты/кейсы добавлены.
+2. Таблица: операция/статус → что проверено (VisitJSON, code, CSV-ячейка).
+3. Точные результаты команд.
+4. Найденные рассинхроны (если были) или явное «не найдено».
+5. git diff --stat.
 ```
-
----
-
-## Открытый вопрос для владельца (уточнить перед отправкой prompt 3.7)
-
-Design задаёт только ПОРЯДОК и смысл шести колонок CSV, но не литеральные имена заголовков. В prompt заложен вариант `site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday` (snake_case, согласован с текущим `crm_id,site_id`). Этот выбор влияет на frontend 4.5. Если владелец хочет другие имена — заменить их в prompt до передачи Codex.

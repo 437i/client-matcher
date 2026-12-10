@@ -2,6 +2,20 @@
 
 Дата обновления 2026-12-10. [Дорожная карта](roadmap.md)
 
+## SITE-first — backend-пакет 21: OpenAPI parity (3.29, ЧАСТЬ 1 закоммичена; пакет НЕ закрыт)
+
+Задача 3.29 в работе. Часть 1 закоммичена (`2cd3331`), задача в `tasks.md` пока `[ ]`. Счётчик — 30/48.
+
+**3.29-fix (устранён системный drift статусов ошибок источников).** Parity-тест ловил drift только там, где был сценарий, поэтому четыре операции возвращали реальные, но не задокументированные статусы. Добавлены `@Failure` (runtime НЕ менялся): `GET /crm-clients` +502/+503, `GET /site-clients/{id}` +503, `POST /link-assessments` +503, `POST /links` +503. Итоговые наборы в spec (exact-set `sameStatuses`): crm-clients `{200,400,499,500,502,503,504}`, site-clients `{200,400,404,499,500,502,503,504}`, link-assessments `{200,400,413,499,500,502,503,504}`, links `{201,400,404,409,413,422,499,500,502,503,504}`. Проверено по `mapError` + достижимым sentinel-ошибкам; коды 502/503 для этих операций уже закреплены в `router_test.go`/`bitrix24_test.go`.
+
+**Schema-level parity (часть 1).** Добавлены helpers `assertJSONMatchesSchema` (`kin-openapi v0.153.0` `Schema.VisitJSON`), `responseSchema` (схема ответа по operation+status+media), `assertEnum`, `assertNoExcludedFields`. Покрыто: `POST /link-assessments` 200 для ready/requires_confirmation/blocked/синтетического конфликта (9 ключей, blocked-инварианты null/[]/непустые reasons, конфликт `first_name`→`crm_title_uf_conflict`, сырое UF не утекает); `GET /site-clients/{id}/candidates` 200 для completed с кандидатами / completed с `[]` / not_performed; `POST /crm-clients/search` 200 для mode=name и mode=id; `GET /links` 200. Enum-сверка фактических значений с enum схем; отсутствие исключённых полей (`clinic, organization, short_name, first_name, last_name, patronymic, crm_value, site_value`) и в JSON, и в свойствах схем. `TestCSVExportMatchesDocumentedSemantics`: заголовок/порядок, экранирование (запятая, кавычки, `\n`), отсутствующая карточка → пустые ячейки, пустой список → только заголовок, ошибка списка/источника → 500 JSON `{code,message}` без CSV-заголовков. `oneOf` ручного поиска валидируется на schema-level; запрет одновременных query+id — только runtime (swag v2 не эмитит `not`/`dependentSchemas`), это зафиксировано в комментарии теста.
+
+**Ревью (GLM 5.4, READY WITH NOTES).** Findings проверены координатором: M1 (нет `VisitJSON` для `200 GET /crm-clients`, `200 GET /site-clients/{id}`, `201 POST /links`) — ПОДТВЕРЖДЁН, остаётся в остатке; L1 (мнимое расхождение описаний 503) — ОПРОВЕРГНУТ (описания в swagger побайтно совпадают с аннотациями; в задание был вложен сжатый diff, что ввело ревьюера в заблуждение); L5 (VisitJSON не валидирует `format: date`) — ОПРОВЕРГНУТ прямым прогоном kin-openapi; L2 (коды ошибок в новых сценариях проверяются только статусом) — частично открыт; L3/L4/L6/L7 — Low.
+
+**Остаток 3.29 (для следующей сессии, готовый prompt — в `docs/HANDOFF.md`):** M1 (schema-level VisitJSON для трёх успешных ответов), L2 (проверка `code` в новых 502/503 сценариях), L4 (CSV-кейс «карточка есть, дата рождения отсутствует»). После остатка + независимого ревью — закрыть 3.29 (`tasks.md [x]`, счётчик 31/48, следующий 3.8) и закоммитить.
+
+Проверки (координатор повторил): `go generate ./openapi` ×2 — SHA-256 идентичны (без diff); `go test ./... -count=1` PASS; `go vet`, `go build` OK; `gofmt -l` пусто; `git diff --check` чисто; целевые parity/schema/CSV тесты PASS.
+
 ## SITE-first — backend-пакет 20: шестиколоночный CSV и генерация OpenAPI (3.7)
 
 Задача 3.7 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES без подтверждённых дефектов. После пакета `TestSpecPathsMatchRouter` зелёный: единственное ожидаемое падение снято.
