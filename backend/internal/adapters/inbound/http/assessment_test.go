@@ -36,6 +36,46 @@ func TestLinkAssessmentHTTP(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || rec.Code != 200 {
 			t.Fatalf("assessment %d: %s (%v)", rec.Code, rec.Body, err)
 		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		assertKeys(t, body, []string{
+			"status", "checks", "confirmation_required", "blocked_reasons", "token", "expires_at",
+			"site_client", "crm_client", "crm_name_conflicts",
+		})
+		if string(body["crm_name_conflicts"]) != "[]" {
+			t.Fatalf("expected no conflicts: %s", body["crm_name_conflicts"])
+		}
+		if a.Status == "blocked" {
+			for _, key := range []string{"token", "expires_at", "site_client", "crm_client"} {
+				if string(body[key]) != "null" {
+					t.Fatalf("blocked %s: %s", key, body[key])
+				}
+			}
+			return a
+		}
+		if len(a.BlockedReasons) != 0 || a.BlockedReasons == nil || a.Token == nil || *a.Token == "" || a.ExpiresAt == nil || !a.ExpiresAt.Equal(clock.now.Add(5*time.Minute)) {
+			t.Fatalf("active assessment: %+v", a)
+		}
+		for _, key := range []string{"site_client", "crm_client"} {
+			var card map[string]json.RawMessage
+			if err := json.Unmarshal(body[key], &card); err != nil {
+				t.Fatal(err)
+			}
+			keys := []string{"id", "full_name", "birthday"}
+			if key == "crm_client" {
+				keys = append(keys, "bitrix_url")
+			}
+			assertKeys(t, card, keys)
+			if string(card["id"]) != `"1"` || string(card["full_name"]) == `""` {
+				t.Fatalf("invalid %s: %s", key, body[key])
+			}
+			if a.Status == "requires_confirmation" && string(card["birthday"]) != "null" {
+				t.Fatalf("%s birthday: %s", key, card["birthday"])
+			}
+		}
+		assertAssessmentChecks(t, body["checks"])
 		return a
 	}
 	ready := assess()
@@ -44,8 +84,9 @@ func TestLinkAssessmentHTTP(t *testing.T) {
 	}
 	site.found.ShortName = "Ваня"
 	site.found.Birthday = nil
+	crm.found.Birthday = nil
 	a := assess()
-	if a.Status != "requires_confirmation" || !a.ConfirmationRequired || len(a.Checks) != 3 || a.Checks[1].Code != "alias_match" || a.Checks[2].SiteValue != nil || a.Token == nil {
+	if a.Status != "requires_confirmation" || !a.ConfirmationRequired || a.Checks[1].Code != "alias_match" || a.Checks[2].Code != "missing" {
 		t.Fatalf("assessment: %+v", a)
 	}
 	rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/1", "")
@@ -68,6 +109,7 @@ func TestLinkAssessmentHTTP(t *testing.T) {
 	create(a.Token, true, strings.Repeat("я", 1001), 400, "invalid_confirmation")
 	create(a.Token, true, "Проверено", 201, "")
 	site.found = validSite
+	crm.found = validCRM
 	create(a.Token, true, "Проверено", 409, "assessment_stale")
 	create(ready.Token, true, "Проверено", 400, "invalid_confirmation")
 	clock.now = clock.now.Add(5 * time.Minute)
@@ -102,6 +144,31 @@ func TestLinkAssessmentHTTP(t *testing.T) {
 				t.Fatalf("%s %d bytes: %d %s", path, size, rec.Code, rec.Body)
 			}
 		}
+	}
+}
+
+func assertAssessmentChecks(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	var checks []map[string]json.RawMessage
+	fields := []string{"last_name", "first_name", "birthday"}
+	if err := json.Unmarshal(raw, &checks); err != nil || len(checks) != len(fields) {
+		t.Fatalf("assessment checks: %s (%v)", raw, err)
+	}
+	for i, check := range checks {
+		assertKeys(t, check, []string{"field", "code"})
+		if string(check["field"]) != `"`+fields[i]+`"` {
+			t.Fatalf("check %d field: %s, want %s", i, check["field"], fields[i])
+		}
+	}
+}
+
+func TestAssessmentInvalidCRMCard(t *testing.T) {
+	crm := &stubCRM{found: validCRM}
+	crm.found.ID = "invalid-source-id"
+	srv := newParityServer(t, crm, &stubSite{found: validSite}, &stubLink{}, nil)
+	rec := do(t, srv, http.MethodPost, assessmentPath, pairJSON)
+	if rec.Code != http.StatusBadGateway || errCode(t, rec) != "invalid_source_client_data" {
+		t.Fatalf("assessment: %d %s", rec.Code, rec.Body)
 	}
 }
 

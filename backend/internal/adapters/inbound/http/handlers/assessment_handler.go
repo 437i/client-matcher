@@ -17,7 +17,7 @@ func NewAssessmentHandler(service *services.ClientLinkService) *AssessmentHandle
 // Assess оценивает пару без сохранения связи.
 //
 // @Summary Оценить пару CRM и сайта
-// @Description Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки пусты, токен и срок действия равны null.
+// @Description Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки и конфликты пусты, карточки, токен и срок действия равны null.
 // @Tags links
 // @Accept json
 // @Produce json
@@ -52,10 +52,31 @@ func (h *AssessmentHandler) Assess(c *gin.Context) {
 	for _, check := range a.Checks {
 		if check.Field == matcher.FieldLastName && a.FullNameMismatch != nil {
 			check.Code = matcher.CodeMismatch
-			check.CRMValue = &a.FullNameMismatch.CRMValue
-			check.SiteValue = &a.FullNameMismatch.SiteValue
 		}
-		checks = append(checks, AssessmentCheckResponse{Field: string(check.Field), Code: string(check.Code), CRMValue: check.CRMValue, SiteValue: check.SiteValue})
+		checks = append(checks, AssessmentCheckResponse{Field: string(check.Field), Code: string(check.Code)})
 	}
-	c.JSON(http.StatusOK, AssessmentResponse{Status: string(a.Status), Checks: checks, ConfirmationRequired: a.ConfirmationRequired, Token: a.Token, ExpiresAt: a.ExpiresAt, BlockedReasons: a.BlockedReasons})
+	conflicts := make([]AssessmentConflictResponse, 0, len(a.CRMNameConflicts))
+	for _, conflict := range a.CRMNameConflicts {
+		conflicts = append(conflicts, AssessmentConflictResponse{Field: string(conflict.Field), Code: string(conflict.Code)})
+	}
+	response := AssessmentResponse{
+		Status:               string(a.Status),
+		Checks:               checks,
+		ConfirmationRequired: a.ConfirmationRequired,
+		BlockedReasons:       a.BlockedReasons,
+		Token:                a.Token,
+		ExpiresAt:            a.ExpiresAt,
+		CRMNameConflicts:     conflicts,
+	}
+	if a.Status != matcher.StatusBlocked {
+		crm, err := newCRMClientResponse(a.CRM)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		site := newSiteClientResponse(a.Site)
+		response.CRMClient = &crm
+		response.SiteClient = &site
+	}
+	c.JSON(http.StatusOK, response)
 }

@@ -17,6 +17,8 @@ type AssessmentResult struct {
 	BlockedReasons []string
 	Token          *string
 	ExpiresAt      *time.Time
+	CRM            client.CRMClient
+	Site           client.SiteClient
 }
 
 func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int64) (AssessmentResult, error) {
@@ -69,7 +71,14 @@ func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int
 	if err != nil {
 		return AssessmentResult{}, fmt.Errorf("issue assessment: %w", err)
 	}
-	return AssessmentResult{Assessment: matcher.Assess(crm, site), BlockedReasons: reasons, Token: &token, ExpiresAt: &expires}, nil
+	return AssessmentResult{
+		Assessment:     matcher.Assess(crm, site),
+		BlockedReasons: reasons,
+		Token:          &token,
+		ExpiresAt:      &expires,
+		CRM:            crm,
+		Site:           site,
+	}, nil
 }
 
 func (s *ClientLinkService) readCRM(ctx context.Context, id string) (client.CRMClient, error) {

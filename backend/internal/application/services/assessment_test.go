@@ -94,11 +94,16 @@ func TestAssessmentPriorities(t *testing.T) {
 				if r.Token != nil || r.ExpiresAt != nil || len(r.Checks) != 0 || r.ConfirmationRequired {
 					t.Fatal("unexpected assessment data")
 				}
+				if r.CRM != (client.CRMClient{}) || r.Site != (client.SiteClient{}) {
+					t.Fatal("unexpected assessment source records")
+				}
 				if tc.want == nil && r.Status != matcher.StatusBlocked {
 					t.Fatal(r.Status)
 				}
-			} else if r.Status != matcher.StatusReady || r.Token == nil || !r.ExpiresAt.Equal(f.now.Add(ports.TokenTTL)) {
+			} else if r.Status != matcher.StatusReady || r.Token == nil || r.ExpiresAt == nil || !r.ExpiresAt.Equal(f.now.Add(ports.TokenTTL)) {
 				t.Fatalf("ready: %+v", r)
+			} else if r.CRM != f.crm || r.Site != f.site {
+				t.Fatal("assessment did not return the source records")
 			}
 		})
 	}

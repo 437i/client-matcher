@@ -146,7 +146,7 @@ func TestBitrixWorkflow(t *testing.T) {
 		t.Fatalf("confirmation: %+v", extra)
 	}
 	last := extra.Checks[0]
-	if last.Field != "last_name" || last.Code != "mismatch" || last.CRMValue == nil || *last.CRMValue != extraTitle || last.SiteValue == nil || *last.SiteValue != "Иван Иванов" {
+	if last.Field != "last_name" || last.Code != "mismatch" {
 		t.Fatalf("compatible check: %+v", last)
 	}
 	create(extra.Token, true, 201, "")
@@ -179,6 +179,57 @@ func TestBitrixWorkflow(t *testing.T) {
 	}
 	if len(portal.CallsTo(get)) != 9 || len(links.decisions) != 2 {
 		t.Fatal("failed read must be fresh and must not write a link")
+	}
+}
+
+func TestBitrixWorkflowAssessmentNameConflicts(t *testing.T) {
+	const rawUF = "СинтетическаяФамилияUF"
+	for _, tc := range []struct {
+		title string
+		code  string
+	}{
+		{"Тестов Иван", "crm_title_uf_conflict"},
+		{"Тестов Иван", "crm_title_uf_role_uncertain"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			row := map[string]any{"id": 1, "title": tc.title, "ufCrm7_1657182997586": rawUF}
+			if tc.code == "crm_title_uf_conflict" {
+				row["ufCrm7_1656048402"] = "Иван"
+			}
+			portal := b24test.NewPortal(t).On("crm.item.get", b24test.Result(map[string]any{"item": row}))
+			crm := bitrix24.NewWithClient(portal.Client(b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})))
+			srv := newParityServer(t, crm, &stubSite{found: validSite}, &stubLink{}, nil)
+			rec := do(t, srv, http.MethodPost, assessmentPath, pairJSON)
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 200 {
+				t.Fatalf("assessment: %d %s (%v)", rec.Code, rec.Body, err)
+			}
+			assertKeys(t, body, []string{
+				"status", "checks", "confirmation_required", "blocked_reasons", "token", "expires_at",
+				"site_client", "crm_client", "crm_name_conflicts",
+			})
+			assertAssessmentChecks(t, body["checks"])
+			var conflicts []map[string]json.RawMessage
+			if err := json.Unmarshal(body["crm_name_conflicts"], &conflicts); err != nil || len(conflicts) != 1 {
+				t.Fatalf("CRM conflicts: %s (%v)", body["crm_name_conflicts"], err)
+			}
+			assertKeys(t, conflicts[0], []string{"field", "code"})
+			if string(conflicts[0]["field"]) != `"last_name"` || string(conflicts[0]["code"]) != `"`+tc.code+`"` {
+				t.Fatalf("CRM conflict: %s", body["crm_name_conflicts"])
+			}
+			var a handlers.AssessmentResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || a.Status != "requires_confirmation" || !a.ConfirmationRequired || a.Token == nil || *a.Token == "" || a.ExpiresAt == nil {
+				t.Fatalf("confirmation: %s (%v)", rec.Body, err)
+			}
+			assertJSONKeys(t, body["crm_client"], []string{"id", "full_name", "birthday", "bitrix_url"})
+			assertJSONKeys(t, body["site_client"], []string{"id", "full_name", "birthday"})
+			if strings.Contains(rec.Body.String(), rawUF) || strings.Count(rec.Body.String(), "Тестов") != 1 {
+				t.Fatalf("CRM source values outside full_name: %s", rec.Body)
+			}
+			if len(portal.CallsTo("crm.item.get")) != 1 {
+				t.Fatal("assessment must read the CRM card once")
+			}
+		})
 	}
 }
 

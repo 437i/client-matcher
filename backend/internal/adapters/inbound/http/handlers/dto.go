@@ -35,18 +35,25 @@ type AssessmentRequest struct {
 	SiteID string `json:"site_id" binding:"required"`
 }
 type AssessmentCheckResponse struct {
-	CRMValue  *string `json:"crm_value" extensions:"x-nullable"`
-	SiteValue *string `json:"site_value" extensions:"x-nullable"`
-	Field     string  `json:"field" enums:"last_name,first_name,birthday"`
-	Code      string  `json:"code" enums:"exact,normalized_match,alias_match,probable_match,mismatch,missing"`
+	Field string `json:"field" enums:"last_name,first_name,birthday"`
+	Code  string `json:"code" enums:"exact,normalized_match,alias_match,probable_match,mismatch,missing"`
 }
+
+type AssessmentConflictResponse struct {
+	Field string `json:"field" enums:"last_name,first_name,patronymic"`
+	Code  string `json:"code" enums:"crm_title_uf_conflict,crm_title_uf_role_uncertain"`
+}
+
 type AssessmentResponse struct {
-	BlockedReasons       []string                  `json:"blocked_reasons"`
-	Status               string                    `json:"status" enums:"ready,requires_confirmation,blocked"`
-	Checks               []AssessmentCheckResponse `json:"checks"`
-	ConfirmationRequired bool                      `json:"confirmation_required"`
-	Token                *string                   `json:"token" extensions:"x-nullable"`
-	ExpiresAt            *time.Time                `json:"expires_at" extensions:"x-nullable"`
+	BlockedReasons       []string                     `json:"blocked_reasons"`
+	Status               string                       `json:"status" enums:"ready,requires_confirmation,blocked"`
+	Checks               []AssessmentCheckResponse    `json:"checks"`
+	ConfirmationRequired bool                         `json:"confirmation_required"`
+	Token                *string                      `json:"token" extensions:"x-nullable"`
+	ExpiresAt            *time.Time                   `json:"expires_at" extensions:"x-nullable"`
+	SiteClient           *SiteClientResponse          `json:"site_client" extensions:"x-nullable"`
+	CRMClient            *CRMClientResponse           `json:"crm_client" extensions:"x-nullable"`
+	CRMNameConflicts     []AssessmentConflictResponse `json:"crm_name_conflicts"`
 }
 
 type CRMClientResponse struct {
