@@ -2,9 +2,9 @@
 
 Дата обновления 2026-12-10. [Дорожная карта](roadmap.md)
 
-## SITE-first — backend-пакет 21: OpenAPI parity (3.29, ЧАСТЬ 1 закоммичена; пакет НЕ закрыт)
+## SITE-first — backend-пакет 21: OpenAPI parity (3.29, закрыт)
 
-Задача 3.29 в работе. Часть 1 закоммичена (`2cd3331`), задача в `tasks.md` пока `[ ]`. Счётчик — 30/48.
+Задача 3.29 закрыта после независимого read-only ревью GLM 5.4 с вердиктом READY WITH NOTES без подтверждённых дефектов. Счётчик — 31/48. Часть 1 закоммичена (`2cd3331`); остаток (M1/L2/L4) — в текущем коммите.
 
 **3.29-fix (устранён системный drift статусов ошибок источников).** Parity-тест ловил drift только там, где был сценарий, поэтому четыре операции возвращали реальные, но не задокументированные статусы. Добавлены `@Failure` (runtime НЕ менялся): `GET /crm-clients` +502/+503, `GET /site-clients/{id}` +503, `POST /link-assessments` +503, `POST /links` +503. Итоговые наборы в spec (exact-set `sameStatuses`): crm-clients `{200,400,499,500,502,503,504}`, site-clients `{200,400,404,499,500,502,503,504}`, link-assessments `{200,400,413,499,500,502,503,504}`, links `{201,400,404,409,413,422,499,500,502,503,504}`. Проверено по `mapError` + достижимым sentinel-ошибкам; коды 502/503 для этих операций уже закреплены в `router_test.go`/`bitrix24_test.go`.
 
@@ -12,9 +12,11 @@
 
 **Ревью (GLM 5.4, READY WITH NOTES).** Findings проверены координатором: M1 (нет `VisitJSON` для `200 GET /crm-clients`, `200 GET /site-clients/{id}`, `201 POST /links`) — ПОДТВЕРЖДЁН, остаётся в остатке; L1 (мнимое расхождение описаний 503) — ОПРОВЕРГНУТ (описания в swagger побайтно совпадают с аннотациями; в задание был вложен сжатый diff, что ввело ревьюера в заблуждение); L5 (VisitJSON не валидирует `format: date`) — ОПРОВЕРГНУТ прямым прогоном kin-openapi; L2 (коды ошибок в новых сценариях проверяются только статусом) — частично открыт; L3/L4/L6/L7 — Low.
 
-**Остаток 3.29 (для следующей сессии, готовый prompt — в `docs/HANDOFF.md`):** M1 (schema-level VisitJSON для трёх успешных ответов), L2 (проверка `code` в новых 502/503 сценариях), L4 (CSV-кейс «карточка есть, дата рождения отсутствует»). После остатка + независимого ревью — закрыть 3.29 (`tasks.md [x]`, счётчик 31/48, следующий 3.8) и закоммитить.
+**Остаток 3.29 (закрыт в этом коммите, только тесты `openapi_parity_test.go`).** M1 — новый `TestSuccessfulResponsesMatchOpenAPISchemas`: `VisitJSON` по `responseSchema` для `200 GET /crm-clients` (непустой массив + отдельно `[]`, точные ключи карточки `id/full_name/birthday/bitrix_url`), `200 GET /site-clients/{id}` (ключи `id/full_name/birthday`), `201 POST /links` (реальный 201 с токеном оценки, ключи `id/crm_id/site_id/created_at`). L2 — в `parityScenario` добавлено поле `wantCode` (нулевое значение деактивирует проверку, остальные сценарии не затронуты); проверка `code` задана четырём source-failure сценариям: `crm_search_failed` (502), `crm_source_unavailable` (503 search), `site_source_unavailable` (503 site), `crm_source_unavailable` (503 links). L4 — два CSV-кейса в `TestCSVExportMatchesDocumentedSemantics`: отсутствует `crm_birthday`; отсутствуют обе даты → соответствующие ячейки пустые, остальные колонки заполнены (ожидания — литералы, не вычислены из `writeLinksCSV`). Production/swagger/генератор не менялись.
 
-Проверки (координатор повторил): `go generate ./openapi` ×2 — SHA-256 идентичны (без diff); `go test ./... -count=1` PASS; `go vet`, `go build` OK; `gofmt -l` пусто; `git diff --check` чисто; целевые parity/schema/CSV тесты PASS.
+**Ревью остатка (GLM 5.4, READY WITH NOTES).** Подтверждённых дефектов нет. Low-1 («VisitJSON не валидирует `format: date`») — ОПРОВЕРГНУТ повторным прямым прогоном `kin-openapi v0.153.0`: `01.01.1990`, `1990-1-1`, `not-a-date` отклоняются, `1990-01-01` проходит. Info-1 (`wantCode` до guard статуса) — косметика диагностики, при регрессии статуса тест всё равно падает через `errCode`; Info-2/Info-3 (расширение M1 на links/assessment и проверка прочих кодов) — вне scope, follow-up-кандидаты.
+
+Проверки (координатор повторил): `go test ./internal/adapters/inbound/http/... -count=1` PASS; `go test ./... -count=1` PASS; `go vet ./...`, `go build ./...` OK; `gofmt -l` пусто; `git diff --check` чисто; целевые `TestSuccessfulResponsesMatchOpenAPISchemas` (4/4) и `TestCSVExportMatchesDocumentedSemantics` (вкл. оба новых кейса) PASS; `TestSpecPathsMatchRouter` PASS. Следующий пакет — 3.8 (Backend Verify).
 
 ## SITE-first — backend-пакет 20: шестиколоночный CSV и генерация OpenAPI (3.7)
 
