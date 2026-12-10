@@ -1101,7 +1101,7 @@ func runTCPDisconnectRecovery(ctx context.Context, t *testing.T, od *pgx.Conn, o
 		if err := observeProcessRow(check, od, query, nil, &versions, &applied, &zero, &schemaOK); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(versions, []int64{0, 20261109141005, 20261121180000, 20261122120000}) || !applied || zero != initial || !schemaOK {
+		if !slices.Equal(versions, []int64{0, 20261109141005, 20261121180000, 20261122120000, 20261207120000}) || !applied || zero != initial || !schemaOK {
 			t.Fatalf("unexpected recovery data: versions=%v applied=%v original zero=%v schema valid=%v", versions, applied, zero == initial, schemaOK)
 		}
 	}()

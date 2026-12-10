@@ -90,7 +90,6 @@ func TestPostgresLinkAudit(t *testing.T) {
 	for _, query := range []string{
 		"UPDATE client_links SET confirmation_reason='unexpected' WHERE crm_id='old-c'",
 		"UPDATE client_links SET manually_confirmed=true,confirmation_reason='test',confirmed_at=now(),confirmation_codes=ARRAY['name:mismatch'] WHERE crm_id='old-c'",
-		"UPDATE client_links SET manually_confirmed=true,confirmation_reason=' ',confirmed_at=now(),assessment_rule_version=1,confirmation_codes=ARRAY['name:mismatch'] WHERE crm_id='old-c'",
 	} {
 		if _, err := pool.Exec(ctx, query); !checkViolation(err) {
 			t.Fatalf("expected CHECK violation: %v", err)
@@ -176,6 +175,113 @@ func TestPostgresLinkAudit(t *testing.T) {
 			t.Fatal("unexpected list order")
 		}
 	}
+	run := func(name string, step func(*testing.T)) {
+		t.Helper()
+		if !t.Run(name, step) {
+			t.FailNow()
+		}
+	}
+	insertAudit := func(reason, code string) error {
+		_, err := pool.Exec(ctx, "INSERT INTO client_links(crm_id,site_id,manually_confirmed,confirmation_reason,confirmation_codes,confirmed_at,assessment_rule_version) VALUES ('migration-c',8,true,$1,ARRAY[$2]::TEXT[],now(),1)", reason, code)
+		return err
+	}
+	deleteAudit := func(t *testing.T) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "DELETE FROM client_links WHERE crm_id='migration-c'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auditSnapshot := func(t *testing.T) [3]string {
+		t.Helper()
+		var values [3]string
+		err := pool.QueryRow(ctx, `SELECT
+			(SELECT jsonb_agg(to_jsonb(l) ORDER BY crm_id)::text FROM client_links l),
+			(SELECT jsonb_object_agg(conname, pg_get_constraintdef(oid))::text FROM pg_constraint
+			 WHERE conrelid='client_links'::regclass AND contype='c'
+			 AND conname IN ('chk_client_links_confirmation_codes','chk_client_links_confirmation_consistency')),
+			(SELECT jsonb_agg(to_jsonb(v) ORDER BY id)::text FROM goose_db_version v)`).Scan(&values[0], &values[1], &values[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"chk_client_links_confirmation_codes", "chk_client_links_confirmation_consistency"} {
+			if !strings.Contains(values[1], `"`+name+`"`) {
+				t.Fatalf("missing CHECK %s: %s", name, values[1])
+			}
+		}
+		return values
+	}
+	for _, tc := range []struct{ name, reason string }{{"empty_reason", ""}, {"space_reason", " "}} {
+		run("up_"+tc.name, func(t *testing.T) {
+			if err := insertAudit(tc.reason, "name:mismatch"); err != nil {
+				t.Fatal(err)
+			}
+			deleteAudit(t)
+		})
+	}
+	newCodes := []string{"name:crm_title_uf_conflict", "name:crm_title_uf_role_uncertain"}
+	for _, code := range newCodes {
+		run("up_"+code, func(t *testing.T) {
+			if err := insertAudit("synthetic", code); err != nil {
+				t.Fatal(err)
+			}
+			deleteAudit(t)
+		})
+	}
+	for _, code := range []string{"crm_title_uf_conflict", "bad:code"} {
+		run("up_reject_"+code, func(t *testing.T) {
+			if err := insertAudit("synthetic", code); !checkViolation(err) {
+				t.Fatalf("expected CHECK violation: %v", err)
+			}
+		})
+	}
+	for _, tc := range []struct{ name, reason, code, diagnostic string }{
+		{"new_conflict_code", "synthetic", newCodes[0], "new confirmation codes; cannot restore previous CHECK"},
+		{"new_role_uncertain_code", "synthetic", newCodes[1], "new confirmation codes; cannot restore previous CHECK"},
+		{"empty_reason_old_code", "", "name:mismatch", "zero-length confirmation reasons; cannot restore previous CHECK"},
+	} {
+		run("down_reject_"+tc.name, func(t *testing.T) {
+			if err := insertAudit(tc.reason, tc.code); err != nil {
+				t.Fatal(err)
+			}
+			before := auditSnapshot(t)
+			out, err := exec.CommandContext(ctx, "goose", "-dir", "../../../../../migrations", "postgres", dsn, "down").CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.diagnostic) {
+				t.Fatalf("expected safe Down failure for %s: %v\n%s", tc.name, err, out)
+			}
+			if after := auditSnapshot(t); after != before {
+				t.Fatal("failed Down changed rows, audit CHECKs or migration version")
+			}
+			deleteAudit(t)
+			for _, code := range newCodes {
+				if err := insertAudit("", code); err != nil {
+					t.Fatalf("failed Down did not preserve expanded CHECKs: %v", err)
+				}
+				deleteAudit(t)
+			}
+		})
+	}
+	run("down_restore_previous_audit_checks", func(t *testing.T) {
+		before := auditSnapshot(t)
+		migrate("down")
+		after := auditSnapshot(t)
+		if after[0] != before[0] {
+			t.Fatal("Down changed existing rows")
+		}
+		for _, code := range newCodes {
+			if err := insertAudit("synthetic", code); !checkViolation(err) {
+				t.Fatalf("old codes CHECK must reject %s: %v", code, err)
+			}
+		}
+		for _, reason := range []string{"", " "} {
+			if err := insertAudit(reason, "name:mismatch"); !checkViolation(err) {
+				t.Fatalf("old consistency CHECK must reject empty reason: %v", err)
+			}
+		}
+		if err := insertAudit("synthetic", "name:mismatch"); err != nil {
+			t.Fatalf("old CHECKs must accept complete audit: %v", err)
+		}
+		deleteAudit(t)
+	})
 	migrate("down")
 	var preserved int
 	err = pool.QueryRow(ctx, "SELECT count(*) FROM client_links WHERE (crm_id='min-c' AND site_id='-9223372036854775808' AND manually_confirmed AND confirmation_reason='synthetic' AND confirmation_codes=ARRAY['name:mismatch'] AND confirmed_at='2026-01-01 00:00:00+00' AND assessment_rule_version=1) OR (crm_id='max-c' AND site_id='9223372036854775807')").Scan(&preserved)

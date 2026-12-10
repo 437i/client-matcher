@@ -129,7 +129,7 @@ func TestProductionPostgres(t *testing.T) {
 	if err := MigrateOD(ctx, od); err != nil {
 		t.Fatal(err)
 	}
-	requireValue[int](t, ctx, od, "SELECT count(*) FROM apps.goose_db_version WHERE is_applied AND version_id>0", 3)
+	requireValue[int](t, ctx, od, "SELECT count(*) FROM apps.goose_db_version WHERE is_applied AND version_id>0", 4)
 	requireValue[string](t, ctx, od, "SELECT pg_typeof((NULL::apps.client_links).site_id)::text", "bigint")
 	requireValue[string](t, ctx, odAdmin, "SELECT marker FROM public.client_links", "untouched")
 	requireValue[string](t, ctx, odAdmin, "SELECT marker FROM public.goose_db_version", "untouched")
@@ -220,7 +220,7 @@ func TestProductionPostgres(t *testing.T) {
 		if err := MigrateOD(ctx, od); err != nil {
 			t.Fatal(err)
 		}
-		requireValue[int](t, ctx, od, count, 3)
+		requireValue[int](t, ctx, od, count, 4)
 		requireValue[string](t, ctx, odAdmin, siteIDType, "bigint")
 	})
 }
