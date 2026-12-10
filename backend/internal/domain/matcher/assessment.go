@@ -20,20 +20,23 @@ const (
 type Field string
 
 const (
-	FieldLastName  Field = "last_name"
-	FieldFirstName Field = "first_name"
-	FieldBirthday  Field = "birthday"
+	FieldLastName   Field = "last_name"
+	FieldFirstName  Field = "first_name"
+	FieldPatronymic Field = "patronymic"
+	FieldBirthday   Field = "birthday"
 )
 
 type Code string
 
 const (
-	CodeExact           Code = "exact"
-	CodeNormalizedMatch Code = "normalized_match"
-	CodeAliasMatch      Code = "alias_match"
-	CodeProbableMatch   Code = "probable_match"
-	CodeMismatch        Code = "mismatch"
-	CodeMissing         Code = "missing"
+	CodeExact                   Code = "exact"
+	CodeNormalizedMatch         Code = "normalized_match"
+	CodeAliasMatch              Code = "alias_match"
+	CodeProbableMatch           Code = "probable_match"
+	CodeMismatch                Code = "mismatch"
+	CodeMissing                 Code = "missing"
+	CodeCRMTitleUFConflict      Code = "crm_title_uf_conflict"
+	CodeCRMTitleUFRoleUncertain Code = "crm_title_uf_role_uncertain"
 )
 
 type FieldCheck struct {
@@ -41,11 +44,18 @@ type FieldCheck struct {
 	Code                Code
 	CRMValue, SiteValue *string
 }
+
+type CRMNameConflict struct {
+	Field Field
+	Code  Code
+}
+
 type Assessment struct {
 	Status               Status
 	Checks               []FieldCheck
 	ConfirmationRequired bool
 	FullNameMismatch     *FullNameMismatch
+	CRMNameConflicts     []CRMNameConflict
 }
 
 type FullNameMismatch struct {
@@ -53,6 +63,7 @@ type FullNameMismatch struct {
 }
 
 func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
+	crmNameConflicts := assessTitleUF(crm)
 	if crm.UnstructuredName != "" {
 		crm.LastName, crm.FirstName = "", ""
 	}
@@ -69,7 +80,7 @@ func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 		checks[0], checks[1], fullNameMismatch = assessTitle(crm, site)
 	}
 	status := StatusReady
-	if fullNameMismatch != nil {
+	if fullNameMismatch != nil || len(crmNameConflicts) > 0 {
 		status = StatusRequiresConfirmation
 	}
 	for _, check := range checks {
@@ -78,7 +89,10 @@ func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 			break
 		}
 	}
-	return Assessment{Status: status, Checks: checks, ConfirmationRequired: status == StatusRequiresConfirmation, FullNameMismatch: fullNameMismatch}
+	return Assessment{
+		Status: status, Checks: checks, ConfirmationRequired: status == StatusRequiresConfirmation,
+		FullNameMismatch: fullNameMismatch, CRMNameConflicts: crmNameConflicts,
+	}
 }
 
 func compareName(a, b string, given bool) Code {
@@ -132,6 +146,9 @@ func (a Assessment) ConfirmationCodes() []string {
 	codes := []string{}
 	if a.FullNameMismatch != nil {
 		codes = append(codes, "name:mismatch")
+	}
+	for _, conflict := range a.CRMNameConflicts {
+		codes = append(codes, "name:"+string(conflict.Code))
 	}
 	for _, check := range a.Checks {
 		if check.Code == CodeExact || check.Code == CodeNormalizedMatch {

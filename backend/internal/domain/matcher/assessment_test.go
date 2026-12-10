@@ -2,9 +2,9 @@ package matcher
 
 import (
 	"slices"
+	"testing"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
-	"testing"
 )
 
 func TestAssess(t *testing.T) {
@@ -45,6 +45,129 @@ func TestConfirmationCodes(t *testing.T) {
 	if got := a.ConfirmationCodes(); !slices.Equal(got, []string{"birthday:missing", "name:missing"}) {
 		t.Fatalf("audit codes: %v", got)
 	}
+	a.CRMNameConflicts = []CRMNameConflict{
+		{Field: FieldPatronymic, Code: CodeCRMTitleUFRoleUncertain},
+		{Field: FieldFirstName, Code: CodeCRMTitleUFConflict},
+		{Field: FieldLastName, Code: CodeCRMTitleUFConflict},
+	}
+	if got := a.ConfirmationCodes(); !slices.Equal(got, []string{
+		"birthday:missing", "name:crm_title_uf_conflict", "name:crm_title_uf_role_uncertain", "name:missing",
+	}) {
+		t.Fatalf("sorted audit codes: %v", got)
+	}
+}
+
+func TestAssessTitleUFConfirmation(t *testing.T) {
+	date := &client.Date{Year: 2000, Month: 1, Day: 1}
+	site := client.SiteClient{LastName: "Иванов", ShortName: "Иван", Birthday: date}
+	for _, tc := range []struct {
+		name, last, code string
+	}{
+		{"confirmed surname", "Иванов", "name:crm_title_uf_conflict"},
+		{"no confirmed role", "", "name:crm_title_uf_role_uncertain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			crm := client.CRMClient{SourceFullName: "Иванов Иван", LastName: tc.last, FirstName: "Пётр", Birthday: date}
+			got := Assess(crm, site)
+			if codes := got.ConfirmationCodes(); got.Status != StatusRequiresConfirmation || !got.ConfirmationRequired || !slices.Equal(codes, []string{tc.code}) {
+				t.Fatalf("status %s, confirmation %v, codes %v, want requires_confirmation and [%s]", got.Status, got.ConfirmationRequired, codes, tc.code)
+			}
+		})
+	}
+
+	t.Run("strict equivalence", func(t *testing.T) {
+		for _, tc := range []struct{ title, uf string }{
+			{"Иванов Иван", "Иванов"},
+			{"Иванов Иван", "иванов"},
+			{"Семёнов Семён", "Семенов"},
+			{"Иванов Анна Мария", "Иванов"},
+			{"Иванов-Сидоров Иван", "Иванов Сидоров"},
+		} {
+			conflicts := assessTitleUF(client.CRMClient{SourceFullName: tc.title, LastName: tc.uf})
+			if len(conflicts) != 0 {
+				t.Errorf("title %q, UF %q, conflicts %v", tc.title, tc.uf, conflicts)
+			}
+		}
+	})
+
+	t.Run("strict punctuation", func(t *testing.T) {
+		for _, tc := range []struct{ title, uf string }{
+			{"Иванов Анна Мария Петрович", "Анна.Мария"},
+			{"Иванов Анна Мария Петрович", "Анна_Мария"},
+			{"Иванов Анна Мария Петрович", "Анна/Мария"},
+			{"Иванов Анна Мария Петрович", "Анна’Мария"},
+		} {
+			got := assessTitleUF(client.CRMClient{SourceFullName: tc.title, LastName: "Иванов", FirstName: tc.uf, Patronymic: "Петрович"})
+			if !slices.Contains(got, CRMNameConflict{Field: FieldFirstName, Code: CodeCRMTitleUFConflict}) {
+				t.Errorf("UF %q conflicts: %v", tc.uf, got)
+			}
+		}
+	})
+
+	t.Run("unstructured CRM retains the source UF", func(t *testing.T) {
+		crm := client.CRMClient{SourceFullName: "Иванов Иван", UnstructuredName: "Иванов Иван", LastName: "Иванов", FirstName: "Пётр"}
+		got := Assess(crm, site)
+		if !slices.Contains(got.CRMNameConflicts, CRMNameConflict{Field: FieldFirstName, Code: CodeCRMTitleUFConflict}) || got.Status != StatusRequiresConfirmation {
+			t.Fatalf("assessment: %+v", got)
+		}
+	})
+
+	t.Run("extra title word does not create a UF conflict", func(t *testing.T) {
+		got := assessTitleUF(client.CRMClient{SourceFullName: "Иванов Иван Петрович Лишнее", LastName: "Иванов", FirstName: "Иван", Patronymic: "Петрович"})
+		if len(got) != 0 {
+			t.Fatalf("conflicts: %v", got)
+		}
+	})
+
+	t.Run("alias and homoglyph do not prove UF equivalence", func(t *testing.T) {
+		for _, tc := range []struct{ title, uf string }{
+			{"Иванов Иван", "Ваня"},
+			{"Иванов Иван", "Iван"},
+		} {
+			got := assessTitleUF(client.CRMClient{SourceFullName: tc.title, LastName: "Иванов", FirstName: tc.uf})
+			if !slices.Contains(got, CRMNameConflict{Field: FieldFirstName, Code: CodeCRMTitleUFConflict}) {
+				t.Errorf("UF %q conflicts: %v", tc.uf, got)
+			}
+		}
+	})
+
+	t.Run("patronymic suffix does not cancel a UF conflict", func(t *testing.T) {
+		crm := client.CRMClient{SourceFullName: "Иванов Иван Петрович", LastName: "Иванов", FirstName: "Иван", Patronymic: "Иванович"}
+		got := Assess(crm, site)
+		if !slices.Contains(got.CRMNameConflicts, CRMNameConflict{Field: FieldPatronymic, Code: CodeCRMTitleUFConflict}) || got.Status != StatusRequiresConfirmation {
+			t.Fatalf("assessment: %+v", got)
+		}
+	})
+
+	t.Run("title matching SITE does not suppress conflict", func(t *testing.T) {
+		crm := client.CRMClient{SourceFullName: "Иванов Иван", LastName: "Иванов", FirstName: "Пётр"}
+		got := Assess(crm, site)
+		if !slices.Contains(got.CRMNameConflicts, CRMNameConflict{Field: FieldFirstName, Code: CodeCRMTitleUFConflict}) || got.Status != StatusRequiresConfirmation {
+			t.Fatalf("assessment: %+v", got)
+		}
+	})
+}
+
+func TestAssessTitleUFRoleOrder(t *testing.T) {
+	date := &client.Date{Year: 2000, Month: 1, Day: 1}
+	for _, tc := range []struct {
+		name, title, last, first, siteFirst string
+		codes                               []string
+	}{
+		{"A swapped UF roles", "Иванов Иван", "Иван", "Иванов", "Иван", []string{"name:crm_title_uf_role_uncertain"}},
+		{"B surname in first name position", "Иванов Иван", "Иван", "", "Иван", []string{"name:crm_title_uf_role_uncertain"}},
+		{"C first name in surname position", "Иванов Иван", "", "Иванов", "Иван", []string{"name:crm_title_uf_role_uncertain"}},
+		{"D SITE alias cannot suppress UF uncertainty", "Иванов Александр", "", "Пётр", "Саша", []string{"name:alias_match", "name:crm_title_uf_role_uncertain"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			crm := client.CRMClient{SourceFullName: tc.title, LastName: tc.last, FirstName: tc.first, Birthday: date}
+			site := client.SiteClient{LastName: "Иванов", ShortName: tc.siteFirst, Birthday: date}
+			got := Assess(crm, site)
+			if got.Status != StatusRequiresConfirmation || !got.ConfirmationRequired || !slices.Equal(got.ConfirmationCodes(), tc.codes) {
+				t.Fatalf("assessment: %+v, codes %v; want requires_confirmation and %v", got, got.ConfirmationCodes(), tc.codes)
+			}
+		})
+	}
 }
 
 func TestAssessAuthoritativeTitle(t *testing.T) {
@@ -58,14 +181,14 @@ func TestAssessAuthoritativeTitle(t *testing.T) {
 		status                                              Status
 		mismatch                                            bool
 	}{
-		{"Иванов Иван", "", "Пётр", "", "Иванов", "Иван", CodeExact, CodeExact, StatusReady, false},
+		{"Иванов Иван", "", "Пётр", "", "Иванов", "Иван", CodeExact, CodeExact, StatusRequiresConfirmation, false},
 		{"Петров Иван", "Иванов", "", "", "Иванов", "Иван", CodeMissing, CodeExact, StatusRequiresConfirmation, false},
 		{"Иванов Иван Петрович", "", "", "", "Иванов", "Иван", CodeExact, CodeExact, StatusReady, false},
 		{"Иванов Иван Петрович", "", "", "Петрович", "Иванов", "Иван", CodeExact, CodeExact, StatusReady, false},
-		{"Иванов Иван Петрович", "", "", "Иванович", "Иванов", "Иван", CodeExact, CodeExact, StatusReady, false},
+		{"Иванов Иван Петрович", "", "", "Иванович", "Иванов", "Иван", CodeExact, CodeExact, StatusRequiresConfirmation, false},
 		{"Иванов Иван Петров", "", "", "Иванович", "Иванов", "Иван", CodeExact, CodeExact, StatusRequiresConfirmation, true},
-		{"Иванов Иван", "", "", "Петрович", "Иванов", "Иван", CodeExact, CodeExact, StatusReady, false},
-		{"Иванов Иван", "Петров", "Пётр", "Иванович", "Иванов", "Иван", CodeExact, CodeExact, StatusReady, false},
+		{"Иванов Иван", "", "", "Петрович", "Иванов", "Иван", CodeExact, CodeExact, StatusRequiresConfirmation, false},
+		{"Иванов Иван", "Петров", "Пётр", "Иванович", "Иванов", "Иван", CodeExact, CodeExact, StatusRequiresConfirmation, false},
 		{"  ", "Иванов", "", "", "Иванов", "Иван", CodeExact, CodeMissing, StatusRequiresConfirmation, false},
 		{"Иванов Александр Петрович", "", "", "", "Иванов", "Саша", CodeExact, CodeAliasMatch, StatusRequiresConfirmation, false},
 		{"Иванов Александр Петров", "", "Александр", "", "Иванов", "Саша", CodeExact, CodeAliasMatch, StatusRequiresConfirmation, true},

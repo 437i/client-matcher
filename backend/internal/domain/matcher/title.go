@@ -2,10 +2,108 @@ package matcher
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
+
+func assessTitleUF(crm client.CRMClient) []CRMNameConflict {
+	words := client.TitleWords(crm.SourceFullName)
+	if strings.TrimSpace(crm.SourceFullName) == "" || len(words) == 0 {
+		return nil
+	}
+	fields := [...]Field{FieldLastName, FieldFirstName, FieldPatronymic}
+	values := [...]string{normalizeTitleUF(crm.LastName), normalizeTitleUF(crm.FirstName), normalizeTitleUF(crm.Patronymic)}
+	last, first, patronymic := client.ConfirmedTitleRoles(words, crm)
+	confirmed := [...]client.NameSpan{last, first, patronymic}
+	inferred := inferTitleUFRoles(len(words), confirmed)
+	var conflicts []CRMNameConflict
+	for i, field := range fields {
+		if values[i] == "" {
+			continue
+		}
+		span := inferred[i]
+		if !span.Present() {
+			conflicts = append(conflicts, CRMNameConflict{Field: field, Code: CodeCRMTitleUFRoleUncertain})
+		} else if normalizeTitleUF(titleSpanValue(crm.SourceFullName, words, span)) != values[i] {
+			conflicts = append(conflicts, CRMNameConflict{Field: field, Code: CodeCRMTitleUFConflict})
+		}
+	}
+	return conflicts
+}
+
+func titleSpanValue(raw string, words []client.NameWord, span client.NameSpan) string {
+	return raw[words[span.Start].Start:words[span.End-1].End]
+}
+
+func inferTitleUFRoles(wordCount int, confirmed [3]client.NameSpan) [3]client.NameSpan {
+	var common [3]client.NameSpan
+	if confirmed == common {
+		return common
+	}
+	var partitions [][3]client.NameSpan
+	for lastEnd := 1; lastEnd < wordCount; lastEnd++ {
+		last := client.NameSpan{Start: 0, End: lastEnd}
+		if confirmed[0].Present() && last != confirmed[0] {
+			continue
+		}
+		for firstEnd := lastEnd + 1; firstEnd <= wordCount; firstEnd++ {
+			first := client.NameSpan{Start: lastEnd, End: firstEnd}
+			patronymicEnd := wordCount
+			// A confirmed patronymic can leave extra title words outside the name.
+			if confirmed[2].Present() {
+				patronymicEnd = confirmed[2].End
+			}
+			patronymic := client.NameSpan{Start: firstEnd, End: patronymicEnd}
+			if confirmed[1].Present() && first != confirmed[1] || confirmed[2].Present() && patronymic != confirmed[2] {
+				continue
+			}
+			partitions = append(partitions, [3]client.NameSpan{last, first, patronymic})
+		}
+	}
+	if len(partitions) == 0 {
+		return common
+	}
+	common = partitions[0]
+	for _, partition := range partitions[1:] {
+		for i, span := range partition {
+			if common[i] != span {
+				common[i] = client.NameSpan{}
+			}
+		}
+	}
+	return common
+}
+
+func normalizeTitleUF(value string) string {
+	runes := []rune(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Pd, r) {
+			return '-'
+		}
+		return r
+	}, client.NormalizeName(value)))
+	for i, r := range runes {
+		if r != '-' {
+			continue
+		}
+		left, right := i-1, i+1
+		if left >= 0 && runes[left] == ' ' {
+			left--
+		}
+		if right < len(runes) && runes[right] == ' ' {
+			right++
+		}
+		if left >= 0 && right < len(runes) && nameComponentRune(runes[left]) && nameComponentRune(runes[right]) {
+			runes[i] = ' '
+		}
+	}
+	return strings.Join(strings.Fields(string(runes)), " ")
+}
+
+func nameComponentRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
 
 type titleRole struct {
 	client.NameSpan

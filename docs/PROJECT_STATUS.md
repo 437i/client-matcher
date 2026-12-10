@@ -1,6 +1,16 @@
 # Фактическое состояние Client Matcher
 
-Дата обновления 2026-12-09. [Дорожная карта](roadmap.md)
+Дата обновления 2026-12-10. [Дорожная карта](roadmap.md)
+
+## SITE-first — backend-пакет 15: оценка конфликта title и UF
+
+Задача 3.5 закрыта после независимого read-only ревью GLM 5.4: первый проход дал NOT READY (два блокера), повторное узкое ревью исправлений — READY WITH NOTES без блокирующих findings. В `domain/matcher` добавлен узкий детектор конфликта исходного CRM title (`SourceFullName`) и исходных UF (`LastName`, `FirstName`, `Patronymic`). Он вызывается в начале `matcher.Assess` до очистки рабочей копии при `UnstructuredName` и независимо от совпадения title с SITE. Найденные конфликты сохраняются в `Assessment.CRMNameConflicts` (`Field`+`Code`) для последующей сериализации в 3.6. Добавлены коды `crm_title_uf_conflict` и `crm_title_uf_role_uncertain`; `ConfirmationCodes()` добавляет namespace `name:` и сохраняет сортировку/дедупликацию вместе с прежними кодами. Любой конфликт или неопределённая роль значимого UF даёт `requires_confirmation` независимо от оценок SITE/CRM, включая точное совпадение title и SITE и совпадение через alias.
+
+Ролевая логика: подтверждённые `ConfirmedTitleRoles` span больше не принимаются как «роль установлена» напрямую. Все роли проходят через `inferTitleUFRoles`, который перебирает разбиения, совместимые с подтверждёнными span и доменным форматом `LastName FirstName [Patronymic]` (хвост после подтверждённого отчества допустим). Роль установлена только при единственном общем непустом фрагменте; иначе `role_uncertain`. Перестановка ролей UF (last↔first) больше не даёт `ready` — возвращается `role_uncertain`, что соответствует design («произвольной перестановки недостаточно для назначения роли»). Узкий компаратор `normalizeTitleUF` применяет только NFC, trim, схлопывание Unicode-пробелов, регистронезависимость, ё/е, сведение Unicode-дефисов и эквивалентность дефиса и пробела между компонентами; апостроф, точка, подчёркивание, слеш и прочая пунктуация сохраняются; алиасы, fuzzy, транслитерация и homoglyph эквивалентность не доказывают.
+
+Исправлена регрессия `TestBitrixWorkflow`: фикстура `row()` задавала `first_name="Пётр"` при title «Иванов Иван», что по новым правилам корректно требует подтверждения. UF приведён к «Иван» (одна строка), assertions теста не изменены. `RuleVersion` остался 2 (повышение — в 3.17). HTTP/DTO/сервисы/OpenAPI/миграции/tokens/поиск не менялись.
+
+Проверки: `go test ./internal/domain/matcher/... -count=1` (59 passed), `go test ./internal/adapters/inbound/http/ -run '^TestBitrixWorkflow$'` (pass), `go test ./... -count=1` (949 passed, единственный fail — ожидаемый `TestSpecPathsMatchRouter`, OpenAPI до 3.7), `go vet ./...`, `go build ./...`, `gofmt -l` по 4 файлам, `git diff --check` — ок. Production integration и миграционные тесты не запускались. Гипотеза ревью H1 (возможная паника при заполненном UF отчества и двухсловном title) проверена отдельным probe — паники нет, возвращается `role_uncertain`. Low-замечания N1/N2 (однословный title с совпадающей фамилией даёт `role_uncertain`; UF имени, равное последнему слову title, принимается) необязательны и отнесены в бэклог. Новые коды нарушат DB CHECK `chk_client_links_confirmation_codes` до миграции 3.15 — это запланированная следующая задача. Следующий пакет — 3.15.
 
 ## SITE-first — backend-пакет 14: ручной поиск по имени и ID
 

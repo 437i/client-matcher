@@ -80,7 +80,7 @@ func TestBitrixWorkflow(t *testing.T) {
 	const readyTitle = "Иванов Иван"
 	const extraTitle = "Иванов Иван Лишнее"
 	row := func(title string) map[string]any {
-		return map[string]any{"id": 1, "title": title, "ufCrm7_1656048402": "Пётр", "ufCrm7_1656048422": "1990-01-01T00:00:00+04:00"}
+		return map[string]any{"id": 1, "title": title, "ufCrm7_1656048402": "Иван", "ufCrm7_1656048422": "1990-01-01T00:00:00+04:00"}
 	}
 	card := func(title string) []byte { return b24test.Result(map[string]any{"item": row(title)}) }
 	portal := b24test.NewPortal(t).On(list, b24test.WrappedListResult("items", []any{row(readyTitle)}, nil, nil))
