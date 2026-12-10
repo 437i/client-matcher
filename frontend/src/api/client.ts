@@ -54,16 +54,16 @@ function toApiError(status: number, body: ApiErrorBody | undefined, response: Re
   return new ApiError(body?.code ?? 'internal_error', status)
 }
 
-export function useCrmClientSearch(query: string, requestId: number) {
-  return useQuery({
-    queryKey: ['crm-clients', query, requestId],
-    enabled: query.trim().length > 0,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET('/api/v1/crm-clients', {
-        params: { query: { q: query.trim() } },
-        signal,
+export function useManualCrmSearch() {
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (query: string) => {
+      const { data, error, response } = await api.POST('/api/v1/crm-clients/search', {
+        body: { mode: 'name', query },
       })
-      if (error !== undefined) {
+      if (!response.ok || !Array.isArray(data)) {
         throw toApiError(response.status, error, response)
       }
       return data

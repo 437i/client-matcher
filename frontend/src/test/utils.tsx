@@ -128,6 +128,7 @@ export function siteCandidatesResponse(overrides: Partial<SiteCandidateSearch> =
 }
 
 export const assessmentPath = '/api/v1/link-assessments'
+export const manualSearchPath = '/api/v1/crm-clients/search'
 
 export function readyAssessment(overrides: Partial<Assessment> = {}): Response {
   return jsonResponse({
@@ -192,9 +193,14 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
       handler: () => siteCandidatesResponse({ site_client: siteClientD, candidates: [] }),
     },
     {
-      method: 'GET',
-      path: '/api/v1/crm-clients',
-      handler: () => jsonResponse([crmClientA, crmClientC]),
+      method: 'POST',
+      path: manualSearchPath,
+      handler: ({ body }) => {
+        const { query } = body as { query: string }
+        if (query === 'Королёв') return jsonResponse([crmClientC])
+        if (query === 'Иванов') return jsonResponse([crmClientA])
+        return jsonResponse([])
+      },
     },
     {
       method: 'GET',
@@ -272,16 +278,6 @@ export async function waitForSiteRecord(): Promise<void> {
 /* ------------------------------------------------------------------ */
 /* Шаги сценария                                                        */
 /* ------------------------------------------------------------------ */
-
-export async function searchForCrm(
-  user: ReturnType<typeof userEvent.setup>,
-  query = 'Иванов',
-) {
-  const input = screen.getByLabelText('Имя или фамилия клиента')
-  await user.clear(input)
-  await user.type(input, query)
-  await user.click(screen.getByRole('button', { name: 'Найти клиента' }))
-}
 
 export async function selectFirstCandidate(user: ReturnType<typeof userEvent.setup>) {
   const buttons = await screen.findAllByRole('button', { name: /^выбрать:/ })

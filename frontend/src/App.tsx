@@ -1,10 +1,11 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useReducer, useRef } from 'react'
 
-import { useCreateLink, useLinkAssessment, useLinks, useSiteCandidates, useSiteClientLookup } from '@/api/client'
+import { useCreateLink, useLinkAssessment, useLinks, useManualCrmSearch, useSiteCandidates, useSiteClientLookup } from '@/api/client'
 import { ApiError, expiredAssessmentNotice, messageForCandidateSearchError, messageForError, noticeForReassessment } from '@/api/errors'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { CrmCandidates } from '@/features/crm-search/CrmCandidates'
+import { CrmSearchForm } from '@/features/crm-search/CrmSearchForm'
 import { LinkReviewStep } from '@/features/link-review/LinkReviewStep'
 import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
@@ -17,20 +18,51 @@ export default function App() {
   const [state, dispatch] = useReducer(workflowReducer, initialWorkflowState)
   const nextRequestId = useRef(0)
   const pendingRequestId = useRef<number | undefined>(undefined)
+  const manualTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const siteInputRef = useRef<HTMLInputElement>(null)
   const search = useSiteCandidates()
   const lookup = useSiteClientLookup()
   const links = useLinks()
+  const { mutateAsync: searchByName } = useManualCrmSearch()
   const { mutateAsync: assessPair } = useLinkAssessment()
   const { mutateAsync: createLink, isPending: isSaving } = useCreateLink()
   const savingRef = useRef(false)
   const requestedAssessmentVersion = useRef<number | undefined>(undefined)
-  const { assessment, selected, site, version } = state
+  const { assessment, manual, selected, site, version } = state
+  const activeManual = manual.query.trim() ? manual : undefined
   const crmId = state.choosingCrm ? undefined : selected?.id.trim()
   const siteId = currentSiteRecord(state)?.id
   const expiry = assessmentExpiry(assessment)
   const alreadySaved = isPairAlreadySaved(state)
   const confirmation = savedPairMessage(state)
+
+  const handleManualSearch = useCallback(async () => {
+    const query = manual.query.trim()
+    if (savingRef.current || isSaving || site.status !== 'loaded' || !query || manual.status === 'loading') return
+
+    clearTimeout(manualTimer.current)
+    const requestId = ++nextRequestId.current
+    dispatch({ type: 'manual-search-started', requestId })
+    try {
+      const candidates = await searchByName(query)
+      dispatch({ type: 'manual-search-succeeded', requestId, candidates })
+    } catch (error) {
+      const candidateError = error instanceof ApiError && (error.status === 502 || error.status === 503)
+        ? messageForCandidateSearchError(error)
+        : undefined
+      dispatch({
+        type: 'manual-search-failed', requestId,
+        message: candidateError ?? 'Не удалось выполнить поиск. Попробуйте ещё раз.',
+      })
+    }
+  }, [isSaving, manual.query, manual.status, searchByName, site.status])
+
+  useEffect(() => {
+    if (site.status !== 'loaded' || isSaving || manual.status !== 'idle' || !manual.query.trim()) return
+    const timer = setTimeout(() => void handleManualSearch(), 300)
+    manualTimer.current = timer
+    return () => clearTimeout(timer)
+  }, [handleManualSearch, isSaving, manual.query, manual.status, site.status])
 
   useEffect(() => {
     if (!crmId || !siteId || requestedAssessmentVersion.current === version) return
@@ -82,12 +114,25 @@ export default function App() {
     : selected
   const bitrixUrl = crmSnapshot
     ? crmSnapshot.bitrix_url
-    : site.result?.candidates?.find((candidate) => candidate.id?.trim() === crmId)?.bitrix_url
+    : (activeManual?.candidates ?? site.result?.candidates)?.find((candidate) => candidate.id?.trim() === crmId)?.bitrix_url
+
+  function handleManualQueryChange(query: string) {
+    if (savingRef.current || isSaving) return
+    clearTimeout(manualTimer.current)
+    dispatch({ type: 'manual-query-changed', query })
+  }
+
+  function handleManualClear() {
+    if (savingRef.current || isSaving) return
+    clearTimeout(manualTimer.current)
+    dispatch({ type: 'manual-cleared' })
+  }
 
   function handleSiteIdChange(value: string) {
     if (savingRef.current || isSaving) return
     if (value.trim() !== state.siteIdInput.trim()) {
       pendingRequestId.current = undefined
+      clearTimeout(manualTimer.current)
     }
     dispatch({ type: 'change-site-id', value })
   }
@@ -98,6 +143,7 @@ export default function App() {
     const siteId = state.siteIdInput.trim()
     const requestId = ++nextRequestId.current
     pendingRequestId.current = requestId
+    clearTimeout(manualTimer.current)
     dispatch({ type: 'site-lookup-started', requestId })
 
     try {
@@ -187,17 +233,30 @@ export default function App() {
           </Alert>
         ))}
         <div className="site-workspace">
-          <SiteLookupStep
-            siteIdInput={state.siteIdInput}
-            site={displayedSite}
-            disabled={isSaving}
-            inputRef={siteInputRef}
-            onSiteIdChange={handleSiteIdChange}
-            onSubmit={() => void handleSiteLookup()}
-          />
+          <div className="flex min-w-0 flex-col gap-4">
+            <SiteLookupStep
+              siteIdInput={state.siteIdInput}
+              site={displayedSite}
+              disabled={isSaving}
+              inputRef={siteInputRef}
+              onSiteIdChange={handleSiteIdChange}
+              onSubmit={() => void handleSiteLookup()}
+            />
+            {site.status === 'loaded' && (
+              <CrmSearchForm
+                query={manual.query}
+                disabled={isSaving}
+                isLoading={manual.status === 'loading'}
+                onQueryChange={handleManualQueryChange}
+                onSearch={() => void handleManualSearch()}
+                onClear={handleManualClear}
+              />
+            )}
+          </div>
           <CrmCandidates
             result={state.site.result}
             candidateError={state.site.candidateError}
+            manual={activeManual}
             selected={displayedCrm}
             isChoosing={state.choosingCrm}
             siteInputRef={siteInputRef}

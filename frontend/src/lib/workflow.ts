@@ -1,4 +1,4 @@
-import type { Assessment, CreateLinkRequest, SiteCandidateSearch, SiteClient } from '@/api/client'
+import type { Assessment, CreateLinkRequest, CrmClient, SiteCandidateSearch, SiteClient } from '@/api/client'
 
 export type SelectedCrmClient = {
   id: string
@@ -38,11 +38,22 @@ export type PairAssessment =
   | { status: 'failed'; message: string }
   | { status: 'ready' | 'requires_confirmation' | 'blocked'; result: Assessment }
 
+export type ManualSearchState = {
+  query: string
+  status: 'idle' | 'loading' | 'loaded' | 'failed'
+  candidates: CrmClient[]
+  requestId?: number
+  errorMessage?: string
+}
+
+const initialManualSearch: ManualSearchState = { query: '', status: 'idle', candidates: [] }
+
 export type WorkflowState = {
   selected?: SelectedCrmClient | undefined
   choosingCrm: boolean
   siteIdInput: string
   site: SiteLookupState
+  manual: ManualSearchState
   // Версия меняется даже при повторном выборе той же пары.
   version: number
   assessment?: PairAssessment | undefined
@@ -60,6 +71,7 @@ export const initialWorkflowState: WorkflowState = {
   choosingCrm: false,
   siteIdInput: '',
   site: { status: 'idle' },
+  manual: initialManualSearch,
   version: 0,
   confirmed: false,
   reason: '',
@@ -69,6 +81,11 @@ export const initialWorkflowState: WorkflowState = {
 
 export type WorkflowAction =
   | { type: 'crm-search-started' }
+  | { type: 'manual-query-changed'; query: string }
+  | { type: 'manual-search-started'; requestId: number }
+  | { type: 'manual-search-succeeded'; requestId: number; candidates: CrmClient[] }
+  | { type: 'manual-search-failed'; requestId: number; message: string }
+  | { type: 'manual-cleared' }
   | { type: 'start-changing-crm' }
   | { type: 'select-crm'; client: SelectedCrmClient }
   | { type: 'change-site-id'; value: string }
@@ -106,6 +123,34 @@ function invalidateAssessment(state: WorkflowState): WorkflowState {
 
 export function workflowReducer(state: WorkflowState, action: WorkflowAction): WorkflowState {
   switch (action.type) {
+    case 'manual-query-changed':
+    case 'manual-cleared':
+      return invalidateAssessment({
+        ...state,
+        manual: action.type === 'manual-cleared' ? initialManualSearch : { ...initialManualSearch, query: action.query },
+        selected: undefined,
+        choosingCrm: false,
+      })
+
+    case 'manual-search-started':
+      if (state.site.status !== 'loaded' || !state.manual.query.trim() || state.manual.status === 'loading') return state
+      return invalidateAssessment({
+        ...state,
+        manual: { query: state.manual.query, status: 'loading', candidates: [], requestId: action.requestId },
+        selected: undefined,
+        choosingCrm: false,
+      })
+
+    case 'manual-search-succeeded':
+    case 'manual-search-failed':
+      if (state.manual.status !== 'loading' || state.manual.requestId !== action.requestId) return state
+      return {
+        ...state,
+        manual: action.type === 'manual-search-succeeded'
+          ? { ...state.manual, status: 'loaded', candidates: action.candidates }
+          : { ...state.manual, status: 'failed', errorMessage: action.message },
+      }
+
     case 'crm-search-started':
     case 'start-changing-crm':
       return invalidateAssessment({
@@ -125,6 +170,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       const replacingSite = state.site.status !== 'idle' || state.site.numberChanged
       return invalidateAssessment({
         ...next,
+        manual: initialManualSearch,
         ...(state.site.result && { selected: undefined, choosingCrm: false }),
         site: replacingSite ? { status: 'idle', numberChanged: true } : state.site,
       })
@@ -133,6 +179,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
     case 'site-lookup-started':
       return invalidateAssessment({
         ...state,
+        manual: initialManualSearch,
         ...(state.site.result && { selected: undefined, choosingCrm: false }),
         site: {
           status: 'loading',
@@ -264,6 +311,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
           ...state,
           siteIdInput: '',
           site: { status: 'idle' },
+          manual: initialManualSearch,
           selected: undefined,
           choosingCrm: false,
         }) : state),

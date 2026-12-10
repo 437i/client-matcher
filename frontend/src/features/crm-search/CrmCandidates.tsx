@@ -4,11 +4,12 @@ import type { CrmClient, SiteCandidateSearch } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { fieldText, formatCalendarDate } from '@/lib/format'
-import type { SelectedCrmClient } from '@/lib/workflow'
+import type { ManualSearchState, SelectedCrmClient } from '@/lib/workflow'
 
 type CrmCandidatesProps = {
   result: SiteCandidateSearch | undefined
   candidateError: string | undefined
+  manual?: Pick<ManualSearchState, 'status' | 'candidates' | 'errorMessage'> | undefined
   selected: SelectedCrmClient | undefined
   isChoosing: boolean
   siteInputRef: RefObject<HTMLInputElement | null>
@@ -19,6 +20,7 @@ type CrmCandidatesProps = {
 export function CrmCandidates({
   result,
   candidateError,
+  manual,
   selected,
   isChoosing,
   siteInputRef,
@@ -38,29 +40,35 @@ export function CrmCandidates({
     return <SelectedCrmCard selected={selected} onStartChanging={onStartChanging} />
   }
 
-  const candidates = result?.search_status === 'completed' ? result.candidates ?? [] : undefined
+  const automaticCandidates = result?.search_status === 'completed' ? result.candidates ?? [] : undefined
+  const candidates = manual ? (manual.status === 'loaded' ? manual.candidates : undefined) : automaticCandidates
+  const searchError = manual ? manual.errorMessage : candidateError
+  const showHeading = Boolean(manual || result || candidateError)
 
   return (
-    <section aria-labelledby={result || candidateError ? headingId : undefined} className="min-w-0">
-      {(result || candidateError) && (
+    <section aria-labelledby={showHeading ? headingId : undefined} className="min-w-0">
+      {showHeading && (
         <h2 id={headingId} className="mb-2 text-lg font-semibold">Кандидаты из основной базы</h2>
       )}
       <div role="status" className="flex flex-col gap-2 empty:sr-only">
-        {result?.search_status === 'not_performed' && (
+        {manual?.status === 'loading' && <p>Ищем в Bitrix…</p>}
+        {!manual && result?.search_status === 'not_performed' && (
           <p>По имени этой записи нельзя найти кандидатов автоматически.</p>
         )}
         {candidates && <p>{'Найдено кандидатов: ' + candidates.length}</p>}
         {candidates?.length === 0 && (
           <>
             <p>Подходящие карточки не найдены.</p>
-            <p>Проверьте номер записи и попробуйте ещё раз.</p>
+            <p>{manual
+              ? 'Проверьте написание имени или попробуйте другую часть ФИО.'
+              : 'Проверьте номер записи и попробуйте ещё раз.'}</p>
           </>
         )}
       </div>
-      {candidateError && (
+      {searchError && (
         <div className="flex flex-col gap-2">
-          <p role="alert" className="font-medium text-destructive">{candidateError}</p>
-          <p>Нажмите «загрузить запись», чтобы повторить.</p>
+          <p role="alert" className="font-medium text-destructive">{searchError}</p>
+          <p>{manual ? 'Нажмите «искать», чтобы повторить.' : 'Нажмите «загрузить запись», чтобы повторить.'}</p>
         </div>
       )}
       {candidates && candidates.length > 0 && (

@@ -18,6 +18,8 @@ describe('SITE-first с клавиатуры', () => {
     await user.tab()
     expect(screen.getByRole('button', { name: 'загрузить запись' })).toHaveFocus()
     await user.tab()
+    expect(screen.getByText('Поиск вручную', { selector: 'summary' })).toHaveFocus()
+    await user.tab()
     expect(list).toHaveFocus()
     await user.tab()
     expect(within(list).getByRole('link', { name: 'Карточка в Bitrix № 1352 (новая вкладка)' })).toHaveFocus()

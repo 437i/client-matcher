@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   assessmentPath, baseRoutes, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
-  deferred, failedAssessment, installFetchMock, lookupSiteRecord, readyAssessment, renderApp,
+  deferred, failedAssessment, installFetchMock, lookupSiteRecord, manualSearchPath, readyAssessment, renderApp,
   selectFirstCandidate, siteCandidatesResponse, siteCandidatesPath, siteClientB, siteClientD,
   jsonResponse, type FetchCall, type Route,
 } from '@/test/utils'
@@ -86,12 +86,241 @@ describe('выгрузка CSV', () => {
 
 
 describe('ручной поиск CRM', () => {
-  it.todo('новый поиск Королёв сразу сбрасывает пару и сохраняет карточку сайта (4.3)')
-  it.todo('новый поиск Иванов сразу сбрасывает пару и сохраняет карточку сайта (4.3)')
-  it.todo('поздний ответ CRM не заменяет последнюю выдачу и сделанный в ней выбор (4.3)')
-  it.todo('изменённый текст запроса не предлагает прежние результаты (4.3)')
-  it.todo('ошибка поиска не выглядит как пустой успешный поиск (4.3)')
-  it.todo('различает состояния: поиск не выполнялся, ничего не нашли, ошибка (4.3)')
+  const summary = () => screen.getByText('Поиск вручную', { selector: 'summary' })
+  const input = () => screen.getByRole('searchbox', { name: 'Имя или фамилия клиента' })
+  const searchButton = () => screen.getByRole('button', { name: 'искать' })
+  const clearButton = () => screen.getByRole('button', { name: 'Очистить поиск' })
+  const candidates = () => within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+  const manualCalls = (calls: FetchCall[]) => calls.filter(({ pathname }) => pathname === manualSearchPath)
+  const manualRoute = (handler: Route['handler']): Route => ({ method: 'POST', path: manualSearchPath, handler })
+
+  async function setup(routes: Route[] = []) {
+    const user = userEvent.setup()
+    const { calls } = installFetchMock(baseRoutes(routes))
+    renderApp()
+    expect(screen.queryByText('Поиск вручную')).not.toBeInTheDocument()
+    await lookupSiteRecord(user)
+    expect(await screen.findByText('Поиск вручную', { selector: 'summary' })).toBeVisible()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    await user.click(summary())
+    await screen.findByRole('searchbox', { name: 'Имя или фамилия клиента' })
+    return { user, calls }
+  }
+
+  function enterQuery(query: string) {
+    fireEvent.change(input(), { target: { value: query } })
+  }
+
+  function expectSitePreserved() {
+    expect(screen.getByText(siteClientB.full_name)).toBeVisible()
+    expect(siteInput()).toHaveValue(siteClientB.id)
+  }
+
+  it('отправляет один POST через 300 мс после последнего ввода и показывает выдачу рядом с SITE', async () => {
+    const { calls } = await setup()
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    vi.useFakeTimers()
+    try {
+      enterQuery('Коро')
+      await advance(200)
+      enterQuery(' Королёв ')
+      await advance(299)
+      expect(manualCalls(calls)).toHaveLength(0)
+      await advance(1)
+      expect(manualCalls(calls)).toMatchObject([{ method: 'POST', body: { mode: 'name', query: 'Королёв' } }])
+      await advance(300)
+      expect(manualCalls(calls)).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+    expect(candidates().queryByRole('heading', { name: crmClientA.full_name })).not.toBeInTheDocument()
+    expectSitePreserved()
+  })
+
+  it('сбрасывает выбор, оценку и подтверждение, затем проверяет новую пару с тем же SITE', async () => {
+    const { user, calls } = await setup([{ method: 'POST', path: assessmentPath, handler: () => confirmationAssessment() }])
+    await selectFirstCandidate(user)
+    expect(await screen.findByRole('heading', { name: 'Требуется подтверждение' })).toBeVisible()
+    await user.click(screen.getByRole('checkbox'))
+    await user.type(review().getByRole('textbox'), 'Сверено')
+
+    enterQuery('Королёв')
+    expect(screen.queryByRole('heading', { name: reviewName })).not.toBeInTheDocument()
+    expect(screen.queryByText(crmClientA.full_name)).not.toBeInTheDocument()
+    expectSitePreserved()
+    await user.click(searchButton())
+    await selectFirstCandidate(user)
+    expect(await screen.findByRole('heading', { name: 'Требуется подтверждение' })).toBeVisible()
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(review().getByRole('textbox')).toHaveValue('')
+    expect(assessmentBodies(calls)).toEqual([originalPair, { ...originalPair, crm_id: crmClientC.id }])
+
+    await user.click(changeChoice())
+    expect(candidates().getByRole('region', { name: 'Найденные клиенты' })).toHaveFocus()
+    expect(candidates().getByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+    expect(input()).toHaveValue('Королёв')
+    expect(manualCalls(calls)).toHaveLength(1)
+    expectSitePreserved()
+  })
+
+  it('игнорирует поздний ответ по Иванову после более быстрой выдачи по Королёву', async () => {
+    const slow = deferred<Response>()
+    const { user, calls } = await setup([manualRoute(({ body }) =>
+      (body as { query: string }).query === 'Иванов' ? slow.promise : jsonResponse([crmClientC]))])
+    enterQuery('Иванов')
+    await user.click(searchButton())
+    await waitFor(() => expect(manualCalls(calls)).toHaveLength(1))
+    expect(candidates().getByRole('status')).toHaveTextContent('Ищем в Bitrix…')
+    expect(searchButton()).toBeDisabled()
+
+    enterQuery('Королёв')
+    await user.click(searchButton())
+    expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+    await act(async () => slow.resolve(jsonResponse([crmClientA])))
+    expect(candidates().getByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+    expect(candidates().queryByRole('heading', { name: crmClientA.full_name })).not.toBeInTheDocument()
+    expectSitePreserved()
+  })
+
+  it('сразу скрывает прежнюю выдачу при изменении текста до следующего запроса', async () => {
+    const { user } = await setup()
+    enterQuery('Иванов')
+    await user.click(searchButton())
+    expect(await candidates().findByRole('heading', { name: crmClientA.full_name })).toBeVisible()
+    enterQuery('Королёв')
+    expect(candidates().queryByRole('button', { name: /^выбрать:/ })).not.toBeInTheDocument()
+    expect(candidates().getByRole('status')).toBeEmptyDOMElement()
+    expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+  })
+
+  it('отличает пропущенный автопоиск, пустой ввод и пустую ручную выдачу', async () => {
+    const { user, calls } = await setup([{
+      method: 'GET', path: siteCandidatesPath(siteClientB.id),
+      handler: () => siteCandidatesResponse({ search_status: 'not_performed', search_reason: 'no_searchable_name', candidates: [] }),
+    }])
+    expect(candidates().getByText('По имени этой записи нельзя найти кандидатов автоматически.')).toBeVisible()
+    enterQuery('  ')
+    await user.click(searchButton())
+    expect(input()).toHaveAttribute('aria-invalid', 'true')
+    expect(input()).toHaveAccessibleDescription(/Введите имя или фамилию клиента/)
+    expect(input()).toHaveFocus()
+    expect(manualCalls(calls)).toHaveLength(0)
+
+    enterQuery('Никого')
+    expect(input()).toHaveAttribute('aria-invalid', 'false')
+    await user.click(searchButton())
+    expect(await candidates().findByText('Подходящие карточки не найдены.')).toBeVisible()
+    expect(candidates().getByRole('status')).toHaveTextContent('Найдено кандидатов: 0')
+    expect(candidates().getByText('Проверьте написание имени или попробуйте другую часть ФИО.')).toBeVisible()
+    expect(candidates().queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(clearButton())
+    expect(candidates().getByText('По имени этой записи нельзя найти кандидатов автоматически.')).toBeVisible()
+    expectSitePreserved()
+  })
+
+  it.each([
+    [500, 'internal_error', 'Не удалось выполнить поиск. Попробуйте ещё раз.'],
+    [503, 'crm_source_unavailable', 'Не удалось получить кандидатов. Попробуйте ещё раз.'],
+  ])('показывает ошибку %s и выполняет повторный поиск с тем же SITE', async (status, code, message) => {
+    const handler = vi.fn(() => jsonResponse([crmClientC]))
+      .mockImplementationOnce(() => jsonResponse({ code }, status))
+    const { user, calls } = await setup([manualRoute(handler)])
+    enterQuery('Королёв')
+    await user.click(searchButton())
+    expect(await candidates().findByRole('alert')).toHaveTextContent(message)
+    expect(candidates().getByText('Нажмите «искать», чтобы повторить.')).toBeVisible()
+    expect(candidates().queryByText(/Никого не нашли|Подходящие карточки не найдены/)).not.toBeInTheDocument()
+    await user.click(searchButton())
+    expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
+    expect(manualCalls(calls).map(({ body }) => body)).toEqual(Array(2).fill({ mode: 'name', query: 'Королёв' }))
+    expectSitePreserved()
+  })
+
+  it('запускает поиск по Enter и кнопке сразу, отменяя ожидающий таймер', async () => {
+    const { user, calls } = await setup()
+    await user.click(input())
+    const schedule = vi.spyOn(globalThis, 'setTimeout')
+    const cancel = vi.spyOn(globalThis, 'clearTimeout')
+    const debounceTimer = () => schedule.mock.results[schedule.mock.calls.findLastIndex(([, delay]) => delay === 300)]?.value
+    try {
+      enterQuery('Иванов')
+      const firstTimer = debounceTimer()
+      expect(firstTimer).toBeDefined()
+      await user.keyboard('{Enter}')
+      await candidates().findByRole('heading', { name: crmClientA.full_name })
+      expect(cancel).toHaveBeenCalledWith(firstTimer)
+      expect(manualCalls(calls)).toMatchObject([{ body: { mode: 'name', query: 'Иванов' } }])
+      enterQuery('Королёв')
+      const secondTimer = debounceTimer()
+      expect(secondTimer).toBeDefined()
+      expect(secondTimer).not.toBe(firstTimer)
+      fireEvent.click(searchButton())
+      await candidates().findByRole('heading', { name: crmClientC.full_name })
+      expect(cancel).toHaveBeenCalledWith(secondTimer)
+      expect(manualCalls(calls)).toHaveLength(2)
+      expect(manualCalls(calls)[1]?.body).toEqual({ mode: 'name', query: 'Королёв' })
+    } finally {
+      schedule.mockRestore()
+      cancel.mockRestore()
+    }
+    expectSitePreserved()
+  })
+
+  it('очищает ручной поиск и выбранную пару и восстанавливает автоматический список', async () => {
+    const { user, calls } = await setup()
+    enterQuery('Королёв')
+    await user.click(searchButton())
+    await selectFirstCandidate(user)
+    expect(await screen.findByRole('heading', { name: readyHeading })).toBeVisible()
+    await user.click(clearButton())
+    expect(input()).toHaveValue('')
+    expect(input()).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Изменить выбор' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: reviewName })).not.toBeInTheDocument()
+    expect(candidates().getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      crmClientA.full_name, crmClientC.full_name,
+    ])
+    expect(manualCalls(calls)).toHaveLength(1)
+    expectSitePreserved()
+  })
+
+  it('при смене SITE очищает поле и игнорирует ответ ручного поиска для прежней записи', async () => {
+    const pending = deferred<Response>()
+    const { user, calls } = await setup([manualRoute(() => pending.promise)])
+    enterQuery('Королёв')
+    await user.click(searchButton())
+    await waitFor(() => expect(manualCalls(calls)).toHaveLength(1))
+    await lookupSiteRecord(user, siteClientD.id)
+    expect(await screen.findByText(siteClientD.full_name)).toBeVisible()
+    await user.click(summary())
+    expect(await screen.findByRole('searchbox')).toHaveValue('')
+    await act(async () => pending.resolve(jsonResponse([crmClientC])))
+    expect(candidates().getByText('Проверьте номер записи и попробуйте ещё раз.')).toBeVisible()
+    expect(screen.queryByText(crmClientC.full_name)).not.toBeInTheDocument()
+  })
+
+  it('отключает ручной поиск и очистку до сохранения ручной пары', async () => {
+    const pending = deferred<Response>()
+    const { user, calls } = await setup([saveRoute(() => pending.promise)])
+    enterQuery('Иванов')
+    await user.click(searchButton())
+    await selectFirstCandidate(user)
+    expect(await screen.findByRole('heading', { name: readyHeading })).toBeVisible()
+    await user.click(saveButton())
+    expect(input()).toBeDisabled()
+    expect(searchButton()).toBeDisabled()
+    expect(clearButton()).toBeDisabled()
+    await user.click(clearButton())
+    expect(input()).toHaveValue('Иванов')
+    expect(manualCalls(calls)).toHaveLength(1)
+    await waitFor(() => expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'assessment-token' }]))
+    pending.resolve(success())
+    await expectStartAfterSave()
+    await lookupSiteRecord(user)
+    await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
+    expect(await screen.findByRole('searchbox')).toHaveValue('')
+  })
 })
 
 const reviewName = 'Проверка выбранной пары'
