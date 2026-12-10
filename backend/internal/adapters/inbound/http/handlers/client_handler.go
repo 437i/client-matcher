@@ -81,6 +81,21 @@ func (h *ClientHandler) GetSiteClient(c *gin.Context) {
 }
 
 // SearchSiteCandidates получает запись SITE и автоматически ищет кандидатов CRM.
+//
+// @Summary Автоматический поиск кандидатов CRM по записи сайта
+// @Description Возвращает карточку SITE и до 50 кандидатов CRM. При completed массив может быть пуст. Если у SITE нет пригодного для поиска имени, возвращает not_performed, пустой массив и search_reason=no_searchable_name. В остальных успешных ответах search_reason отсутствует.
+// @Tags site
+// @Produce json
+// @Param id path string true "Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы." example(3586)
+// @Success 200 {object} handlers.SiteCandidateSearchResponse
+// @Failure 400 {object} handlers.ErrorResponse "invalid_id"
+// @Failure 404 {object} handlers.ErrorResponse "site_client_not_found"
+// @Failure 499 {object} handlers.ErrorResponse "request_canceled"
+// @Failure 500 {object} handlers.ErrorResponse "internal_error"
+// @Failure 502 {object} handlers.ErrorResponse "invalid_source_client_data, crm_source_invalid_response или crm_search_failed"
+// @Failure 503 {object} handlers.ErrorResponse "site_source_unavailable или crm_source_unavailable"
+// @Failure 504 {object} handlers.ErrorResponse "timeout"
+// @Router /api/v1/site-clients/{id}/candidates [get]
 func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
 	id, ok := parseSiteID(c, c.Param("id"))
 	if !ok {
@@ -99,6 +114,25 @@ func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+// SearchManual выполняет ручной поиск по имени или ID CRM.
+//
+// @Summary Ручной поиск в CRM
+// @Description Для mode=name передайте непустой после удаления внешних пробелов query. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+// @Tags crm
+// @Accept json
+// @Produce json
+// @Param byName body handlers.ManualSearchByNameRequest true "Поиск по имени"
+// @Param byID body handlers.ManualSearchByIDRequest true "Поиск по ID"
+// @Success 200 {array} handlers.CRMClientResponse
+// @Failure 400 {object} handlers.ErrorResponse "invalid_body"
+// @Failure 404 {object} handlers.ErrorResponse "crm_client_not_found при достоверном отсутствии карточки"
+// @Failure 413 {object} handlers.ErrorResponse "request_too_large для тела больше 16 КиБ"
+// @Failure 499 {object} handlers.ErrorResponse "request_canceled"
+// @Failure 500 {object} handlers.ErrorResponse "internal_error"
+// @Failure 502 {object} handlers.ErrorResponse "invalid_source_client_data, crm_source_invalid_response или crm_search_failed"
+// @Failure 503 {object} handlers.ErrorResponse "crm_source_unavailable"
+// @Failure 504 {object} handlers.ErrorResponse "timeout"
+// @Router /api/v1/crm-clients/search [post]
 func (h *ClientHandler) SearchManual(c *gin.Context) {
 	req, err := bindManualSearchJSON(c)
 	if err != nil {

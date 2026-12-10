@@ -14,12 +14,6 @@
                         ],
                         "type": "string"
                     },
-                    "crm_value": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
-                    },
                     "field": {
                         "enum": [
                             "last_name",
@@ -27,12 +21,26 @@
                             "birthday"
                         ],
                         "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "handlers.AssessmentConflictResponse": {
+                "properties": {
+                    "code": {
+                        "enum": [
+                            "crm_title_uf_conflict",
+                            "crm_title_uf_role_uncertain"
+                        ],
+                        "type": "string"
                     },
-                    "site_value": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                    "field": {
+                        "enum": [
+                            "last_name",
+                            "first_name",
+                            "patronymic"
+                        ],
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -72,10 +80,37 @@
                     "confirmation_required": {
                         "type": "boolean"
                     },
+                    "crm_client": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.CRMClientResponse"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "crm_name_conflicts": {
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.AssessmentConflictResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "expires_at": {
                         "type": [
                             "string",
                             "null"
+                        ]
+                    },
+                    "site_client": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.SiteClientResponse"
+                            },
+                            {
+                                "type": "null"
+                            }
                         ]
                     },
                     "status": {
@@ -99,15 +134,13 @@
                 "properties": {
                     "birthday": {
                         "description": "YYYY-MM-DD",
+                        "format": "date",
                         "type": [
                             "string",
                             "null"
                         ]
                     },
-                    "clinic": {
-                        "type": "string"
-                    },
-                    "first_name": {
+                    "bitrix_url": {
                         "type": "string"
                     },
                     "full_name": {
@@ -115,32 +148,32 @@
                     },
                     "id": {
                         "type": "string"
-                    },
-                    "last_name": {
-                        "type": "string"
-                    },
-                    "patronymic": {
-                        "type": "string"
                     }
                 },
+                "required": [
+                    "birthday"
+                ],
                 "type": "object"
             },
             "handlers.CreateRequest": {
                 "properties": {
                     "assessment_token": {
-                        "type": [
-                            "string",
-                            "null"
-                        ]
+                        "description": "Актуальный токен оценки для ready и requires_confirmation.",
+                        "type": "string"
                     },
                     "confirmed": {
+                        "description": "Для requires_confirmation передайте true.",
                         "type": "boolean"
                     },
                     "crm_id": {
                         "type": "string"
                     },
                     "reason": {
-                        "type": "string"
+                        "description": "Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. Null равнозначен пустому комментарию.",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     },
                     "site_id": {
                         "description": "SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.",
@@ -148,6 +181,7 @@
                     }
                 },
                 "required": [
+                    "assessment_token",
                     "crm_id",
                     "site_id"
                 ],
@@ -185,25 +219,90 @@
                 },
                 "type": "object"
             },
+            "handlers.ManualSearchByIDRequest": {
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "mode": {
+                        "enum": [
+                            "id"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "mode"
+                ],
+                "type": "object"
+            },
+            "handlers.ManualSearchByNameRequest": {
+                "properties": {
+                    "mode": {
+                        "enum": [
+                            "name"
+                        ],
+                        "type": "string"
+                    },
+                    "query": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "mode",
+                    "query"
+                ],
+                "type": "object"
+            },
+            "handlers.SiteCandidateSearchResponse": {
+                "properties": {
+                    "candidates": {
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.CRMClientResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "search_reason": {
+                        "enum": [
+                            "no_searchable_name"
+                        ],
+                        "type": "string"
+                    },
+                    "search_status": {
+                        "enum": [
+                            "completed",
+                            "not_performed"
+                        ],
+                        "type": "string"
+                    },
+                    "site_client": {
+                        "$ref": "#/components/schemas/handlers.SiteClientResponse"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.SiteClientResponse": {
                 "properties": {
                     "birthday": {
                         "description": "YYYY-MM-DD",
+                        "format": "date",
                         "type": [
                             "string",
                             "null"
                         ]
                     },
+                    "full_name": {
+                        "type": "string"
+                    },
                     "id": {
-                        "type": "string"
-                    },
-                    "last_name": {
-                        "type": "string"
-                    },
-                    "short_name": {
                         "type": "string"
                     }
                 },
+                "required": [
+                    "birthday"
+                ],
                 "type": "object"
             }
         }
@@ -295,9 +394,135 @@
                 ]
             }
         },
+        "/api/v1/crm-clients/search": {
+            "post": {
+                "description": "Для mode=name передайте непустой после удаления внешних пробелов query. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "$ref": "#/components/schemas/handlers.ManualSearchByNameRequest",
+                                        "description": "Поиск по имени",
+                                        "summary": "byName"
+                                    },
+                                    {
+                                        "$ref": "#/components/schemas/handlers.ManualSearchByIDRequest",
+                                        "description": "Поиск по ID",
+                                        "summary": "byID"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "description": "Поиск по имени | Поиск по ID",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/handlers.CRMClientResponse"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_body"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "crm_client_not_found при достоверном отсутствии карточки"
+                    },
+                    "413": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_too_large для тела больше 16 КиБ"
+                    },
+                    "499": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_canceled"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "internal_error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_source_client_data, crm_source_invalid_response или crm_search_failed"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "crm_source_unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "timeout"
+                    }
+                },
+                "summary": "Ручной поиск в CRM",
+                "tags": [
+                    "crm"
+                ]
+            }
+        },
         "/api/v1/link-assessments": {
             "post": {
-                "description": "Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки пусты, токен и срок действия равны null.",
+                "description": "Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки и конфликты пусты, карточки, токен и срок действия равны null.",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -443,7 +668,7 @@
                 ]
             },
             "post": {
-                "description": "Повторно получает обе записи. Для ready достаточно двух ID. Для requires_confirmation передайте актуальный assessment_token, confirmed=true и причину длиной 1–1000 символов после обрезки пробелов. Не указывайте ФИО и даты рождения в причине.",
+                "description": "Повторно получает обе записи. Для ready и requires_confirmation передайте актуальный assessment_token. Для requires_confirmation также передайте confirmed=true. Комментарий необязателен и может содержать от 0 до 1000 символов после удаления пробелов по краям.",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -476,7 +701,7 @@
                                 }
                             }
                         },
-                        "description": "invalid_body для отсутствующих полей или JSON-числа, invalid_id для некорректной строки ID"
+                        "description": "invalid_body для некорректного тела, invalid_id для некорректного ID, assessment_token_required для отсутствующего, null или пустого токена"
                     },
                     "404": {
                         "content": {
@@ -567,7 +792,7 @@
         },
         "/api/v1/links/export.csv": {
             "get": {
-                "description": "Отдаёт файл CSV с колонками crm_id, site_id.",
+                "description": "Отдаёт text/csv; charset=utf-8. Первая строка содержит колонки в порядке site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday. ID канонические, даты в формате YYYY-MM-DD. При отсутствии имени или даты ячейка пуста. При достоверном отсутствии карточки её ID сохраняется, имя и дата пусты. Пустой список даёт только строку заголовков. При ошибке чтения возвращает JSON с code и message до начала выдачи файла.",
                 "responses": {
                     "200": {
                         "content": {
@@ -577,7 +802,21 @@
                                 }
                             }
                         },
-                        "description": "crm_id,site_id"
+                        "description": "site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday",
+                        "headers": {
+                            "Cache-Control": {
+                                "description": "no-store",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "Content-Disposition": {
+                                "description": "attachment с именем файла client_links_YYYYMMDD_HHMMSS.csv (UTC)",
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     },
                     "499": {
                         "content": {
@@ -598,6 +837,26 @@
                             }
                         },
                         "description": "Внутренняя ошибка"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_source_client_data или crm_source_invalid_response"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "site_source_unavailable или crm_source_unavailable"
                     },
                     "504": {
                         "content": {
@@ -704,6 +963,109 @@
                     }
                 },
                 "summary": "Клиент сайта по ID",
+                "tags": [
+                    "site"
+                ]
+            }
+        },
+        "/api/v1/site-clients/{id}/candidates": {
+            "get": {
+                "description": "Возвращает карточку SITE и до 50 кандидатов CRM. При completed массив может быть пуст. Если у SITE нет пригодного для поиска имени, возвращает not_performed, пустой массив и search_reason=no_searchable_name. В остальных успешных ответах search_reason отсутствует.",
+                "parameters": [
+                    {
+                        "description": "Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.",
+                        "example": "3586",
+                        "in": "path",
+                        "name": "id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.SiteCandidateSearchResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_id"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "site_client_not_found"
+                    },
+                    "499": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_canceled"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "internal_error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_source_client_data, crm_source_invalid_response или crm_search_failed"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "site_source_unavailable или crm_source_unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "timeout"
+                    }
+                },
+                "summary": "Автоматический поиск кандидатов CRM по записи сайта",
                 "tags": [
                     "site"
                 ]

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
@@ -91,4 +92,48 @@ func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID
 
 func (s *ClientLinkService) GetList(ctx context.Context) ([]link.ClientLink, error) {
 	return s.linkRepo.List(ctx)
+}
+
+type ExportRow struct {
+	CRMID  string
+	SiteID int64
+	CRM    *client.CRMClient
+	Site   *client.SiteClient
+}
+
+func (s *ClientLinkService) ExportLinks(ctx context.Context) ([]ExportRow, error) {
+	links, err := s.GetList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	rows := make([]ExportRow, 0, len(links))
+	for _, saved := range links {
+		row := ExportRow{CRMID: saved.CRMID, SiteID: saved.SiteID}
+		crm, err := s.crmRepo.GetByID(ctx, saved.CRMID)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		switch {
+		case err == nil:
+			if crm.Birthday != nil && !crm.Birthday.IsValid() {
+				return nil, client.ErrInvalidSourceData
+			}
+			row.CRM = &crm
+		case !errors.Is(err, client.ErrCRMNotFound):
+			return nil, fmt.Errorf("read CRM record for export: %w", err)
+		}
+		site, err := s.readSite(ctx, saved.SiteID)
+		switch {
+		case err == nil:
+			row.Site = &site
+		case !errors.Is(err, client.ErrSiteNotFound):
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }

@@ -20,13 +20,27 @@ type SearchQuery struct {
 	Q string `form:"q" binding:"required"`
 }
 
+// ManualSearchByNameRequest и ManualSearchByIDRequest описывают две формы запроса для OpenAPI.
+type ManualSearchByNameRequest struct {
+	Mode  string `json:"mode" binding:"required" enums:"name"`
+	Query string `json:"query" binding:"required"`
+}
+
+type ManualSearchByIDRequest struct {
+	Mode string `json:"mode" binding:"required" enums:"id"`
+	ID   string `json:"id" binding:"required"`
+}
+
 type CreateRequest struct {
 	CRMID string `json:"crm_id" binding:"required"`
 	// SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
-	SiteID          string  `json:"site_id" binding:"required"`
-	AssessmentToken *string `json:"assessment_token,omitempty" extensions:"x-nullable"`
-	Confirmed       *bool   `json:"confirmed,omitempty"`
-	Reason          string  `json:"reason,omitempty"`
+	SiteID string `json:"site_id" binding:"required"`
+	// Актуальный токен оценки для ready и requires_confirmation.
+	AssessmentToken *string `json:"assessment_token,omitempty" binding:"required"`
+	// Для requires_confirmation передайте true.
+	Confirmed *bool `json:"confirmed,omitempty"`
+	// Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. Null равнозначен пустому комментарию.
+	Reason string `json:"reason,omitempty" extensions:"x-nullable"`
 }
 
 type AssessmentRequest struct {
@@ -59,21 +73,21 @@ type AssessmentResponse struct {
 type CRMClientResponse struct {
 	ID        string  `json:"id"`
 	FullName  string  `json:"full_name"`
-	Birthday  *string `json:"birthday" extensions:"x-nullable"` // YYYY-MM-DD
+	Birthday  *string `json:"birthday" binding:"required" format:"date" extensions:"x-nullable"` // YYYY-MM-DD
 	BitrixURL string  `json:"bitrix_url"`
 }
 
 type SiteClientResponse struct {
 	ID       string  `json:"id"`
 	FullName string  `json:"full_name"`
-	Birthday *string `json:"birthday" extensions:"x-nullable"` // YYYY-MM-DD
+	Birthday *string `json:"birthday" binding:"required" format:"date" extensions:"x-nullable"` // YYYY-MM-DD
 }
 
 type SiteCandidateSearchResponse struct {
 	SiteClient   SiteClientResponse  `json:"site_client"`
 	Candidates   []CRMClientResponse `json:"candidates"`
-	SearchStatus string              `json:"search_status"`
-	SearchReason string              `json:"search_reason,omitempty"`
+	SearchStatus string              `json:"search_status" enums:"completed,not_performed"`
+	SearchReason string              `json:"search_reason,omitempty" enums:"no_searchable_name"`
 }
 
 type LinkResponse struct {

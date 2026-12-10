@@ -105,7 +105,7 @@ func run() error {
 	return nil
 }
 
-// Swag emits x-nullable; OpenAPI 3.1 requires a JSON Schema type union.
+// Swag emits x-nullable for both typed and referenced properties.
 func normalizeNullable(data []byte, decode func([]byte, any) error, encode func(any) ([]byte, error)) ([]byte, error) {
 	var doc map[string]any
 	if err := decode(data, &doc); err != nil {
@@ -121,12 +121,17 @@ func normalizeNullable(data []byte, decode func([]byte, any) error, encode func(
 			if prop["x-nullable"] != true {
 				continue
 			}
+			delete(prop, "x-nullable")
+			if ref, ok := prop["$ref"].(string); ok {
+				delete(prop, "$ref")
+				prop["anyOf"] = []map[string]string{{"$ref": ref}, {"type": "null"}}
+				continue
+			}
 			typ, ok := prop["type"].(string)
 			if !ok {
 				return nil, fmt.Errorf("x-nullable requires a single schema type")
 			}
 			prop["type"] = []string{typ, "null"}
-			delete(prop, "x-nullable")
 		}
 	}
 	return encode(doc)

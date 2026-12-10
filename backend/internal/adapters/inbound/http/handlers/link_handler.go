@@ -33,7 +33,7 @@ func NewLinkHandler(svc *services.ClientLinkService) *LinkHandler {
 //	@Produce		json
 //	@Param			request	body		handlers.CreateRequest	true	"Пара идентификаторов"
 //	@Success		201	{object}	handlers.LinkResponse
-//	@Failure		400	{object}	handlers.ErrorResponse "invalid_body для отсутствующих полей или JSON-числа, invalid_id для некорректной строки ID"
+//	@Failure		400	{object}	handlers.ErrorResponse "invalid_body для некорректного тела, invalid_id для некорректного ID, assessment_token_required для отсутствующего, null или пустого токена"
 //	@Failure		404	{object}	handlers.ErrorResponse
 //	@Failure		409	{object}	handlers.ErrorResponse
 //
@@ -98,24 +98,27 @@ func (h *LinkHandler) GetList(c *gin.Context) {
 	c.JSON(http.StatusOK, newLinkResponses(result))
 }
 
-// ExportCSV выгружает все связи в CSV с колонками crm_id, site_id:
-// GET /api/v1/links/export.csv
+// ExportCSV выгружает сохранённые связи и данные связанных карточек.
 //
 // Порядок аннотаций важен: swag применяет @Produce только к ответам,
 // объявленным после него. Поэтому @Produce стоит после @Failure — ошибки
 // получают application/json, а успешный ответ — text/csv.
 //
 //	@Summary		Выгрузка связей в CSV
-//	@Description	Отдаёт файл CSV с колонками crm_id, site_id.
+//	@Description	Отдаёт text/csv; charset=utf-8. Первая строка содержит колонки в порядке site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday. ID канонические, даты в формате YYYY-MM-DD. При отсутствии имени или даты ячейка пуста. При достоверном отсутствии карточки её ID сохраняется, имя и дата пусты. Пустой список даёт только строку заголовков. При ошибке чтения возвращает JSON с code и message до начала выдачи файла.
 //	@Tags			links
 //	@Failure		499	{object}	handlers.ErrorResponse	"Запрос отменён клиентом (нестандартный код 499)"
 //	@Failure		500	{object}	handlers.ErrorResponse	"Внутренняя ошибка"
+//	@Failure		502	{object}	handlers.ErrorResponse	"invalid_source_client_data или crm_source_invalid_response"
+//	@Failure		503	{object}	handlers.ErrorResponse	"site_source_unavailable или crm_source_unavailable"
 //	@Failure		504	{object}	handlers.ErrorResponse	"Превышено время ожидания"
 //	@Produce		text/csv
-//	@Success		200	{string}	string	"crm_id,site_id"
+//	@Success		200	{string}	string	"site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday"
+//	@Header			200	{string}	Content-Disposition	"attachment с именем файла client_links_YYYYMMDD_HHMMSS.csv (UTC)"
+//	@Header			200	{string}	Cache-Control	"no-store"
 //	@Router			/api/v1/links/export.csv [get]
 func (h *LinkHandler) ExportCSV(c *gin.Context) {
-	links, err := h.linkService.GetList(c.Request.Context())
+	rows, err := h.linkService.ExportLinks(c.Request.Context())
 	if err != nil {
 		respondError(c, err)
 		return
@@ -127,7 +130,7 @@ func (h *LinkHandler) ExportCSV(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Status(http.StatusOK)
 
-	if err := writeLinksCSV(c.Writer, links); err != nil {
+	if err := writeLinksCSV(c.Writer, rows); err != nil {
 		// заголовки уже отправлены — статус не изменить, остаётся залогировать
 		slog.ErrorContext(c.Request.Context(), "export links csv", "error", err)
 	}

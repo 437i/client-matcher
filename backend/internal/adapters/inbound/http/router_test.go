@@ -578,6 +578,8 @@ func TestCreateLinkErrors(t *testing.T) {
 	}
 }
 
+const exportCSVHeader = "site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday\n"
+
 func TestCreateListAndExport(t *testing.T) {
 	srv := newTestServer(t, &memLinkRepo{})
 
@@ -612,7 +614,11 @@ func TestCreateListAndExport(t *testing.T) {
 	if cd := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, `attachment; filename="client_links_`) {
 		t.Errorf("Content-Disposition = %q", cd)
 	}
-	want := "crm_id,site_id\n1352,3586\n1354,3588\n"
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q", cc)
+	}
+	want := exportCSVHeader + "3586,Иван Иванов,1982-04-15,1352,Иванов Иван Бек кызы,1982-04-15\n" +
+		"3588,Пётр Королев,2001-09-09,1354,Королёв Пётр Сергеевич,2001-09-09\n"
 	if rec.Body.String() != want {
 		t.Errorf("export body = %q, want %q", rec.Body.String(), want)
 	}
@@ -620,8 +626,21 @@ func TestCreateListAndExport(t *testing.T) {
 
 func TestExportEmpty(t *testing.T) {
 	rec := do(t, newTestServer(t, &memLinkRepo{}), http.MethodGet, "/api/v1/links/export.csv", "")
-	if rec.Code != http.StatusOK || rec.Body.String() != "crm_id,site_id\n" {
+	if rec.Code != http.StatusOK || rec.Body.String() != exportCSVHeader {
 		t.Errorf("got %d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestExportKeepsLinksWithMissingCards(t *testing.T) {
+	repo := &memLinkRepo{links: []link.ClientLink{
+		{CRMID: "9999", SiteID: 3586},
+		{CRMID: "1354", SiteID: 9999},
+	}}
+	rec := do(t, newTestServer(t, repo), http.MethodGet, "/api/v1/links/export.csv", "")
+	want := exportCSVHeader + "3586,Иван Иванов,1982-04-15,9999,,\n" +
+		"9999,,,1354,Королёв Пётр Сергеевич,2001-09-09\n"
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("got %d %q, want 200 %q", rec.Code, rec.Body, want)
 	}
 }
 
@@ -697,7 +716,8 @@ func TestSiteIDHTTP(t *testing.T) {
 				t.Fatalf("list: %d %s", rec.Code, rec.Body)
 			}
 			rec = do(t, srv, http.MethodGet, linksPath+"/export.csv", "")
-			if rec.Code != 200 || rec.Body.String() != "crm_id,site_id\n1352,"+tc.canonical+"\n" {
+			want := exportCSVHeader + tc.canonical + ",Иван Иванов,1982-04-15,1352,Иванов Иван Бек кызы,1982-04-15\n"
+			if rec.Code != 200 || rec.Body.String() != want {
 				t.Fatalf("export: %d %s", rec.Code, rec.Body)
 			}
 		})

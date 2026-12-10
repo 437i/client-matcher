@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,6 +71,7 @@ type stubLink struct {
 	crmBusy, siteBusy bool
 	createErr         error
 	listErr           error
+	links             []link.ClientLink
 	decisions         []link.Decision
 }
 
@@ -85,7 +87,7 @@ func (s *stubLink) List(context.Context) ([]link.ClientLink, error) {
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
-	return nil, nil
+	return s.links, nil
 }
 
 var (
@@ -310,6 +312,25 @@ func parityScenarios() []parityScenario {
 		{
 			name: "выгрузка CSV: успех", specKey: "GET /api/v1/links/export.csv",
 			method: http.MethodGet, path: "/api/v1/links/export.csv", want: http.StatusOK,
+			setup: func(_ *stubCRM, _ *stubSite, links *stubLink) {
+				links.links = []link.ClientLink{{CRMID: validCRM.ID, SiteID: validSite.ID}}
+			},
+		},
+		{
+			name: "выгрузка CSV: некорректные данные", specKey: "GET /api/v1/links/export.csv",
+			method: http.MethodGet, path: "/api/v1/links/export.csv", want: http.StatusBadGateway,
+			setup: func(crm *stubCRM, _ *stubSite, links *stubLink) {
+				links.links = []link.ClientLink{{CRMID: validCRM.ID, SiteID: validSite.ID}}
+				crm.getErr = client.ErrInvalidSourceData
+			},
+		},
+		{
+			name: "выгрузка CSV: источник недоступен", specKey: "GET /api/v1/links/export.csv",
+			method: http.MethodGet, path: "/api/v1/links/export.csv", want: http.StatusServiceUnavailable,
+			setup: func(_ *stubCRM, site *stubSite, links *stubLink) {
+				links.links = []link.ClientLink{{CRMID: validCRM.ID, SiteID: validSite.ID}}
+				site.getErr = ports.ErrSiteSourceUnavailable
+			},
 		},
 		{
 			name: "выгрузка CSV: запрос отменён", specKey: "GET /api/v1/links/export.csv",
@@ -345,8 +366,51 @@ func parityScenarios() []parityScenario {
 	}
 }
 
+func searchParityScenarios() []parityScenario {
+	const candidatesPath = "/api/v1/site-clients/1/candidates"
+	const candidatesKey = "GET /api/v1/site-clients/{id}/candidates"
+	const manualKey = "POST /api/v1/crm-clients/search"
+	const byID = `{"mode":"id","id":"1"}`
+	const byName = `{"mode":"name","query":"Иван"}`
+	scenarios := []parityScenario{
+		{name: "кандидаты SITE: успех", specKey: candidatesKey, method: http.MethodGet, path: candidatesPath, want: http.StatusOK},
+		{name: "кандидаты SITE: некорректный ID", specKey: candidatesKey, method: http.MethodGet, path: "/api/v1/site-clients/abc/candidates", want: http.StatusBadRequest},
+		{name: "ручной поиск: по ID", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: byID, want: http.StatusOK},
+		{name: "ручной поиск: по имени", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: byName, want: http.StatusOK},
+		{name: "ручной поиск: некорректное тело", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: "{", want: http.StatusBadRequest},
+		{name: "ручной поиск: превышен лимит тела", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: strings.Repeat(" ", 16*1024+1), want: http.StatusRequestEntityTooLarge},
+	}
+	for _, failure := range []struct {
+		status int
+		site   error
+		crm    error
+	}{
+		{http.StatusNotFound, client.ErrSiteNotFound, client.ErrCRMNotFound},
+		{499, context.Canceled, context.Canceled},
+		{http.StatusInternalServerError, errors.New("ошибка SITE"), errors.New("ошибка CRM")},
+		{http.StatusBadGateway, client.ErrInvalidSourceData, ports.ErrCRMSourceInvalidResponse},
+		{http.StatusServiceUnavailable, ports.ErrSiteSourceUnavailable, ports.ErrCRMSourceUnavailable},
+		{http.StatusGatewayTimeout, context.DeadlineExceeded, context.DeadlineExceeded},
+	} {
+		scenarios = append(scenarios,
+			parityScenario{
+				name: "кандидаты SITE: " + strconv.Itoa(failure.status), specKey: candidatesKey,
+				method: http.MethodGet, path: candidatesPath, want: failure.status,
+				setup: func(_ *stubCRM, site *stubSite, _ *stubLink) { site.getErr = failure.site },
+			},
+			parityScenario{
+				name: "ручной поиск: " + strconv.Itoa(failure.status), specKey: manualKey,
+				method: http.MethodPost, path: manualSearchPath, body: byID, want: failure.status,
+				setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) { crm.getErr = failure.crm },
+			},
+		)
+	}
+	return scenarios
+}
+
 func TestSpecDocumentsHandlerStatuses(t *testing.T) {
 	scenarios := append(parityScenarios(), assessmentParityScenarios()...)
+	scenarios = append(scenarios, searchParityScenarios()...)
 
 	observed := map[string]map[string]bool{}
 	for _, sc := range scenarios {
@@ -369,6 +433,13 @@ func TestSpecDocumentsHandlerStatuses(t *testing.T) {
 			rec := do(t, srv, sc.method, sc.path, body)
 			if rec.Code != sc.want {
 				t.Errorf("статус %d, ожидался %d (тело %s)", rec.Code, sc.want, rec.Body.String())
+			}
+			if sc.path == "/api/v1/links/export.csv" && sc.want >= 400 {
+				if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
+					rec.Header().Get("Content-Disposition") != "" || rec.Header().Get("Cache-Control") != "" {
+					t.Errorf("заголовки ошибки выгрузки: %v", rec.Header())
+				}
+				assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
 			}
 
 			if observed[sc.specKey] == nil {
@@ -518,15 +589,23 @@ func (s *stubLink) LookupBySourceIDs(context.Context, string, int64) (bool, bool
 func TestNullableResponseSchemas(t *testing.T) {
 	doc := loadOpenAPIDoc(t)
 	for schema, fields := range map[string][]string{
-		"handlers.CRMClientResponse":       {"birthday"},
-		"handlers.SiteClientResponse":      {"birthday"},
-		"handlers.AssessmentResponse":      {"token", "expires_at"},
-		"handlers.AssessmentCheckResponse": {"crm_value", "site_value"},
+		"handlers.CRMClientResponse":  {"birthday"},
+		"handlers.SiteClientResponse": {"birthday"},
+		"handlers.AssessmentResponse": {"token", "expires_at"},
+		"handlers.CreateRequest":      {"reason"},
 	} {
+		definition := doc.Components.Schemas[schema].Value
 		for _, field := range fields {
-			if !doc.Components.Schemas[schema].Value.Properties[field].Value.Type.IncludesNull() {
+			if !definition.Properties[field].Value.Type.IncludesNull() {
 				t.Errorf("%s.%s must allow null", schema, field)
 			}
+			if field == "birthday" && !slices.Contains(definition.Required, field) {
+				t.Errorf("%s.%s must be required", schema, field)
+			}
 		}
+	}
+	create := doc.Components.Schemas["handlers.CreateRequest"].Value
+	if !slices.Contains(create.Required, "assessment_token") || slices.Contains(create.Required, "reason") {
+		t.Errorf("CreateRequest required = %v", create.Required)
 	}
 }
