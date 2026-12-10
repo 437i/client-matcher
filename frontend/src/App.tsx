@@ -2,6 +2,7 @@ import { useReducer, useRef } from 'react'
 
 import { useLinks, useSiteCandidates, useSiteClientLookup } from '@/api/client'
 import { ApiError, messageForCandidateSearchError, messageForError } from '@/api/errors'
+import { CrmCandidates } from '@/features/crm-search/CrmCandidates'
 import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
 import { initialWorkflowState, workflowReducer } from '@/lib/workflow'
@@ -10,6 +11,7 @@ export default function App() {
   const [state, dispatch] = useReducer(workflowReducer, initialWorkflowState)
   const nextRequestId = useRef(0)
   const pendingRequestId = useRef<number | undefined>(undefined)
+  const siteInputRef = useRef<HTMLInputElement>(null)
   const search = useSiteCandidates()
   const lookup = useSiteClientLookup()
   const links = useLinks()
@@ -72,12 +74,24 @@ export default function App() {
       </header>
 
       <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8">
-        <SiteLookupStep
-          siteIdInput={state.siteIdInput}
-          site={state.site}
-          onSiteIdChange={handleSiteIdChange}
-          onSubmit={() => void handleSiteLookup()}
-        />
+        <div className="site-workspace">
+          <SiteLookupStep
+            siteIdInput={state.siteIdInput}
+            site={state.site}
+            inputRef={siteInputRef}
+            onSiteIdChange={handleSiteIdChange}
+            onSubmit={() => void handleSiteLookup()}
+          />
+          <CrmCandidates
+            result={state.site.result}
+            candidateError={state.site.candidateError}
+            selected={state.selected}
+            isChoosing={state.choosingCrm}
+            siteInputRef={siteInputRef}
+            onSelect={(client) => dispatch({ type: 'select-crm', client })}
+            onStartChanging={() => dispatch({ type: 'start-changing-crm' })}
+          />
+        </div>
 
         <SavedLinksSection
           links={links.data}

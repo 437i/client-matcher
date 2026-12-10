@@ -3,13 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  baseRoutes, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp,
+  baseRoutes, crmClientA, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
 
 const path = siteCandidatesPath('3586')
 const input = () => screen.getByRole('textbox', { name: 'Номер записи на сайте' })
-const submit = () => screen.getByRole('button', { name: 'Найти запись на сайте' })
+const submit = () => screen.getByRole('button', { name: 'загрузить запись' })
 const candidateError = 'Не удалось получить кандидатов. Попробуйте ещё раз.'
 
 describe('SITE-first', () => {
@@ -58,30 +58,102 @@ describe('SITE-first', () => {
     renderApp()
     await user.type(input(), '3586{Enter}')
     expect(await screen.findByText('Ваня Иванов')).toBeVisible()
-    expect(screen.getByText('15.04.1982')).toBeVisible()
+    expect(within(screen.getByText('База сайта').closest('[data-slot="card"]') as HTMLElement)
+      .getByText('15.04.1982')).toBeVisible()
     expect(screen.getByText('База сайта')).toBeVisible()
-    expect(screen.getByText('Найдено кандидатов: 2')).toHaveAttribute('role', 'status')
-    expect(screen.queryByRole('button', { name: /Выбрать|Сохранить связь/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Найдено кандидатов: 2').closest('[role="status"]')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
     expect(calls.filter(call => call.pathname !== '/api/v1/links').map(call => call.pathname)).toEqual([path])
+  })
+
+  it('различает похожих кандидатов и восстанавливает выдачу без повторного запроса', async () => {
+    const similar = { ...crmClientA, id: '1359', bitrix_url: '' }
+    const { calls } = installFetchMock(baseRoutes([{ method: 'GET', path, handler: () =>
+      siteCandidatesResponse({ candidates: [similar, crmClientA] }) }]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+
+    const list = await screen.findByRole('region', { name: 'Найденные клиенты' })
+    expect(screen.getByRole('heading', { name: 'Кандидаты из основной базы' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+    const candidates = within(list).getAllByRole('listitem')
+    const first = within(candidates[0]!)
+    const second = within(candidates[1]!)
+    expect(first.getByText('1359')).toBeVisible()
+    expect(second.getByText('1352')).toBeVisible()
+    expect(first.queryByRole('link')).not.toBeInTheDocument()
+    const bitrixLink = second.getByRole('link', { name: 'Карточка в Bitrix № 1352 (новая вкладка)' })
+    expect(bitrixLink).toHaveAttribute('href', crmClientA.bitrix_url)
+    expect(bitrixLink).toHaveAttribute('target', '_blank')
+    expect(bitrixLink).toHaveAttribute('rel', 'noopener noreferrer')
+
+    await user.click(second.getByRole('button', { name: 'выбрать: Иванов Иван Бек кызы, 15.04.1982, № 1352' }))
+    expect(screen.getByRole('heading', { name: 'Основная база (CRM)' })).toBeVisible()
+    expect(screen.getByText('1352')).toBeVisible()
+    expect(screen.queryByText('1359')).not.toBeInTheDocument()
+    expect(list).not.toBeInTheDocument()
+    expect(screen.getByText(crmClientA.full_name)).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Изменить выбор' }))
+    const restored = screen.getByRole('region', { name: 'Найденные клиенты' })
+    const [restoredFirst, restoredSecond] = within(restored).getAllByRole('listitem')
+    expect(within(restoredFirst!).getByText('1359')).toBeVisible()
+    expect(within(restoredSecond!).getByText('1352')).toBeVisible()
+    expect(restored).toHaveFocus()
+    expect(calls.filter(call => call.pathname === path)).toHaveLength(1)
+    expect(calls.filter(call => call.pathname === '/api/v1/link-assessments' ||
+      (call.method === 'POST' && call.pathname === '/api/v1/links'))).toEqual([])
+  })
+
+  it('показывает кандидата без номера и не даёт его выбрать', async () => {
+    installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
+      candidates: [{ birthday: null, bitrix_url: 'http://example.test/card' }],
+    }) }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+
+    const list = within(await screen.findByRole('region', { name: 'Найденные клиенты' }))
+    expect(list.getByRole('heading', { name: 'Имя не указано' })).toBeVisible()
+    expect(list.getByRole('button', { name: /^выбрать:/ })).toBeDisabled()
+    expect(list.getByText('У этого клиента нет номера, сохранить связь с ним нельзя.')).toBeVisible()
+    expect(list.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('сбрасывает выбранного кандидата при смене номера SITE', async () => {
+    installFetchMock(baseRoutes())
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    await user.click(await screen.findByRole('button', { name: /выбрать: Иванов/ }))
+    expect(screen.getByRole('heading', { name: 'Основная база (CRM)' })).toBeVisible()
+
+    await lookupSiteRecord(user, '3587')
+    expect(await screen.findByText('Подходящие карточки не найдены.')).toBeVisible()
+    expect(screen.getByText('Маша Иванова')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
   })
 
   it('показывает пустую выдачу', async () => {
     installFetchMock(baseRoutes())
     renderApp()
     await lookupSiteRecord(userEvent.setup(), '3587')
-    expect(await screen.findByText('Подходящие карточки не найдены')).toBeVisible()
+    expect(await screen.findByText('Подходящие карточки не найдены.')).toBeVisible()
+    expect(screen.getByText('Проверьте номер записи и попробуйте ещё раз.')).toBeVisible()
+    expect(screen.getByText('Найдено кандидатов: 0')).toBeVisible()
     expect(screen.getByText('Маша Иванова')).toBeVisible()
   })
 
-  it('показывает пропущенный автопоиск и отсутствие имени', async () => {
+  it('показывает пропущенный автопоиск и сохраняет имя записи SITE', async () => {
     installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
-      site_client: { ...siteClientB, full_name: '', birthday: null }, candidates: [],
+      site_client: { ...siteClientB, full_name: 'Иванов', birthday: null }, candidates: [],
       search_status: 'not_performed', search_reason: 'no_searchable_name',
     }) }]))
     renderApp()
     await lookupSiteRecord(userEvent.setup())
-    expect(await screen.findByText(/У записи сайта нет имени для автоматического поиска/)).toBeVisible()
-    expect(screen.getByText('Имя не указано')).toBeVisible()
+    expect(await screen.findByText('По имени этой записи нельзя найти кандидатов автоматически.')).toBeVisible()
+    expect(screen.getByText('Иванов')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Найденные клиенты' })).not.toBeInTheDocument()
   })
 
   it('повторяет поиск с тем же номером после SITE 503', async () => {
@@ -108,7 +180,8 @@ describe('SITE-first', () => {
     const user = userEvent.setup()
     renderApp()
     await lookupSiteRecord(user)
-    expect(await screen.findByText(candidateError)).toBeVisible()
+    expect(await screen.findByText(candidateError)).toHaveAttribute('role', 'alert')
+    expect(screen.getByText('Нажмите «загрузить запись», чтобы повторить.')).toBeVisible()
     expect(screen.getByText('Ваня Иванов')).toBeVisible()
     expect(input()).toHaveValue('3586')
     await user.click(submit())
@@ -140,16 +213,16 @@ describe('SITE-first', () => {
     await lookupSiteRecord(user)
     await user.clear(input())
     await lookupSiteRecord(user)
-    expect(await screen.findByText('Подходящие карточки не найдены')).toBeVisible()
+    expect(await screen.findByText('Подходящие карточки не найдены.')).toBeVisible()
     await act(async () => {
       old.resolve(siteCandidatesResponse())
       await old.promise
     })
     expect(screen.queryByText('Найдено кандидатов: 2')).not.toBeInTheDocument()
-    expect(screen.getByText('Подходящие карточки не найдены')).toBeVisible()
+    expect(screen.getByText('Подходящие карточки не найдены.')).toBeVisible()
     await user.clear(input())
     expect(screen.queryByText('База сайта')).not.toBeInTheDocument()
-    expect(screen.queryByText('Подходящие карточки не найдены')).not.toBeInTheDocument()
+    expect(screen.queryByText('Подходящие карточки не найдены.')).not.toBeInTheDocument()
   })
 
   it('не показывает запись с другим номером', async () => {

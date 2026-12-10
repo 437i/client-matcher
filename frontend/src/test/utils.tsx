@@ -83,6 +83,7 @@ export const crmClientA = {
   last_name: 'Иванов',
   first_name: 'Иван',
   birthday: '1982-04-15',
+  bitrix_url: 'https://example.test/crm/type/135/details/1352/',
   clinic: 'Наименование Организации',
 }
 
@@ -92,6 +93,7 @@ export const crmClientC = {
   last_name: 'Королёв',
   first_name: 'Пётр',
   birthday: '2001-09-09',
+  bitrix_url: '',
   clinic: 'НИИ им. Денисова',
 }
 
@@ -238,5 +240,5 @@ export async function lookupSiteRecord(
   const input = screen.getByLabelText('Номер записи на сайте')
   await user.clear(input)
   await user.type(input, siteId)
-  await user.click(screen.getByRole('button', { name: 'Найти запись на сайте' }))
+  await user.click(screen.getByRole('button', { name: 'загрузить запись' }))
 }

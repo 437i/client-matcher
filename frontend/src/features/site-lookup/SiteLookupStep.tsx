@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type RefObject } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -10,13 +10,15 @@ import type { SiteLookupState } from '@/lib/workflow'
 type SiteLookupStepProps = {
   siteIdInput: string
   site: SiteLookupState
+  inputRef?: RefObject<HTMLInputElement | null>
   onSiteIdChange: (value: string) => void
   onSubmit: () => void
 }
 
-export function SiteLookupStep({ siteIdInput, site, onSiteIdChange, onSubmit }: SiteLookupStepProps) {
+export function SiteLookupStep({ siteIdInput, site, inputRef, onSiteIdChange, onSubmit }: SiteLookupStepProps) {
   const [validationMessage, setValidationMessage] = useState<string | undefined>()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const localInputRef = useRef<HTMLInputElement>(null)
+  const fieldRef = inputRef ?? localInputRef
   const inputId = useId()
   const hintId = useId()
   const errorId = useId()
@@ -31,7 +33,7 @@ export function SiteLookupStep({ siteIdInput, site, onSiteIdChange, onSubmit }: 
     const id = siteIdInput.trim()
     if (id === '' || !/^[+-]?\d+$/.test(id)) {
       setValidationMessage(id ? 'Введите номер записи цифрами' : 'Введите номер записи на сайте')
-      inputRef.current?.focus()
+      fieldRef.current?.focus()
       return
     }
 
@@ -50,7 +52,7 @@ export function SiteLookupStep({ siteIdInput, site, onSiteIdChange, onSubmit }: 
                 Это номер, который вы получили при добавлении клиента на сайт. Кандидаты из основной базы появятся автоматически.
               </p>
               <Input
-                ref={inputRef}
+                ref={fieldRef}
                 id={inputId}
                 name="site-id"
                 value={siteIdInput}
@@ -71,7 +73,7 @@ export function SiteLookupStep({ siteIdInput, site, onSiteIdChange, onSubmit }: 
             </div>
 
             <Button type="submit" disabled={isLoading} className="w-fit max-w-full whitespace-normal text-base">
-              Найти запись на сайте
+              загрузить запись
             </Button>
           </form>
         </CardContent>
@@ -99,22 +101,6 @@ export function SiteLookupStep({ siteIdInput, site, onSiteIdChange, onSubmit }: 
           </CardContent>
         </Card>
       )}
-
-      <p role="status" className="text-base empty:sr-only">
-        {site.candidateError ?? candidateStatusText(site.result)}
-      </p>
     </div>
   )
-}
-
-function candidateStatusText(result: SiteLookupState['result']): string {
-  if (result?.search_status === 'not_performed') {
-    return 'У записи сайта нет имени для автоматического поиска. Воспользуйтесь ручным поиском.'
-  }
-  if (result?.search_status === 'completed' && result.candidates) {
-    return result.candidates.length
-      ? 'Найдено кандидатов: ' + result.candidates.length
-      : 'Подходящие карточки не найдены'
-  }
-  return ''
 }

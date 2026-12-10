@@ -119,10 +119,10 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       if (state.siteIdInput.trim() === action.value.trim()) {
         return next
       }
-      // Первый ввод номера входит в обычный сценарий после выбора CRM.
       const replacingSite = state.site.status !== 'idle' || state.site.numberChanged
       return invalidateAssessment({
         ...next,
+        ...(state.site.result && { selected: undefined, choosingCrm: false }),
         site: replacingSite ? { status: 'idle', numberChanged: true } : state.site,
       })
     }
@@ -130,6 +130,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
     case 'site-lookup-started':
       return invalidateAssessment({
         ...state,
+        ...(state.site.result && { selected: undefined, choosingCrm: false }),
         site: {
           status: 'loading',
           requestedId: state.siteIdInput.trim(),

@@ -1,171 +1,133 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, type RefObject } from 'react'
 
-import { Badge } from '@/components/ui/badge'
+import type { CrmClient, SiteCandidateSearch } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { formatCalendarDate, fieldText } from '@/lib/format'
+import { fieldText, formatCalendarDate } from '@/lib/format'
 import type { SelectedCrmClient } from '@/lib/workflow'
 
-export type CrmCandidate = {
-  id?: string | undefined
-  full_name?: string | undefined
-  birthday?: string | null | undefined
-  clinic?: string | undefined
-}
-
 type CrmCandidatesProps = {
-  candidates: CrmCandidate[]
-  /** Выбранный клиент основной базы. */
-  selected?: SelectedCrmClient | undefined
-  /** Открыт ли выбор другого клиента. */
+  result: SiteCandidateSearch | undefined
+  candidateError: string | undefined
+  selected: SelectedCrmClient | undefined
   isChoosing: boolean
-  /** Изменён ли текст запроса после последнего поиска. */
-  isQueryStale: boolean
-  /** Идёт ли сохранение связи: пока оно идёт, выбор менять нельзя. */
-  isSaving: boolean
-  /** Поле поиска: на него возвращается фокус, если выбирать пока нечего. */
-  searchInputRef?: React.RefObject<HTMLInputElement | null> | undefined
+  siteInputRef: RefObject<HTMLInputElement | null>
   onSelect: (client: SelectedCrmClient) => void
   onStartChanging: () => void
 }
 
-/**
- * Шаг 2: выбор клиента основной базы.
- * Кандидат никогда не выбирается автоматически: выбор всегда делает сотрудник.
- *
- * Фокус ведётся за действиями сотрудника: после выбора он переходит на
- * выбранного клиента, после «Изменить выбор» — на список кандидатов, а если
- * выбирать пока нечего — на поле поиска. Фокус не перемещается сам по себе
- * при обновлении результатов.
- */
 export function CrmCandidates({
-  candidates,
+  result,
+  candidateError,
   selected,
   isChoosing,
-  isQueryStale,
-  isSaving,
-  searchInputRef,
+  siteInputRef,
   onSelect,
   onStartChanging,
 }: CrmCandidatesProps) {
-  const listRef = useRef<HTMLUListElement>(null)
-  const wasChoosing = useRef(isChoosing)
+  const listRef = useRef<HTMLDivElement>(null)
+  const headingId = useId()
 
   useEffect(() => {
-    // Фокус переводится только в момент возврата к списку кандидатов:
-    // обновление самих результатов фокус не перемещает.
-    const choosingStarted = isChoosing && !wasChoosing.current
-    wasChoosing.current = isChoosing
-
-    if (!choosingStarted) {
-      return
+    if (isChoosing) {
+      (listRef.current ?? siteInputRef.current)?.focus()
     }
-    if (candidates.length > 0) {
-      listRef.current?.focus()
-      return
-    }
-    searchInputRef?.current?.focus()
-  }, [isChoosing, candidates.length, searchInputRef])
+  }, [isChoosing, siteInputRef])
 
-  if (selected && !isChoosing) {
-    return (
-      <SelectedCrmCard selected={selected} isSaving={isSaving} onStartChanging={onStartChanging} />
-    )
+  if (selected) {
+    return <SelectedCrmCard selected={selected} onStartChanging={onStartChanging} />
   }
 
-  if (isQueryStale) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Вы изменили условия поиска. Нажмите «Найти клиента», чтобы увидеть результаты по новым условиям.
-      </p>
-    )
-  }
+  const candidates = result?.search_status === 'completed' ? result.candidates ?? [] : undefined
 
   return (
-    <ul ref={listRef} tabIndex={-1} aria-label="Найденные клиенты" className="flex flex-col gap-3">
-      {candidates.map((candidate, index) => (
-        <li key={candidate.id ?? `candidate-${index}`}>
-          <CandidateCard
-            candidate={candidate}
-            isSaving={isSaving}
-            onSelect={onSelect}
-          />
-        </li>
-      ))}
-    </ul>
+    <section aria-labelledby={result || candidateError ? headingId : undefined} className="min-w-0">
+      {(result || candidateError) && (
+        <h2 id={headingId} className="mb-2 text-lg font-semibold">Кандидаты из основной базы</h2>
+      )}
+      <div role="status" className="flex flex-col gap-2 empty:sr-only">
+        {result?.search_status === 'not_performed' && (
+          <p>По имени этой записи нельзя найти кандидатов автоматически.</p>
+        )}
+        {candidates && <p>{'Найдено кандидатов: ' + candidates.length}</p>}
+        {candidates?.length === 0 && (
+          <>
+            <p>Подходящие карточки не найдены.</p>
+            <p>Проверьте номер записи и попробуйте ещё раз.</p>
+          </>
+        )}
+      </div>
+      {candidateError && (
+        <div className="flex flex-col gap-2">
+          <p role="alert" className="font-medium text-destructive">{candidateError}</p>
+          <p>Нажмите «загрузить запись», чтобы повторить.</p>
+        </div>
+      )}
+      {candidates && candidates.length > 0 && (
+        <div
+          ref={listRef}
+          role="region"
+          tabIndex={0}
+          aria-label="Найденные клиенты"
+          className="crm-candidate-list mt-2 rounded-lg p-1 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <ul role="list" className="flex flex-col gap-3">
+            {candidates.map((candidate, index) => (
+              <li key={index}>
+                <CandidateCard candidate={candidate} onSelect={onSelect} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   )
 }
 
-function CandidateCard({
-  candidate,
-  isSaving,
-  onSelect,
-}: {
-  candidate: CrmCandidate
-  isSaving: boolean
+function CandidateCard({ candidate, onSelect }: {
+  candidate: CrmClient
   onSelect: (client: SelectedCrmClient) => void
 }) {
   const id = candidate.id?.trim() ?? ''
+  const name = candidate.full_name?.trim() || 'Имя не указано'
+  const birthday = formatCalendarDate(candidate.birthday)
 
   return (
     <Card className="gap-0 py-0">
       <CardContent className="flex flex-col gap-3 py-4">
-        <p className="text-lg font-semibold text-foreground">{fieldText(candidate.full_name)}</p>
-        <dl className="flex flex-col gap-1 text-sm">
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">Дата рождения:</dt>
-            <dd className="text-foreground">{formatCalendarDate(candidate.birthday)}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">Организация:</dt>
-            <dd className="text-foreground">{fieldText(candidate.clinic)}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">Номер в основной базе:</dt>
-            <dd className="text-foreground">{fieldText(candidate.id)}</dd>
-          </div>
-        </dl>
-        <div>
+        <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>
+        <CrmDetails birthday={birthday} id={id} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {candidate.bitrix_url?.startsWith('https://') && (
+            <a
+              href={candidate.bitrix_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Карточка в Bitrix № ${fieldText(id)} (новая вкладка)`}
+              className="inline-flex min-h-11 items-center rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              Карточка в Bitrix
+            </a>
+          )}
           <Button
             type="button"
             variant="secondary"
-            disabled={id === '' || isSaving}
-            onClick={() =>
-              onSelect({
-                id,
-                fullName: candidate.full_name,
-                birthday: candidate.birthday,
-                clinic: candidate.clinic,
-              })
-            }
+            className="text-base"
+            aria-label={`выбрать: ${name}, ${birthday}, № ${fieldText(id)}`}
+            disabled={!id}
+            onClick={() => onSelect({ id, fullName: candidate.full_name, birthday: candidate.birthday })}
           >
-            Выбрать этого клиента
+            выбрать
           </Button>
-          {id === '' ? (
-            <p className="mt-2 text-sm text-muted-foreground">
-              У этого клиента нет номера, сохранить связь с ним нельзя.
-            </p>
-          ) : null}
         </div>
+        {!id && <p>У этого клиента нет номера, сохранить связь с ним нельзя.</p>}
       </CardContent>
     </Card>
   )
 }
 
-/**
- * Выбранный клиент основной базы.
- *
- * Фокус переходит на имя выбранного клиента: список кандидатов исчезает
- * вместе с активной кнопкой, и без явного перевода фокуса клавиатурный
- * сотрудник теряет место в интерфейсе.
- */
-function SelectedCrmCard({
-  selected,
-  isSaving,
-  onStartChanging,
-}: {
+function SelectedCrmCard({ selected, onStartChanging }: {
   selected: SelectedCrmClient
-  isSaving: boolean
   onStartChanging: () => void
 }) {
   const nameRef = useRef<HTMLParagraphElement>(null)
@@ -177,32 +139,32 @@ function SelectedCrmCard({
   return (
     <Card className="gap-0 border-primary/40 py-0">
       <CardContent className="flex flex-col gap-3 py-4">
-        <Badge variant="secondary" className="w-fit">
-          Основная база (CRM)
-        </Badge>
-        <p ref={nameRef} tabIndex={-1} className="text-lg font-semibold text-foreground">
-          {fieldText(selected.fullName)}
+        <h2 className="text-lg font-semibold">Основная база (CRM)</h2>
+        <p ref={nameRef} tabIndex={-1} className="rounded-sm text-lg font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
+          {selected.fullName?.trim() || 'Имя не указано'}
         </p>
-        <dl className="flex flex-col gap-1 text-sm">
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">Дата рождения:</dt>
-            <dd className="text-foreground">{formatCalendarDate(selected.birthday)}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">Организация:</dt>
-            <dd className="text-foreground">{fieldText(selected.clinic)}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">Номер в основной базе:</dt>
-            <dd className="text-foreground">{fieldText(selected.id)}</dd>
-          </div>
-        </dl>
+        <CrmDetails birthday={formatCalendarDate(selected.birthday)} id={selected.id} />
         <div>
-          <Button type="button" variant="outline" disabled={isSaving} onClick={onStartChanging}>
+          <Button type="button" variant="outline" className="text-base" onClick={onStartChanging}>
             Изменить выбор
           </Button>
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+function CrmDetails({ birthday, id }: { birthday: string; id: string }) {
+  return (
+    <dl className="flex flex-col gap-1 text-base">
+      <div className="flex flex-wrap gap-x-2">
+        <dt className="text-muted-foreground">Дата рождения:</dt>
+        <dd>{birthday}</dd>
+      </div>
+      <div className="flex flex-wrap gap-x-2">
+        <dt className="text-muted-foreground">Номер в основной базе:</dt>
+        <dd className="min-w-0 wrap-anywhere">{fieldText(id)}</dd>
+      </div>
+    </dl>
   )
 }

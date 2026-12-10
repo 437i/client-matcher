@@ -104,6 +104,25 @@
     }
 }
 
+.site-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+
+@media (min-width: 900px) {
+  .site-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+
+  .crm-candidate-list {
+    max-height: max(12rem, calc(100svh - 14rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 /*
  * Если в системе включено уменьшение анимации, переходы и анимации
  * (в том числе из примитивов shadcn/ui) сокращаются до минимума.
