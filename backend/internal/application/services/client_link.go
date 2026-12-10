@@ -43,6 +43,9 @@ func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID
 		if err != nil {
 			return link.ClientLink{}, err
 		}
+		if claims.RuleVersion != matcher.RuleVersion {
+			return link.ClientLink{}, ErrAssessmentStale
+		}
 	}
 	crm, err := s.readCRM(ctx, crmID)
 	if err != nil {
@@ -52,7 +55,7 @@ func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID
 	if err != nil {
 		return link.ClientLink{}, err
 	}
-	if token != nil && (claims.RuleVersion != matcher.RuleVersion || claims.Fingerprint != s.tokens.Fingerprint(crm, site)) {
+	if token != nil && claims.Fingerprint != s.tokens.Fingerprint(crm, site) {
 		return link.ClientLink{}, ErrAssessmentStale
 	}
 	crmOccupied, siteOccupied, err := s.linkRepo.LookupBySourceIDs(ctx, crmID, siteID)

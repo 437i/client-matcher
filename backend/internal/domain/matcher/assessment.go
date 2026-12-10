@@ -7,7 +7,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
-const RuleVersion = 2
+const RuleVersion = 3
 
 type Status string
 

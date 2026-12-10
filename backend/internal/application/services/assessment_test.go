@@ -237,6 +237,39 @@ func TestAssessmentInternalCRMTimeoutRemainsSourceUnavailable(t *testing.T) {
 		t.Fatalf("error %v, context error %v", err, ctx.Err())
 	}
 }
+func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ruleVersion int
+		want        error
+		calls       []string
+	}{
+		{name: "previous", ruleVersion: matcher.RuleVersion - 1, want: ErrAssessmentStale},
+		{name: "current", ruleVersion: matcher.RuleVersion, calls: []string{"crm", "site", "lookup", "create"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := setup()
+			ctx := t.Context()
+			token, err := s.tokens.Issue(ctx, ports.TokenClaims{
+				CRMID:        f.crm.ID,
+				SiteID:       f.site.ID,
+				Fingerprint:  s.tokens.Fingerprint(f.crm, f.site),
+				IssuedAt:     f.now,
+				ExpiresAt:    f.now.Add(ports.TokenTTL),
+				TokenVersion: ports.TokenVersion,
+				RuleVersion:  tc.ruleVersion,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.CreateLink(ctx, f.crm.ID, f.site.ID, &token, false, "")
+			if !errors.Is(err, tc.want) || !slices.Equal(f.calls, tc.calls) {
+				t.Fatalf("err=%v calls=%v, want %v %v", err, f.calls, tc.want, tc.calls)
+			}
+		})
+	}
+}
+
 func TestCreateRechecksAndAudits(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

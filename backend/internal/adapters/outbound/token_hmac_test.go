@@ -100,6 +100,33 @@ func TestAssessmentToken(t *testing.T) {
 	}
 }
 
+func TestAssessmentTokenFingerprintIncludesRawSiteFullName(t *testing.T) {
+	codec := NewHMACToken([32]byte{1}, &testClock{})
+	crm := client.CRMClient{ID: "crm"}
+	site := client.SiteClient{ID: 1, FullName: "Иван Иванов", ShortName: "Иван", LastName: "Иванов"}
+	snapshot := sourceBytes(crm, site)
+	fingerprint := codec.Fingerprint(crm, site)
+
+	for _, tc := range []struct {
+		name     string
+		fullName string
+	}{
+		{name: "whitespace only", fullName: " Иван  Иванов "},
+		{name: "different name", fullName: "Пётр Иванов"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := site
+			changed.FullName = tc.fullName
+			if bytes.Equal(snapshot, sourceBytes(crm, changed)) {
+				t.Error("changing only SITE FullName must change source bytes")
+			}
+			if fingerprint == codec.Fingerprint(crm, changed) {
+				t.Error("changing only SITE FullName must change fingerprint")
+			}
+		})
+	}
+}
+
 func TestPreviousCSVSnapshotTokenIsStale(t *testing.T) {
 	clock := &testClock{time.Unix(1000, 0).UTC()}
 	codec := NewHMACToken([32]byte{1}, clock)

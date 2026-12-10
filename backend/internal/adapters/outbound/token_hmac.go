@@ -63,6 +63,7 @@ func sourceBytes(crm client.CRMClient, site client.SiteClient) []byte {
 	field("site.last_name", site.LastName)
 	field("site.first_name", site.ShortName)
 	field("site.unstructured_name", site.UnstructuredName)
+	field("site.full_name", site.FullName)
 	date("site.birthday", site.Birthday)
 	return data
 }
