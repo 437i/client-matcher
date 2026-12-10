@@ -66,6 +66,24 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.ErrorResponse"];
                     };
                 };
+                /** @description invalid_source_client_data, crm_source_invalid_response или crm_search_failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description crm_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
                 /** @description Превышено время ожидания */
                 504: {
                     headers: {
@@ -85,6 +103,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/crm-clients/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ручной поиск в CRM
+         * @description Для mode=name передайте непустой после удаления внешних пробелов query. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description Поиск по имени | Поиск по ID */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handlers.ManualSearchByNameRequest"] | components["schemas"]["handlers.ManualSearchByIDRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.CRMClientResponse"][];
+                    };
+                };
+                /** @description invalid_body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description crm_client_not_found при достоверном отсутствии карточки */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_too_large для тела больше 16 КиБ */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_canceled */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description internal_error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description invalid_source_client_data, crm_source_invalid_response или crm_search_failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description crm_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/link-assessments": {
         parameters: {
             query?: never;
@@ -96,7 +230,7 @@ export interface paths {
         put?: never;
         /**
          * Оценить пару CRM и сайта
-         * @description Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки пусты, токен и срок действия равны null.
+         * @description Возвращает ready, requires_confirmation или blocked. Токен действует пять минут. При blocked проверки и конфликты пусты, карточки, токен и срок действия равны null.
          */
         post: {
             parameters: {
@@ -159,6 +293,15 @@ export interface paths {
                 };
                 /** @description Bad Gateway */
                 502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description site_source_unavailable или crm_source_unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -244,7 +387,7 @@ export interface paths {
         put?: never;
         /**
          * Создать связь CRM и сайта
-         * @description Повторно получает обе записи. Для ready достаточно двух ID. Для requires_confirmation передайте актуальный assessment_token, confirmed=true и причину длиной 1–1000 символов после обрезки пробелов. Не указывайте ФИО и даты рождения в причине.
+         * @description Повторно получает обе записи. Для ready и requires_confirmation передайте актуальный assessment_token. Для requires_confirmation также передайте confirmed=true. Комментарий необязателен и может содержать от 0 до 1000 символов после удаления пробелов по краям.
          */
         post: {
             parameters: {
@@ -269,7 +412,7 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.LinkResponse"];
                     };
                 };
-                /** @description invalid_body для отсутствующих полей или JSON-числа, invalid_id для некорректной строки ID */
+                /** @description invalid_body для некорректного тела, invalid_id для некорректного ID, assessment_token_required для отсутствующего, null или пустого токена */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -341,6 +484,15 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.ErrorResponse"];
                     };
                 };
+                /** @description site_source_unavailable или crm_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
                 /** @description Превышено время ожидания */
                 504: {
                     headers: {
@@ -367,7 +519,7 @@ export interface paths {
         };
         /**
          * Выгрузка связей в CSV
-         * @description Отдаёт файл CSV с колонками crm_id, site_id.
+         * @description Отдаёт text/csv; charset=utf-8. Первая строка содержит колонки в порядке site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday. ID канонические, даты в формате YYYY-MM-DD. При отсутствии имени или даты ячейка пуста. При достоверном отсутствии карточки её ID сохраняется, имя и дата пусты. Пустой список даёт только строку заголовков. При ошибке чтения возвращает JSON с code и message до начала выдачи файла.
          */
         get: {
             parameters: {
@@ -378,9 +530,13 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description crm_id,site_id */
+                /** @description site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday */
                 200: {
                     headers: {
+                        /** @description no-store */
+                        "Cache-Control"?: string;
+                        /** @description attachment с именем файла client_links_YYYYMMDD_HHMMSS.csv (UTC) */
+                        "Content-Disposition"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -398,6 +554,24 @@ export interface paths {
                 };
                 /** @description Внутренняя ошибка */
                 500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description invalid_source_client_data или crm_source_invalid_response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description site_source_unavailable или crm_source_unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -504,7 +678,124 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.ErrorResponse"];
                     };
                 };
+                /** @description site_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
                 /** @description Превышено время ожидания */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/site-clients/{id}/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Автоматический поиск кандидатов CRM по записи сайта
+         * @description Возвращает карточку SITE и до 50 кандидатов CRM. При completed массив может быть пуст. Если у SITE нет пригодного для поиска имени, возвращает not_performed, пустой массив и search_reason=no_searchable_name. В остальных успешных ответах search_reason отсутствует.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
+                     * @example 3586
+                     */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.SiteCandidateSearchResponse"];
+                    };
+                };
+                /** @description invalid_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description site_client_not_found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_canceled */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description internal_error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description invalid_source_client_data, crm_source_invalid_response или crm_search_failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description site_source_unavailable или crm_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description timeout */
                 504: {
                     headers: {
                         [name: string]: unknown;
@@ -582,10 +873,14 @@ export interface components {
         "handlers.AssessmentCheckResponse": {
             /** @enum {string} */
             code?: "exact" | "normalized_match" | "alias_match" | "probable_match" | "mismatch" | "missing";
-            crm_value?: string | null;
             /** @enum {string} */
             field?: "last_name" | "first_name" | "birthday";
-            site_value?: string | null;
+        };
+        "handlers.AssessmentConflictResponse": {
+            /** @enum {string} */
+            code?: "crm_title_uf_conflict" | "crm_title_uf_role_uncertain";
+            /** @enum {string} */
+            field?: "last_name" | "first_name" | "patronymic";
         };
         "handlers.AssessmentRequest": {
             crm_id: string;
@@ -596,26 +891,32 @@ export interface components {
             blocked_reasons?: string[];
             checks?: components["schemas"]["handlers.AssessmentCheckResponse"][];
             confirmation_required?: boolean;
+            crm_client?: components["schemas"]["handlers.CRMClientResponse"] | null;
+            crm_name_conflicts?: components["schemas"]["handlers.AssessmentConflictResponse"][];
             expires_at?: string | null;
+            site_client?: components["schemas"]["handlers.SiteClientResponse"] | null;
             /** @enum {string} */
             status?: "ready" | "requires_confirmation" | "blocked";
             token?: string | null;
         };
         "handlers.CRMClientResponse": {
-            /** @description YYYY-MM-DD */
-            birthday?: string | null;
-            clinic?: string;
-            first_name?: string;
+            /**
+             * Format: date
+             * @description YYYY-MM-DD
+             */
+            birthday: string | null;
+            bitrix_url?: string;
             full_name?: string;
             id?: string;
-            last_name?: string;
-            patronymic?: string;
         };
         "handlers.CreateRequest": {
-            assessment_token?: string | null;
+            /** @description Актуальный токен оценки для ready и requires_confirmation. */
+            assessment_token: string;
+            /** @description Для requires_confirmation передайте true. */
             confirmed?: boolean;
             crm_id: string;
-            reason?: string;
+            /** @description Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. Null равнозначен пустому комментарию. */
+            reason?: string | null;
             /** @description SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. */
             site_id: string;
         };
@@ -633,12 +934,32 @@ export interface components {
             id?: string;
             site_id?: string;
         };
+        "handlers.ManualSearchByIDRequest": {
+            id: string;
+            /** @enum {string} */
+            mode: "id";
+        };
+        "handlers.ManualSearchByNameRequest": {
+            /** @enum {string} */
+            mode: "name";
+            query: string;
+        };
+        "handlers.SiteCandidateSearchResponse": {
+            candidates?: components["schemas"]["handlers.CRMClientResponse"][];
+            /** @enum {string} */
+            search_reason?: "no_searchable_name";
+            /** @enum {string} */
+            search_status?: "completed" | "not_performed";
+            site_client?: components["schemas"]["handlers.SiteClientResponse"];
+        };
         "handlers.SiteClientResponse": {
-            /** @description YYYY-MM-DD */
-            birthday?: string | null;
+            /**
+             * Format: date
+             * @description YYYY-MM-DD
+             */
+            birthday: string | null;
+            full_name?: string;
             id?: string;
-            last_name?: string;
-            short_name?: string;
         };
     };
     responses: never;

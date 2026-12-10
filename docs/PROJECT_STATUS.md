@@ -2,6 +2,16 @@
 
 Дата обновления 2026-12-10. [Дорожная карта](roadmap.md)
 
+## SITE-first — frontend-пакет 24: генерация frontend-типов (4.8, закрыт)
+
+Задача 4.8 закрыта по фактическим свидетельствам (координатор проверил артефакт сам). Счётчик — 34/48. Перегенерирован только `frontend/src/api/schema.d.ts` штатным `npm run api:types` (openapi-typescript 7.13.0) из `backend/openapi/swagger.yaml`. Backend, OpenAPI, frontend-код, тесты, зависимости и OpenSpec-артефакты не менялись.
+
+**Воспроизводимость.** Два прогона подряд дают побайтово идентичный файл: SHA-256 `f92d12bdabb48ddb48f301e58723be1fa50fcde4d3c4899a803619ff78a0d07e` (совпал с независимым эталонным прогоном координатора в `/tmp`). Diff к прежнему файлу: `+340/−19`. `git diff --check` чист; изменён только `schema.d.ts`.
+
+**Состав сгенерированных типов (подтверждено по файлу).** Появились `POST /api/v1/crm-clients/search` (requestBody `oneOf` `ManualSearchByNameRequest | ManualSearchByIDRequest`, 200 = массив `CRMClientResponse`, статусы 400/404/413/499/500/502/503/504) и `GET /api/v1/site-clients/{id}/candidates` (200 = `SiteCandidateSearchResponse`). `CRMClientResponse` = `{id, full_name, birthday: string|null (format: date), bitrix_url}`, `SiteClientResponse` = `{id, full_name, birthday: string|null}`; legacy `clinic`, `short_name`, `last_name`, `first_name`, `patronymic`, `crm_value`, `site_value` в схемах отсутствуют (`last_name/first_name/patronymic` остаются только значениями enum `field`). `AssessmentResponse` содержит `crm_name_conflicts` и nullable `site_client`/`crm_client`; `AssessmentConflictResponse` enum-поля корректны; `CreateRequest.assessment_token` обязателен, `reason?: string|null`. `export.csv` описан как `text/csv` со `string`.
+
+**Ожидаемый временный drift.** `tsc -b` падает ровно на старом коде, который адаптируется в 4.1–4.7: `App.tsx:232-233` (`short_name`/`last_name`), `LinkReviewStep.tsx:231` (`crm_value`/`site_value`), `workflow.ts:257` (нет `assessment_token` в `saveRequest`). Это не дефект 4.8; ошибки закрываются соответствующими frontend-пакетами, backend/OpenAPI ради зелёного typecheck не менялись. Следующий пакет — 4.1 (SITE-first каркас).
+
 ## SITE-first — backend-пакет 23: Backend Code Review (3.13, закрыт)
 
 Задача 3.13 закрыта по трём независимым read-only проходам GLM 5.4 (согласовано владельцем). Счётчик — 33/48. Проверялся накопительный diff change `9dda1a4..HEAD` (база = tip upstream). Подтверждённых Critical/High/Medium дефектов в scope не осталось; вердикт каждого прохода — READY WITH NOTES.
