@@ -6,7 +6,7 @@
 
 Задача 3.8 «Backend Verify» закрыта по фактическим результатам прогона (координатор выполнил проверки сам; 3.13 Code Review — отдельный следующий gate). Счётчик — 32/48.
 
-Проверки из `backend/`: `go test ./... -count=1` PASS (все пакеты `ok`); `go test -race ./... -count=1` PASS (warning/data race нет); `go vet ./...` 0; `go build ./...` 0; `gofmt -l .` пусто; из корня `git diff --check` чисто; рабочее дерево чистое. Production/PostgreSQL/PgBouncer integration с реальными источниками по-прежнему не запускались (нужны env-флаги), зафиксировано как непроверенное. Следующий пакет — 3.13 (Backend Code Review).
+Проверки из `backend/`: `go test ./... -count=1` PASS (все пакеты `ok`); `go test -race ./... -count=1` PASS (warning/data race нет); `go vet ./...` 0; `go build ./...` 0; `gofmt -l .` пусто; из корня `git diff --check` чисто; рабочее дерево чистое. Production/PostgreSQL/PgBouncer integration с реальными источниками по-прежнему не запускались (нужны env-флаги), зафиксировано как непроверенное. Следующий пакет — 3.13 (Backend Code Review): владелец согласовал разбиение на 3 независимых read-only прохода — (1) domain/matcher + application/services, (2) inbound/http + OpenAPI + генератор, (3) outbound-адаптеры + cmd + platform + миграция; задания и команды diff — в `docs/HANDOFF.md`.
 
 ## SITE-first — backend-пакет 21: OpenAPI parity (3.29, закрыт)
 
