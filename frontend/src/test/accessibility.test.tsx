@@ -1,11 +1,11 @@
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
 
 import {
   assessmentPath, baseRoutes, blockedAssessment, confirmationAssessment, failedAssessment,
-  installFetchMock, lookupSiteRecord, readyAssessment, renderApp, selectFirstCandidate,
+  installFetchMock, jsonResponse, lookupSiteRecord, readyAssessment, renderApp, savedLinkA, selectFirstCandidate,
 } from '@/test/utils'
 
 /** jsdom не позволяет axe проверить контраст, размеры и визуальный фокус. */
@@ -19,6 +19,30 @@ async function expectNoSeriousViolations(container: HTMLElement) {
 }
 
 describe('доступность рабочего экрана', () => {
+  it('таблица связей и скачивание файла доступны и не содержат серьёзных нарушений', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse([savedLinkA]) },
+    ]))
+    const { container } = renderApp()
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    const table = within(region).getByRole('table', {
+      name: 'Сохранённые связи между клиентами основной базы и записями сайта',
+    })
+    expect(table.querySelector('caption')).toHaveTextContent(
+      'Сохранённые связи между клиентами основной базы и записями сайта',
+    )
+    for (const header of within(table).getAllByRole('columnheader')) {
+      expect(header).toHaveAttribute('scope', 'col')
+    }
+    expect(table).toHaveClass('text-base')
+    const download = screen.getByRole('link', { name: 'Скачать CSV' })
+    expect(download).toHaveAttribute('href', '/api/v1/links/export.csv')
+    expect(download).toHaveAttribute('download')
+    expect(download).toHaveClass('min-h-11', 'min-w-11', 'text-base')
+    await expectNoSeriousViolations(container)
+  })
+
   it('начальное состояние не содержит серьёзных нарушений', async () => {
     installFetchMock(baseRoutes())
     const { container } = renderApp()

@@ -36,26 +36,26 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
         <div className="flex flex-col gap-1">
           <h2 className="text-lg font-semibold text-foreground">Сохранённые связи</h2>
           {links && links.length > 0 ? null : (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-base text-muted-foreground">
               Здесь появятся сохранённые связи. После первого сохранения они будут видны в этом списке.
             </p>
           )}
         </div>
 
         {isLoading ? (
-          <p aria-live="polite" className="text-sm text-muted-foreground">
+          <p aria-live="polite" className="text-base text-muted-foreground">
             Загружаем список связей…
           </p>
         ) : null}
 
         {errorMessage ? (
-          <Alert variant="destructive" className="border-destructive">
-            <AlertDescription>{errorMessage}</AlertDescription>
+          <Alert variant="destructive" className="border-destructive text-base">
+            <AlertDescription className="text-base">{errorMessage}</AlertDescription>
           </Alert>
         ) : null}
 
         {isEmpty ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-base text-muted-foreground">
             Пока ни одной связи нет. Когда вы сохраните первую, она появится в этом списке.
           </p>
         ) : null}
@@ -63,12 +63,13 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
         {links && links.length > 0 ? (
           <>
             <Table
+              className="text-base"
               containerProps={{
                 role: 'region',
                 'aria-label': 'Сохранённые связи',
                 tabIndex: 0,
                 className:
-                  'rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                  'rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
               }}
             >
               <TableCaption className="sr-only">
@@ -97,7 +98,7 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-3">
             {canExport ? (
-              <Button asChild variant="outline">
+              <Button asChild variant="outline" className="min-h-11 min-w-11 text-base">
                 <a href={exportCsvUrl} download>
                   Скачать CSV
                 </a>
@@ -105,23 +106,23 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
             ) : (
               // Пока список не загружен, показываем настоящую отключённую
               // кнопку: ссылка <a> не умеет быть отключённой.
-              <Button type="button" variant="outline" disabled>
+              <Button type="button" variant="outline" className="min-h-11 min-w-11 text-base" disabled>
                 Скачать CSV
               </Button>
             )}
             {!canExport ? (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-base text-muted-foreground">
                 Сначала дождитесь, пока загрузится список связей, — без него файл выгрузить нельзя.
               </p>
             ) : null}
           </div>
-          <p className="text-sm text-muted-foreground">
-            В файле будут пары номеров: номер в основной базе и номер записи на сайте. Если файл не
-            скачался, попробуйте ещё раз.
+          <p className="text-base text-muted-foreground">
+            В файле будут номера, имена и даты рождения обеих записей — из основной базы и с сайта.
+            Если данных нет, ячейка останется пустой. Если файл не скачался, попробуйте ещё раз.
           </p>
           {errorMessage ? (
             <div>
-              <Button type="button" variant="outline" onClick={onRetry}>
+              <Button type="button" variant="outline" className="min-h-11 min-w-11 text-base" onClick={onRetry}>
                 Повторить
               </Button>
             </div>

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  baseRoutes, crmClientA, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp,
+  baseRoutes, crmClientA, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp, savedLinkA,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
 
@@ -238,6 +238,20 @@ describe('SITE-first', () => {
 })
 
 describe('сохранённые связи и выгрузка', () => {
+  it('показывает загрузку списка и запрещает скачивание до её завершения', async () => {
+    const pending = deferred<Response>()
+    installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => pending.promise },
+    ]))
+    renderApp()
+    expect(screen.getByText('Загружаем список связей…')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Скачать CSV' })).toBeDisabled()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    pending.resolve(jsonResponse([]))
+    expect(await screen.findByRole('link', { name: 'Скачать CSV' })).toHaveAttribute('download')
+    expect(screen.queryByText('Загружаем список связей…')).not.toBeInTheDocument()
+  })
+
   it('показывает пустое состояние списка', async () => {
     installFetchMock(baseRoutes())
     renderApp()
@@ -257,12 +271,7 @@ describe('сохранённые связи и выгрузка', () => {
           path: '/api/v1/links',
           handler: () =>
             jsonResponse([
-              {
-                id: '6f1b7f0e-1b1f-4a1e-9f2a-2f3b4c5d6e7f',
-                crm_id: '1352',
-                site_id: '3586',
-                created_at: '2026-11-12T16:50:46Z',
-              },
+              savedLinkA,
             ]),
         },
       ]),
@@ -285,12 +294,7 @@ describe('сохранённые связи и выгрузка', () => {
           path: '/api/v1/links',
           handler: () =>
             jsonResponse([
-              {
-                id: '6f1b7f0e-1b1f-4a1e-9f2a-2f3b4c5d6e7f',
-                crm_id: '1352',
-                site_id: '3586',
-                created_at: '2026-11-12T16:50:46Z',
-              },
+              savedLinkA,
             ]),
         },
       ]),
@@ -311,12 +315,7 @@ describe('сохранённые связи и выгрузка', () => {
           path: '/api/v1/links',
           handler: () =>
             jsonResponse([
-              {
-                id: '6f1b7f0e-1b1f-4a1e-9f2a-2f3b4c5d6e7f',
-                crm_id: '1352',
-                site_id: '3586',
-                created_at: '2026-11-12T16:50:46Z',
-              },
+              savedLinkA,
             ]),
         },
       ]),
@@ -328,12 +327,18 @@ describe('сохранённые связи и выгрузка', () => {
     expect(within(region).getByRole('table')).toBeInTheDocument()
   })
 
-  it('даёт ссылку на выгрузку CSV', async () => {
-    installFetchMock(baseRoutes())
+  it('скачивает файл обычной ссылкой без fetch', async () => {
+    const { calls } = installFetchMock(baseRoutes())
     renderApp()
 
     const link = await screen.findByRole('link', { name: 'Скачать CSV' })
     expect(link).toHaveAttribute('href', '/api/v1/links/export.csv')
+    expect(link).toHaveAttribute('download')
+    expect(screen.getByText(/В файле будут номера, имена и даты рождения обеих записей/)).toHaveTextContent(
+      'Если данных нет, ячейка останется пустой.',
+    )
+    await userEvent.setup().click(link)
+    expect(calls.filter(call => call.pathname === '/api/v1/links/export.csv')).toEqual([])
   })
 
   it('отдельно объясняет ошибку списка и недоступность выгрузки', async () => {

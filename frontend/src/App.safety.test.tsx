@@ -6,7 +6,7 @@ import {
   assessmentPath, baseRoutes, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
   deferred, failedAssessment, installFetchMock, lookupSiteRecord, manualSearchPath, readyAssessment, renderApp,
   selectFirstCandidate, siteCandidatesResponse, siteCandidatesPath, siteClientB, siteClientD,
-  jsonResponse, type FetchCall, type Route,
+  jsonResponse, savedLinkA, type FetchCall, type Route,
 } from '@/test/utils'
 import * as workflow from '@/lib/workflow'
 
@@ -634,7 +634,7 @@ const confirmationHeading = 'Требуется подтверждение'
 const failedSaveMessage = 'Что-то пошло не так. Попробуйте чуть позже или сообщите администратору.'
 const expiredNotice = 'Срок проверки истёк. Проверяем пару ещё раз.'
 const previousFailure = 'Не удалось сохранить ранее отправленную пару'
-const savedLink = { ...originalPair, id: 'saved-link', created_at: '2026-11-12T16:50:46Z' }
+const savedLink = savedLinkA
 const success = () => jsonResponse(savedLink, 201)
 const saveButton = () => screen.getByRole('button', { name: saveName })
 const siteInput = () => screen.getByRole('textbox', { name: 'Номер записи на сайте' })
@@ -688,7 +688,11 @@ describe('явное сохранение пары', () => {
     expect(screen.queryByText(/Связь сохранена/)).not.toBeInTheDocument()
   })
 
-  it('показывает подтверждение до фонового обновления списка', async () => {
+  it.each([
+    ['та же связь', savedLinkA],
+    ['совпадает номер связи', { ...savedLinkA, crm_id: '9999', site_id: '9998' }],
+    ['совпадает пара', { ...savedLinkA, id: 'another-link' }],
+  ])('показывает строку и подтверждение до фонового GET и убирает дубли: %s', async (_, serverLink) => {
     const refresh = deferred<Response>()
     let saved = false
     const { user, calls } = await setupSave([
@@ -698,11 +702,54 @@ describe('явное сохранение пары', () => {
     await screen.findByRole('link', { name: 'Скачать CSV' })
     await user.click(saveButton())
     await expectStartAfterSave()
+    const immediateTable = within(screen.getByRole('table'))
+    expect(immediateTable.getByText(crmClientA.id)).toBeVisible()
+    expect(immediateTable.getByText(siteClientB.id)).toBeVisible()
+    expect(immediateTable.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Скачать CSV' })).toBeDisabled()
     expect(calls.filter(({ method, pathname }) => method === 'GET' && pathname === linksPath)).toHaveLength(2)
-    refresh.resolve(jsonResponse([savedLink]))
-    const table = within(await screen.findByRole('table'))
+    await act(async () => {
+      refresh.resolve(jsonResponse([serverLink]))
+      await refresh.promise
+    })
+    await screen.findByRole('link', { name: 'Скачать CSV' })
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText(serverLink.crm_id)).toBeVisible()
+    expect(table.getByText(serverLink.site_id)).toBeVisible()
+    expect(table.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByText(/Связь сохранена/)).toBeVisible()
+  })
+
+  it.each([500, 200])('сохраняет строку при фоновом GET %i без новой связи, при ошибке — и после повтора', async (status) => {
+    const refresh = deferred<Response>()
+    let saved = false
+    let retried = false
+    const { user } = await setupSave([
+      saveRoute(() => { saved = true; return success() }),
+      { method: 'GET', path: linksPath, handler: () => saved && !retried ? refresh.promise : jsonResponse([]) },
+    ])
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(within(screen.getByRole('table')).getByText(siteClientB.id)).toBeVisible()
+    await act(async () => {
+      refresh.resolve(status === 500 ? failedAssessment() : jsonResponse([]))
+      await refresh.promise
+    })
+    if (status === 500) {
+      await screen.findByText('Не удалось получить список сохранённых связей. Попробуйте ещё раз.')
+      expect(screen.getByRole('button', { name: 'Скачать CSV' })).toBeDisabled()
+      expect(within(screen.getByRole('table')).getByText(siteClientB.id)).toBeVisible()
+      retried = true
+      await user.click(screen.getByRole('button', { name: 'Повторить' }))
+      await screen.findByRole('link', { name: 'Скачать CSV' })
+      expect(screen.queryByText('Не удалось получить список сохранённых связей. Попробуйте ещё раз.')).not.toBeInTheDocument()
+    } else {
+      await screen.findByRole('link', { name: 'Скачать CSV' })
+    }
+    const table = within(screen.getByRole('table'))
     expect(table.getByText(crmClientA.id)).toBeVisible()
     expect(table.getByText(siteClientB.id)).toBeVisible()
+    expect(table.getAllByRole('row')).toHaveLength(2)
     expect(screen.getByText(/Связь сохранена/)).toBeVisible()
   })
 
@@ -1005,10 +1052,9 @@ describe('срок оценки и повторная проверка пары'
 describe('поздний ответ сохранения', () => {
   it.each([201, 500, 409])('ответ %i относится к прежней паре после смены версии', async (status) => {
     const pending = deferred<Response>()
-    let saved = false
     const { user, calls } = await setupSave([
       saveRoute(() => pending.promise),
-      { method: 'GET', path: linksPath, handler: () => jsonResponse(saved ? [savedLink] : []) },
+      { method: 'GET', path: linksPath, handler: () => jsonResponse([]) },
     ])
     await user.click(saveButton())
     await screen.findByRole('button', { name: 'Сохраняем связь…' })
@@ -1024,7 +1070,7 @@ describe('поздний ответ сохранения', () => {
       return reduce(state, action)
     })
     try {
-      saved = status === 201
+      const saved = status === 201
       pending.resolve(saved ? success() : jsonResponse({ code: status === 409 ? 'assessment_expired' : 'internal_error' }, status))
       await waitFor(() => expect(siteInput()).toHaveValue(siteClientD.id))
       expect(screen.queryByText(/Связь сохранена/)).not.toBeInTheDocument()
@@ -1033,6 +1079,7 @@ describe('поздний ответ сохранения', () => {
         const table = within(await screen.findByRole('table'))
         expect(table.getByText(crmClientA.id)).toBeVisible()
         expect(table.getByText(siteClientB.id)).toBeVisible()
+        expect(table.getAllByRole('row')).toHaveLength(2)
         expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
       } else {
         const alert = (await screen.findByText(previousFailure)).closest('[role="alert"]') as HTMLElement

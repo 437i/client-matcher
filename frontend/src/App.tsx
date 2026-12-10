@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 
 import { useCreateLink, useLinkAssessment, useLinks, useManualCrmSearch, useSiteCandidates, useSiteClientLookup } from '@/api/client'
+import type { Link } from '@/api/client'
 import { ApiError, expiredAssessmentNotice, messageForCandidateSearchError, messageForError, noticeForReassessment } from '@/api/errors'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -29,6 +30,18 @@ export default function App() {
   const search = useSiteCandidates()
   const lookup = useSiteClientLookup()
   const links = useLinks()
+  const [recentLinks, setRecentLinks] = useState<Link[]>([])
+  // Сохраняем ответы 201 на время страницы: даже следующий успешный GET
+  // может ещё не содержать новую связь из-за задержки чтения.
+  const savedLinks = links.data === undefined && recentLinks.length === 0
+    ? undefined
+    : [...(links.data ?? []), ...recentLinks].reduce<Link[]>((result, link) => {
+      if (!result.some((existing) => (link.id && existing.id === link.id)
+        || (existing.crm_id === link.crm_id && existing.site_id === link.site_id))) {
+        result.push(link)
+      }
+      return result
+    }, [])
   const { mutateAsync: searchManually } = useManualCrmSearch()
   const { mutateAsync: assessPair } = useLinkAssessment()
   const { mutateAsync: createLink, isPending: isSaving } = useCreateLink()
@@ -210,7 +223,8 @@ export default function App() {
     savingRef.current = true
     dispatch({ type: 'link-save-started' })
     try {
-      await createLink(body)
+      const link = await createLink(body)
+      setRecentLinks((current) => [...current, link])
       dispatch({ type: 'link-saved', version, ...pair })
     } catch (error) {
       const notice = noticeForReassessment(error)
@@ -303,7 +317,7 @@ export default function App() {
         />
 
         <SavedLinksSection
-          links={links.data}
+          links={savedLinks}
           isLoading={links.isFetching}
           errorMessage={
             links.isError

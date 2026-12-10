@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
 import App from '@/App'
-import { setFetchImplementation, type Assessment, type ManualSearchRequest, type SiteCandidateSearch } from '@/api/client'
+import { setFetchImplementation, type Assessment, type CreateLinkRequest, type Link, type ManualSearchRequest, type SiteCandidateSearch } from '@/api/client'
 
 export type FetchCall = {
   method: string
@@ -113,6 +113,13 @@ export const siteClientD = {
   last_name: 'Иванова',
   birthday: '1990-01-02',
 }
+
+export const savedLinkA = {
+  id: '6f1b7f0e-1b1f-4a1e-9f2a-2f3b4c5d6e7f',
+  crm_id: crmClientA.id,
+  site_id: siteClientB.id,
+  created_at: '2026-11-12T16:50:46Z',
+} satisfies Link
 
 export function siteCandidatesPath(siteId: string): string {
   return '/api/v1/site-clients/' + siteId + '/candidates'
@@ -236,14 +243,13 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
     {
       method: 'POST',
       path: '/api/v1/links',
-      handler: () =>
+      handler: ({ body }) =>
         jsonResponse(
           {
-            id: '6f1b7f0e-1b1f-4a1e-9f2a-2f3b4c5d6e7f',
-            crm_id: '1352',
-            site_id: '3586',
-            created_at: '2026-11-12T16:50:46Z',
-          },
+            ...savedLinkA,
+            crm_id: (body as CreateLinkRequest).crm_id,
+            site_id: (body as CreateLinkRequest).site_id,
+          } satisfies Link,
           201,
         ),
     },

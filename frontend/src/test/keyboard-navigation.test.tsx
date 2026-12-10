@@ -2,9 +2,35 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { baseRoutes, crmClientA, installFetchMock, renderApp } from '@/test/utils'
+import { baseRoutes, crmClientA, installFetchMock, jsonResponse, renderApp, savedLinkA } from '@/test/utils'
 
 describe('SITE-first с клавиатуры', () => {
+  it('даёт перейти по Tab к таблице связей и скачиванию файла', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse([savedLinkA]) },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    expect(within(region).getByRole('table', {
+      name: 'Сохранённые связи между клиентами основной базы и записями сайта',
+    })).toBeVisible()
+    await user.tab()
+    expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'загрузить запись' })).toHaveFocus()
+    await user.tab()
+    expect(region).toHaveFocus()
+    expect(region).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-ring')
+    await user.tab()
+    const download = screen.getByRole('link', { name: 'Скачать CSV' })
+    expect(download).toHaveFocus()
+    expect(download).toHaveAttribute('download')
+    await user.tab({ shift: true })
+    expect(region).toHaveFocus()
+  })
+
   it('загружает запись, даёт доступ к ссылке и возвращает фокус к выдаче после сброса', async () => {
     const user = userEvent.setup()
     installFetchMock(baseRoutes())
