@@ -9,6 +9,7 @@ export type SelectedCrmClient = {
 
 export type SiteRecord = {
   id: string
+  fullName?: string | undefined
   shortName?: string | undefined
   lastName?: string | undefined
   birthday?: string | null | undefined
@@ -279,9 +280,16 @@ export function siteRecordMatches(siteId: string, recordId: string): boolean {
 }
 
 export function currentSiteRecord(state: WorkflowState): SiteRecord | undefined {
-  return state.site.status === 'loaded' && state.site.requestedId === state.siteIdInput.trim()
-    ? state.site.record
-    : undefined
+  const { status, requestedId, result, record } = state.site
+  if (status !== 'loaded' || !requestedId || requestedId !== state.siteIdInput.trim()) {
+    return undefined
+  }
+  const siteClient = result?.site_client
+  if (!siteClient) return record
+
+  if (!siteClient.id || !siteRecordMatches(requestedId, siteClient.id)) return undefined
+
+  return { id: siteClient.id, fullName: siteClient.full_name, birthday: siteClient.birthday }
 }
 
 export function isPairCurrent(state: WorkflowState): boolean {

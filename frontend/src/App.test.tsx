@@ -95,6 +95,7 @@ describe('SITE-first', () => {
     expect(list).not.toBeInTheDocument()
     expect(screen.getByText(crmClientA.full_name)).toHaveFocus()
 
+    await screen.findByRole('heading', { name: 'Связь можно сохранить' })
     await user.click(screen.getByRole('button', { name: 'Изменить выбор' }))
     const restored = screen.getByRole('region', { name: 'Найденные клиенты' })
     const [restoredFirst, restoredSecond] = within(restored).getAllByRole('listitem')
@@ -102,8 +103,10 @@ describe('SITE-first', () => {
     expect(within(restoredSecond!).getByText('1352')).toBeVisible()
     expect(restored).toHaveFocus()
     expect(calls.filter(call => call.pathname === path)).toHaveLength(1)
-    expect(calls.filter(call => call.pathname === '/api/v1/link-assessments' ||
-      (call.method === 'POST' && call.pathname === '/api/v1/links'))).toEqual([])
+    expect(calls.filter(call => call.pathname === '/api/v1/link-assessments')).toEqual([
+      expect.objectContaining({ method: 'POST', body: { crm_id: '1352', site_id: '3586' } }),
+    ])
+    expect(calls.filter(call => call.method === 'POST' && call.pathname === '/api/v1/links')).toEqual([])
   })
 
   it('показывает кандидата без номера и не даёт его выбрать', async () => {

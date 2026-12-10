@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
 import App from '@/App'
-import { setFetchImplementation, type SiteCandidateSearch } from '@/api/client'
+import { setFetchImplementation, type Assessment, type SiteCandidateSearch } from '@/api/client'
 
 export type FetchCall = {
   method: string
@@ -17,7 +17,7 @@ export type FetchCall = {
 export type Route = {
   method: string
   path: string
-  handler: () => Response | Promise<Response>
+  handler: (call: FetchCall) => Response | Promise<Response>
 }
 
 /** Ответ с JSON-телом. */
@@ -44,13 +44,14 @@ export function installFetchMock(routes: Route[]) {
     const rawBody = init?.body ?? (request ? await request.clone().text() : undefined)
     const body = typeof rawBody === 'string' && rawBody ? JSON.parse(rawBody) : undefined
 
-    calls.push({ method, url: rawUrl, pathname, body })
+    const call = { method, url: rawUrl, pathname, body }
+    calls.push(call)
 
     const route = routes.find((item) => item.method === method && item.path === pathname)
     if (!route) {
       throw new TypeError(`Необработанный запрос: ${method} ${pathname}`)
     }
-    return route.handler()
+    return route.handler(call)
   })
 
   setFetchImplementation(fetchMock)
@@ -126,6 +127,51 @@ export function siteCandidatesResponse(overrides: Partial<SiteCandidateSearch> =
   } satisfies SiteCandidateSearch)
 }
 
+export const assessmentPath = '/api/v1/link-assessments'
+
+export function readyAssessment(overrides: Partial<Assessment> = {}): Response {
+  return jsonResponse({
+    status: 'ready',
+    confirmation_required: false,
+    checks: [
+      { field: 'first_name', code: 'exact' },
+      { field: 'last_name', code: 'normalized_match' },
+      { field: 'birthday', code: 'exact' },
+    ],
+    site_client: siteClientB,
+    crm_client: crmClientA,
+    ...overrides,
+  } satisfies Assessment)
+}
+
+export function confirmationAssessment(): Response {
+  return readyAssessment({
+    status: 'requires_confirmation',
+    confirmation_required: true,
+    checks: [
+      { field: 'first_name', code: 'alias_match' },
+      { field: 'last_name', code: 'mismatch' },
+      { field: 'birthday', code: 'missing' },
+    ],
+    crm_name_conflicts: [
+      { field: 'first_name', code: 'crm_title_uf_conflict' },
+      { field: 'patronymic', code: 'crm_title_uf_role_uncertain' },
+    ],
+  })
+}
+
+export function blockedAssessment(reasons = ['site_already_linked']): Response {
+  return jsonResponse({
+    status: 'blocked', blocked_reasons: reasons,
+    checks: [], crm_name_conflicts: [], confirmation_required: false,
+    crm_client: null, site_client: null, token: null, expires_at: null,
+  } satisfies Assessment)
+}
+
+export function failedAssessment(): Response {
+  return jsonResponse({ code: 'internal_error' }, 500)
+}
+
 /**
  * Базовые маршруты для сценария. Переопределение из теста заменяет базовый
  * маршрут с тем же путём.
@@ -164,8 +210,14 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
     },
     {
       method: 'POST',
-      path: '/api/v1/link-assessments',
-      handler: () => jsonResponse({ status: 'ready' }),
+      path: assessmentPath,
+      handler: ({ body }) => {
+        const pair = body as { crm_id: string; site_id: string }
+        return readyAssessment({
+          crm_client: [crmClientA, crmClientC].find(({ id }) => id === pair.crm_id) ?? null,
+          site_client: [siteClientB, siteClientD].find(({ id }) => id === pair.site_id) ?? null,
+        })
+      },
     },
     {
       method: 'POST',
@@ -229,7 +281,7 @@ export async function searchForCrm(
 }
 
 export async function selectFirstCandidate(user: ReturnType<typeof userEvent.setup>) {
-  const buttons = await screen.findAllByRole('button', { name: 'Выбрать этого клиента' })
+  const buttons = await screen.findAllByRole('button', { name: /^выбрать:/ })
   await user.click(buttons[0] as HTMLElement)
 }
 

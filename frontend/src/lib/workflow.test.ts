@@ -30,10 +30,10 @@ function stateWithLoadedPair(): WorkflowState {
   return withReadyAssessment(state)
 }
 
-function withReadyAssessment(state: WorkflowState): WorkflowState {
+function withReadyAssessment(state: WorkflowState, token: string | null = null): WorkflowState {
   return workflowReducer(state, {
     type: 'assessment-finished', version: state.version,
-    assessment: { status: 'ready', result: { status: 'ready' } },
+    assessment: { status: 'ready', result: { status: 'ready', token } },
   })
 }
 
@@ -45,7 +45,10 @@ describe('актуальность пары', () => {
   it('пара актуальна, когда клиент и запись найдены и совпадают', () => {
     const state = stateWithLoadedPair()
     expect(isPairCurrent(state)).toBe(true)
-    expect(canSave(state)).toBe(true)
+    expect(saveRequest(state, 0)).toBeUndefined()
+    expect(saveRequest(withReadyAssessment({ ...state, assessment: undefined }, 'token'), 0)).toEqual({
+      crm_id: clientA.id, site_id: siteRecord.id, assessment_token: 'token',
+    })
   })
 
   it('сохраняет карточку сайта и сбрасывает оценку при смене клиента', () => {
@@ -85,7 +88,8 @@ describe('актуальность пары', () => {
     const state = workflowReducer(stateWithLoadedPair(), { type: 'change-site-id', value: ' 3586 ' })
 
     expect(isPairCurrent(state)).toBe(true)
-    expect(canSave(state)).toBe(true)
+    expect(state.assessment?.status).toBe('ready')
+    expect(saveRequest(state, 0)).toBeUndefined()
   })
 
   it('запись без номера не позволяет сохранить связь', () => {
@@ -271,7 +275,10 @@ describe('повторное сохранение той же пары', () => {
     })
 
     state = workflowReducer(state, { type: 'select-crm', client: clientC })
-    expect(canSave(withReadyAssessment(state))).toBe(true)
+    expect(saveRequest(withReadyAssessment(state), 0)).toBeUndefined()
+    expect(saveRequest(withReadyAssessment(state, 'token'), 0)).toEqual({
+      crm_id: clientC.id, site_id: '3587', assessment_token: 'token',
+    })
   })
 })
 
@@ -298,5 +305,56 @@ describe('токен и причина подтверждения', () => {
   it('сверяет канонический номер сайта без потери точности int64', () => {
     expect(siteRecordMatches('+009223372036854775806', '9223372036854775806')).toBe(true)
     expect(siteRecordMatches('9223372036854775806', '9223372036854775807')).toBe(false)
+  })
+})
+
+const siteClient = { id: '3586', full_name: 'Ваня Иванов', birthday: '1982-04-15' }
+const siteFirstPair: WorkflowState = {
+  ...initialWorkflowState,
+  selected: clientA,
+  siteIdInput: ' +003586 ',
+  site: {
+    status: 'loaded', requestedId: '+003586',
+    result: { site_client: siteClient, candidates: [], search_status: 'completed' },
+  },
+}
+
+describe('актуальность пары SITE-first', () => {
+  it('использует SITE из актуального результата поиска кандидатов', () => {
+    expect(currentSiteRecord(siteFirstPair)).toEqual({
+      id: siteClient.id, fullName: siteClient.full_name, birthday: siteClient.birthday,
+    })
+    expect(isPairCurrent(siteFirstPair)).toBe(true)
+    expect(isPairCurrent({ ...siteFirstPair, selected: undefined })).toBe(false)
+  })
+
+  it('отбрасывает SITE с неподходящим номером или неактуальным запросом', () => {
+    const state: WorkflowState = {
+      ...siteFirstPair,
+      site: { ...siteFirstPair.site, record: siteRecord, result: {
+        site_client: { ...siteClient, id: '3587' },
+      } },
+    }
+    expect(currentSiteRecord(state)).toBeUndefined()
+    expect(isPairCurrent(state)).toBe(false)
+    expect(currentSiteRecord({ ...siteFirstPair, siteIdInput: '3587' })).toBeUndefined()
+    expect(currentSiteRecord({ ...siteFirstPair, site: { ...siteFirstPair.site, status: 'loading' } })).toBeUndefined()
+  })
+
+  it('сбрасывает оценку при смене CRM, SITE и повторной загрузке SITE', () => {
+    const previous = withReadyAssessment(siteFirstPair)
+    const changedCrm = workflowReducer(previous, { type: 'select-crm', client: clientC })
+    expect(isPairCurrent(changedCrm)).toBe(true)
+    const changedSite = workflowReducer(previous, { type: 'change-site-id', value: '3587' })
+    const reloadedSite = workflowReducer(previous, { type: 'site-lookup-started', requestId: 2 })
+    for (const state of [changedSite, reloadedSite]) {
+      expect(state.selected).toBeUndefined()
+      expect(currentSiteRecord(state)).toBeUndefined()
+      expect(isPairCurrent(state)).toBe(false)
+    }
+    for (const state of [changedCrm, changedSite, reloadedSite]) {
+      expect(state.assessment).toBeUndefined()
+      expect(state.version).toBe(previous.version + 1)
+    }
   })
 })

@@ -1,11 +1,12 @@
-import { useReducer, useRef } from 'react'
+import { useEffect, useReducer, useRef } from 'react'
 
-import { useLinks, useSiteCandidates, useSiteClientLookup } from '@/api/client'
+import { useLinkAssessment, useLinks, useSiteCandidates, useSiteClientLookup } from '@/api/client'
 import { ApiError, messageForCandidateSearchError, messageForError } from '@/api/errors'
 import { CrmCandidates } from '@/features/crm-search/CrmCandidates'
+import { LinkReviewStep } from '@/features/link-review/LinkReviewStep'
 import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
-import { initialWorkflowState, workflowReducer } from '@/lib/workflow'
+import { currentSiteRecord, initialWorkflowState, workflowReducer } from '@/lib/workflow'
 
 export default function App() {
   const [state, dispatch] = useReducer(workflowReducer, initialWorkflowState)
@@ -15,6 +16,41 @@ export default function App() {
   const search = useSiteCandidates()
   const lookup = useSiteClientLookup()
   const links = useLinks()
+  const { mutateAsync: assessPair } = useLinkAssessment()
+  const requestedAssessmentVersion = useRef<number | undefined>(undefined)
+  const { assessment, selected, site, version } = state
+  const crmId = state.choosingCrm ? undefined : selected?.id.trim()
+  const siteId = currentSiteRecord(state)?.id
+
+  useEffect(() => {
+    if (!crmId || !siteId || requestedAssessmentVersion.current === version) return
+    requestedAssessmentVersion.current = version
+
+    void assessPair({ crm_id: crmId, site_id: siteId })
+      .then((result) => {
+        if (result.status !== 'ready' && result.status !== 'requires_confirmation' && result.status !== 'blocked') {
+          throw new Error('Unexpected assessment status')
+        }
+        dispatch({ type: 'assessment-finished', version, assessment: { status: result.status, result } })
+      })
+      .catch(() => dispatch({
+        type: 'assessment-finished', version,
+        assessment: { status: 'failed', message: 'Не удалось проверить пару. Попробуйте ещё раз.' },
+      }))
+  }, [assessPair, crmId, siteId, version])
+
+  const result = assessment?.status === 'failed' ? undefined : assessment?.result
+  const crmSnapshot = result?.crm_client
+  const siteSnapshot = result?.site_client
+  const displayedSite = site.result && siteSnapshot
+    ? { ...site, result: { ...site.result, site_client: siteSnapshot } }
+    : site
+  const displayedCrm = selected && crmSnapshot
+    ? { id: crmSnapshot.id ?? selected.id, fullName: crmSnapshot.full_name, birthday: crmSnapshot.birthday }
+    : selected
+  const bitrixUrl = crmSnapshot
+    ? crmSnapshot.bitrix_url
+    : site.result?.candidates?.find((candidate) => candidate.id?.trim() === crmId)?.bitrix_url
 
   function handleSiteIdChange(value: string) {
     if (value.trim() !== state.siteIdInput.trim()) {
@@ -77,7 +113,7 @@ export default function App() {
         <div className="site-workspace">
           <SiteLookupStep
             siteIdInput={state.siteIdInput}
-            site={state.site}
+            site={displayedSite}
             inputRef={siteInputRef}
             onSiteIdChange={handleSiteIdChange}
             onSubmit={() => void handleSiteLookup()}
@@ -85,13 +121,20 @@ export default function App() {
           <CrmCandidates
             result={state.site.result}
             candidateError={state.site.candidateError}
-            selected={state.selected}
+            selected={displayedCrm}
             isChoosing={state.choosingCrm}
             siteInputRef={siteInputRef}
             onSelect={(client) => dispatch({ type: 'select-crm', client })}
             onStartChanging={() => dispatch({ type: 'start-changing-crm' })}
           />
         </div>
+
+        <LinkReviewStep
+          crmId={crmId && siteId ? displayedCrm?.id : undefined}
+          bitrixUrl={bitrixUrl}
+          assessment={assessment}
+          onRetryAssessment={() => dispatch({ type: 'retry-assessment', version })}
+        />
 
         <SavedLinksSection
           links={links.data}
