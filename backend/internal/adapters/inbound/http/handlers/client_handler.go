@@ -28,6 +28,8 @@ func NewClientHandler(svc *services.ClientSearchService) *ClientHandler {
 //	@Failure		400	{object}	handlers.ErrorResponse
 //	@Failure		499	{object}	handlers.ErrorResponse	"Запрос отменён клиентом (нестандартный код 499)"
 //	@Failure		500	{object}	handlers.ErrorResponse
+//	@Failure		502	{object}	handlers.ErrorResponse	"invalid_source_client_data, crm_source_invalid_response или crm_search_failed"
+//	@Failure		503	{object}	handlers.ErrorResponse	"crm_source_unavailable"
 //	@Failure		504	{object}	handlers.ErrorResponse	"Превышено время ожидания"
 //	@Router			/api/v1/crm-clients [get]
 func (h *ClientHandler) Search(c *gin.Context) {
@@ -65,6 +67,7 @@ func (h *ClientHandler) Search(c *gin.Context) {
 //	@Failure		500	{object}	handlers.ErrorResponse
 //	@Failure		504	{object}	handlers.ErrorResponse	"Превышено время ожидания"
 //	@Failure 502 {object} handlers.ErrorResponse "Источник вернул некорректные данные клиента"
+//	@Failure 503 {object} handlers.ErrorResponse "site_source_unavailable"
 //	@Router			/api/v1/site-clients/{id} [get]
 func (h *ClientHandler) GetSiteClient(c *gin.Context) {
 	id, ok := parseSiteID(c, c.Param("id"))

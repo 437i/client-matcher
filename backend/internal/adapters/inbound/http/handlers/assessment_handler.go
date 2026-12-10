@@ -28,6 +28,7 @@ func NewAssessmentHandler(service *services.ClientLinkService) *AssessmentHandle
 // @Failure 499 {object} handlers.ErrorResponse "Запрос отменён клиентом"
 // @Failure 500 {object} handlers.ErrorResponse
 // @Failure 502 {object} handlers.ErrorResponse
+// @Failure 503 {object} handlers.ErrorResponse "site_source_unavailable или crm_source_unavailable"
 // @Failure 504 {object} handlers.ErrorResponse
 // @Router /api/v1/link-assessments [post]
 func (h *AssessmentHandler) Assess(c *gin.Context) {

@@ -43,6 +43,7 @@ func NewLinkHandler(svc *services.ClientLinkService) *LinkHandler {
 //	@Failure		499	{object}	handlers.ErrorResponse	"Запрос отменён клиентом (нестандартный код 499)"
 //	@Failure		500	{object}	handlers.ErrorResponse
 //	@Failure		502	{object}	handlers.ErrorResponse	"Источник вернул некорректные данные клиента"
+//	@Failure		503	{object}	handlers.ErrorResponse	"site_source_unavailable или crm_source_unavailable"
 //	@Failure		504	{object}	handlers.ErrorResponse	"Превышено время ожидания"
 //	@Router			/api/v1/links [post]
 func (h *LinkHandler) CreateLink(c *gin.Context) {

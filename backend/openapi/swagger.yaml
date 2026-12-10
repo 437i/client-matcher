@@ -252,6 +252,18 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
                     description: Internal Server Error
+                "502":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: invalid_source_client_data, crm_source_invalid_response или crm_search_failed
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: crm_source_unavailable
                 "504":
                     content:
                         application/json:
@@ -386,6 +398,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
                     description: Bad Gateway
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: site_source_unavailable или crm_source_unavailable
                 "504":
                     content:
                         application/json:
@@ -494,6 +512,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
                     description: Источник вернул некорректные данные клиента
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: site_source_unavailable или crm_source_unavailable
                 "504":
                     content:
                         application/json:
@@ -603,6 +627,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
                     description: Источник вернул некорректные данные клиента
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: site_source_unavailable
                 "504":
                     content:
                         application/json:

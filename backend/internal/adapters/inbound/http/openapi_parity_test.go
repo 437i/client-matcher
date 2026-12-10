@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -22,6 +23,44 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/openapi"
 )
+
+func assertJSONMatchesSchema(t *testing.T, schema *openapi3.Schema, body []byte) {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal(body, &value); err != nil {
+		t.Fatalf("decode response JSON: %v", err)
+	}
+	if err := schema.VisitJSON(value); err != nil {
+		t.Fatalf("response does not match schema: %v", err)
+	}
+}
+
+func responseSchema(t *testing.T, doc *openapi3.T, path, method string, status int, media string) *openapi3.Schema {
+	t.Helper()
+	item := doc.Paths.Find(path)
+	if item == nil {
+		t.Fatalf("path %s missing from spec", path)
+	}
+	var op *openapi3.Operation
+	switch method {
+	case http.MethodGet:
+		op = item.Get
+	case http.MethodPost:
+		op = item.Post
+	}
+	if op == nil {
+		t.Fatalf("%s %s missing from spec", method, path)
+	}
+	response := op.Responses.Status(status)
+	if response == nil || response.Value == nil {
+		t.Fatalf("%s %s %d missing from spec", method, path, status)
+	}
+	content := response.Value.Content[media]
+	if content == nil || content.Schema == nil || content.Schema.Value == nil {
+		t.Fatalf("%s %s %d %s schema missing", method, path, status, media)
+	}
+	return content.Schema.Value
+}
 
 // Тесты сверяют спецификацию OpenAPI с поведением обработчиков.
 //
@@ -149,6 +188,20 @@ func parityScenarios() []parityScenario {
 				crm.searchErr = errors.New("crm недоступен")
 			},
 		},
+		{
+			name: "поиск: сбой поиска CRM", specKey: "GET /api/v1/crm-clients",
+			method: http.MethodGet, path: "/api/v1/crm-clients?q=иван", want: http.StatusBadGateway,
+			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+				crm.searchErr = ports.ErrCRMSearchFailed
+			},
+		},
+		{
+			name: "поиск: CRM недоступна", specKey: "GET /api/v1/crm-clients",
+			method: http.MethodGet, path: "/api/v1/crm-clients?q=иван", want: http.StatusServiceUnavailable,
+			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+				crm.searchErr = ports.ErrCRMSourceUnavailable
+			},
+		},
 
 		{
 			name: "клиент сайта: успех", specKey: "GET /api/v1/site-clients/{id}",
@@ -191,6 +244,28 @@ func parityScenarios() []parityScenario {
 			name: "клиент сайта: некорректные данные", specKey: "GET /api/v1/site-clients/{id}",
 			method: http.MethodGet, path: "/api/v1/site-clients/1", want: http.StatusBadGateway,
 			setup: func(_ *stubCRM, site *stubSite, _ *stubLink) { site.getErr = client.ErrInvalidSourceData },
+		},
+		{
+			name: "клиент сайта: SITE недоступен", specKey: "GET /api/v1/site-clients/{id}",
+			method: http.MethodGet, path: "/api/v1/site-clients/1", want: http.StatusServiceUnavailable,
+			setup: func(_ *stubCRM, site *stubSite, _ *stubLink) {
+				site.getErr = ports.ErrSiteSourceUnavailable
+			},
+		},
+
+		{
+			name: "оценка: CRM недоступна", specKey: "POST " + assessmentPath,
+			method: http.MethodPost, path: assessmentPath, body: pairJSON, want: http.StatusServiceUnavailable,
+			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+				crm.getErr = ports.ErrCRMSourceUnavailable
+			},
+		},
+		{
+			name: "оценка: SITE недоступен", specKey: "POST " + assessmentPath,
+			method: http.MethodPost, path: assessmentPath, body: pairJSON, want: http.StatusServiceUnavailable,
+			setup: func(_ *stubCRM, site *stubSite, _ *stubLink) {
+				site.getErr = ports.ErrSiteSourceUnavailable
+			},
 		},
 
 		{
@@ -248,6 +323,14 @@ func parityScenarios() []parityScenario {
 			want: http.StatusBadGateway,
 			afterAssessment: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
 				crm.found.Birthday = &client.Date{}
+			},
+		},
+		{
+			name: "связь: CRM недоступна", specKey: "POST /api/v1/links",
+			method: http.MethodPost, path: "/api/v1/links", body: pairJSON, withToken: true,
+			want: http.StatusServiceUnavailable,
+			afterAssessment: func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+				crm.getErr = ports.ErrCRMSourceUnavailable
 			},
 		},
 		{
@@ -409,6 +492,7 @@ func searchParityScenarios() []parityScenario {
 }
 
 func TestSpecDocumentsHandlerStatuses(t *testing.T) {
+	doc := loadOpenAPIDoc(t)
 	scenarios := append(parityScenarios(), assessmentParityScenarios()...)
 	scenarios = append(scenarios, searchParityScenarios()...)
 
@@ -433,6 +517,13 @@ func TestSpecDocumentsHandlerStatuses(t *testing.T) {
 			rec := do(t, srv, sc.method, sc.path, body)
 			if rec.Code != sc.want {
 				t.Errorf("статус %d, ожидался %d (тело %s)", rec.Code, sc.want, rec.Body.String())
+			}
+			if sc.want >= 400 && rec.Code == sc.want {
+				_, path, _ := strings.Cut(sc.specKey, " ")
+				assertJSONMatchesSchema(t, responseSchema(t, doc, path, sc.method, rec.Code, "application/json"), rec.Body.Bytes())
+				if strings.HasPrefix(path, "/api/v1/") && path != "/api/v1/links/export.csv" {
+					assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+				}
 			}
 			if sc.path == "/api/v1/links/export.csv" && sc.want >= 400 {
 				if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
@@ -483,6 +574,343 @@ func TestSpecContentTypesMatchHandlers(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSpecDocumentsAssessmentSourceUnavailable(t *testing.T) {
+	const operation = "POST " + assessmentPath
+	doc := loadOpenAPIDoc(t)
+	for _, tc := range []struct {
+		code string
+		crm  *stubCRM
+		site *stubSite
+	}{
+		{
+			code: "crm_source_unavailable",
+			crm:  &stubCRM{getErr: ports.ErrCRMSourceUnavailable},
+			site: &stubSite{found: validSite},
+		},
+		{
+			code: "site_source_unavailable",
+			crm:  &stubCRM{found: validCRM},
+			site: &stubSite{getErr: ports.ErrSiteSourceUnavailable},
+		},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			srv := newParityServer(t, tc.crm, tc.site, &stubLink{}, nil)
+			rec := do(t, srv, http.MethodPost, assessmentPath, pairJSON)
+			if code := errCode(t, rec); rec.Code != http.StatusServiceUnavailable || code != tc.code {
+				t.Fatalf("%s: получен %d %s, ожидался 503 %s", operation, rec.Code, code, tc.code)
+			}
+			assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+			resp := doc.Paths.Find(assessmentPath).Post.Responses.Status(rec.Code)
+			if resp == nil || resp.Value == nil {
+				t.Fatalf("%s: обработчик вернул %d %s, ответ отсутствует в OpenAPI", operation, rec.Code, tc.code)
+			}
+		})
+	}
+}
+
+func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
+	doc := loadOpenAPIDoc(t)
+	for _, tc := range []struct {
+		name  string
+		setup func(*stubCRM, *stubSite, *stubLink)
+	}{
+		{"ready", nil},
+		{"requires_confirmation", func(crm *stubCRM, site *stubSite, _ *stubLink) {
+			site.found.ShortName = "Ваня"
+			site.found.Birthday = nil
+			crm.found.Birthday = nil
+		}},
+		{"blocked", func(crm *stubCRM, site *stubSite, _ *stubLink) {
+			crm.getErr = client.ErrCRMNotFound
+			site.getErr = client.ErrSiteNotFound
+		}},
+		{"conflict", func(crm *stubCRM, _ *stubSite, _ *stubLink) {
+			crm.found.SourceFullName = "Иванов Иван"
+			crm.found.LastName = "Иванов"
+			crm.found.FirstName = "Пётр"
+		}},
+	} {
+		t.Run("assessment "+tc.name, func(t *testing.T) {
+			crm, site, links := &stubCRM{found: validCRM}, &stubSite{found: validSite}, &stubLink{}
+			if tc.setup != nil {
+				tc.setup(crm, site, links)
+			}
+			srv := newParityServer(t, crm, site, links, nil)
+			rec := do(t, srv, http.MethodPost, assessmentPath, pairJSON)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+			}
+			assertJSONMatchesSchema(t, responseSchema(t, doc, assessmentPath, http.MethodPost, 200, "application/json"), rec.Body.Bytes())
+			assertNoExcludedFields(t, rec.Body.Bytes())
+			var response map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			assertKeys(t, response, []string{"status", "checks", "confirmation_required", "blocked_reasons", "token", "expires_at", "site_client", "crm_client", "crm_name_conflicts"})
+			wantStatus := tc.name
+			if tc.name == "conflict" {
+				wantStatus = "requires_confirmation"
+			}
+			if string(response["status"]) != strconv.Quote(wantStatus) {
+				t.Fatalf("assessment status = %s, want %s", response["status"], wantStatus)
+			}
+			var checks, conflicts []map[string]string
+			if err := json.Unmarshal(response["checks"], &checks); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(response["crm_name_conflicts"], &conflicts); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name != "blocked" && len(checks) == 0 {
+				t.Fatal("active assessment has no checks")
+			}
+			for _, value := range checks {
+				assertEnum(t, doc, "handlers.AssessmentCheckResponse", "code", value["code"])
+				assertEnum(t, doc, "handlers.AssessmentCheckResponse", "field", value["field"])
+			}
+			for _, value := range conflicts {
+				assertEnum(t, doc, "handlers.AssessmentConflictResponse", "code", value["code"])
+				assertEnum(t, doc, "handlers.AssessmentConflictResponse", "field", value["field"])
+			}
+			if tc.name == "blocked" {
+				for _, key := range []string{"site_client", "crm_client", "token", "expires_at"} {
+					if string(response[key]) != "null" {
+						t.Errorf("blocked %s = %s", key, response[key])
+					}
+				}
+				if string(response["checks"]) != "[]" || string(response["crm_name_conflicts"]) != "[]" {
+					t.Errorf("blocked collections are not empty: %s", rec.Body)
+				}
+				var reasons []string
+				if err := json.Unmarshal(response["blocked_reasons"], &reasons); err != nil {
+					t.Fatal(err)
+				}
+				if len(reasons) == 0 {
+					t.Errorf("blocked_reasons is empty")
+				}
+			}
+			if tc.name == "conflict" {
+				if len(conflicts) != 1 || conflicts[0]["code"] != "crm_title_uf_conflict" || conflicts[0]["field"] != "first_name" {
+					t.Fatalf("unexpected conflict: %s", response["crm_name_conflicts"])
+				}
+				if strings.Contains(rec.Body.String(), crm.found.FirstName) {
+					t.Fatal("assessment exposes raw CRM first name")
+				}
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name           string
+		site           client.SiteClient
+		empty          bool
+		status, reason string
+	}{
+		{"completed with candidates", client.SiteClient{ID: 1, FullName: "Иван Иванов", Birthday: validSite.Birthday}, false, "completed", ""},
+		{"completed empty", client.SiteClient{ID: 1, FullName: "Иван Иванов"}, true, "completed", ""},
+		{"not performed", client.SiteClient{ID: 1}, true, "not_performed", "no_searchable_name"},
+	} {
+		t.Run("candidates "+tc.name, func(t *testing.T) {
+			crm := &siteCandidateCRM{}
+			if !tc.empty {
+				crm.results = []client.CRMClient{validCRM}
+			}
+			srv := newParityServer(t, crm, &stubSite{found: tc.site}, &stubLink{}, nil)
+			rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/1/candidates", "")
+			if rec.Code != 200 {
+				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+			}
+			assertJSONMatchesSchema(t, responseSchema(t, doc, "/api/v1/site-clients/{id}/candidates", http.MethodGet, 200, "application/json"), rec.Body.Bytes())
+			assertNoExcludedFields(t, rec.Body.Bytes())
+			var response map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			var status string
+			if err := json.Unmarshal(response["search_status"], &status); err != nil {
+				t.Fatal(err)
+			}
+			assertEnum(t, doc, "handlers.SiteCandidateSearchResponse", "search_status", status)
+			if status != tc.status {
+				t.Errorf("search_status = %q, want %q", status, tc.status)
+			}
+			var candidates []json.RawMessage
+			if err := json.Unmarshal(response["candidates"], &candidates); err != nil {
+				t.Fatal(err)
+			}
+			if candidates == nil || tc.empty != (len(candidates) == 0) {
+				t.Fatalf("unexpected candidates: %s", response["candidates"])
+			}
+			if tc.reason != "" {
+				var reason string
+				if err := json.Unmarshal(response["search_reason"], &reason); err != nil {
+					t.Fatal(err)
+				}
+				assertEnum(t, doc, "handlers.SiteCandidateSearchResponse", "search_reason", reason)
+				if reason != tc.reason {
+					t.Errorf("search_reason = %q, want %q", reason, tc.reason)
+				}
+			} else if _, ok := response["search_reason"]; ok {
+				t.Error("completed response contains search_reason")
+			}
+		})
+	}
+
+	for _, body := range []string{`{"mode":"name","query":"Иван"}`, `{"mode":"id","id":"1"}`} {
+		rec := do(t, newParityServer(t, &stubCRM{found: validCRM}, &stubSite{found: validSite}, &stubLink{}, nil), http.MethodPost, manualSearchPath, body)
+		if rec.Code != 200 {
+			t.Fatalf("manual search HTTP %d: %s", rec.Code, rec.Body)
+		}
+		assertJSONMatchesSchema(t, responseSchema(t, doc, manualSearchPath, http.MethodPost, 200, "application/json"), rec.Body.Bytes())
+		assertNoExcludedFields(t, rec.Body.Bytes())
+		var cards []json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || len(cards) != 1 {
+			t.Fatalf("manual search %s: expected one CRM card, got %s (%v)", body, rec.Body, err)
+		}
+	}
+	srv := newParityServer(t, &stubCRM{found: validCRM}, &stubSite{found: validSite}, &stubLink{links: []link.ClientLink{{CRMID: "1", SiteID: 1}}}, nil)
+	rec := do(t, srv, http.MethodGet, linksPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s: HTTP %d: %s", linksPath, rec.Code, rec.Body)
+	}
+	assertJSONMatchesSchema(t, responseSchema(t, doc, linksPath, http.MethodGet, 200, "application/json"), rec.Body.Bytes())
+	var links []json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &links); err != nil || len(links) != 1 {
+		t.Fatalf("expected one saved link, got %s (%v)", rec.Body, err)
+	}
+	assertJSONKeys(t, links[0], []string{"id", "crm_id", "site_id", "created_at"})
+}
+
+func assertEnum(t *testing.T, doc *openapi3.T, schemaName, field, value string) {
+	t.Helper()
+	schema := doc.Components.Schemas[schemaName].Value.Properties[field].Value
+	for _, candidate := range schema.Enum {
+		if candidate == value {
+			return
+		}
+	}
+	t.Errorf("%s.%s value %q not in enum %v", schemaName, field, value, schema.Enum)
+}
+
+func assertNoExcludedFields(t *testing.T, body []byte) {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal(body, &value); err != nil {
+		t.Fatal(err)
+	}
+	excluded := map[string]bool{}
+	for _, key := range []string{"clinic", "organization", "short_name", "first_name", "last_name", "patronymic", "crm_value", "site_value"} {
+		excluded[key] = true
+	}
+	var walk func(any)
+	walk = func(value any) {
+		switch item := value.(type) {
+		case map[string]any:
+			for key, nested := range item {
+				if excluded[key] {
+					t.Errorf("excluded field %q present", key)
+				}
+				walk(nested)
+			}
+		case []any:
+			for _, nested := range item {
+				walk(nested)
+			}
+		}
+	}
+	walk(value)
+}
+
+func TestOpenAPISchemasExcludeSourceFieldsAndManualSearchIsOneOf(t *testing.T) {
+	doc := loadOpenAPIDoc(t)
+	excluded := []string{"clinic", "organization", "short_name", "first_name", "last_name", "patronymic", "crm_value", "site_value"}
+	for _, name := range []string{"handlers.CRMClientResponse", "handlers.SiteClientResponse", "handlers.AssessmentCheckResponse", "handlers.AssessmentConflictResponse"} {
+		for _, field := range excluded {
+			if _, ok := doc.Components.Schemas[name].Value.Properties[field]; ok {
+				t.Errorf("%s contains excluded property %q", name, field)
+			}
+		}
+	}
+	request := doc.Paths.Find(manualSearchPath).Post.RequestBody.Value.Content["application/json"].Schema.Value
+	if len(request.OneOf) != 2 {
+		t.Fatalf("manual search oneOf has %d alternatives", len(request.OneOf))
+	}
+	assertJSONMatchesSchema(t, request, []byte(`{"mode":"name","query":"Иван"}`))
+	assertJSONMatchesSchema(t, request, []byte(`{"mode":"id","id":"1"}`))
+	// Swag v2 не генерирует not/dependentSchemas для запрета поля другого режима.
+	// Запрет одновременных query+id проверяется runtime в router_test.go.
+}
+
+func TestCSVExportMatchesDocumentedSemantics(t *testing.T) {
+	const exportPath = "/api/v1/links/export.csv"
+	doc := loadOpenAPIDoc(t)
+	const header = exportCSVHeader
+	responseSchema(t, doc, exportPath, http.MethodGet, http.StatusOK, "text/csv")
+	response := doc.Paths.Find(exportPath).Get.Responses.Status(http.StatusOK).Value
+	if response.Description == nil || *response.Description != strings.TrimSuffix(header, "\n") {
+		t.Fatalf("OpenAPI must document the CSV columns in order: %q", header)
+	}
+	tests := []struct {
+		name  string
+		links *stubLink
+		crm   *stubCRM
+		site  *stubSite
+		want  string
+	}{
+		{
+			name:  "filled and escaped",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: 9}}},
+			crm:   &stubCRM{found: client.CRMClient{ID: "7", SourceFullName: "Иванов, \"Иван\"", Birthday: &client.Date{Year: 1990, Month: 1, Day: 2}}},
+			site:  &stubSite{found: client.SiteClient{ID: 9, FullName: "SITE\nКлиент", Birthday: &client.Date{Year: 1988, Month: 3, Day: 4}}},
+			want:  header + "9,\"SITE\nКлиент\",1988-03-04,7,\"Иванов, \"\"Иван\"\"\",1990-01-02\n",
+		},
+		{
+			name:  "missing CRM card",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: 9}}},
+			crm:   &stubCRM{getErr: client.ErrCRMNotFound}, site: &stubSite{found: validSite},
+			want: header + "9,Иван Иванов,1990-01-01,7,,\n",
+		},
+		{
+			name:  "missing SITE card",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: 9}}},
+			crm:   &stubCRM{found: validCRM}, site: &stubSite{getErr: client.ErrSiteNotFound},
+			want: header + "9,,,7,Иванов Иван,1990-01-01\n",
+		},
+		{name: "empty", links: &stubLink{}, crm: &stubCRM{found: validCRM}, site: &stubSite{found: validSite}, want: header},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(t, newParityServer(t, tc.crm, tc.site, tc.links, nil), http.MethodGet, exportPath, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+			}
+			if got := rec.Body.String(); got != tc.want {
+				t.Fatalf("CSV = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		links *stubLink
+		crm   *stubCRM
+	}{
+		{"list error", &stubLink{listErr: errors.New("boom")}, &stubCRM{found: validCRM}},
+		{"source error", &stubLink{links: []link.ClientLink{{CRMID: "1", SiteID: 1}}}, &stubCRM{getErr: errors.New("boom")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(t, newParityServer(t, tc.crm, &stubSite{found: validSite}, tc.links, nil), http.MethodGet, exportPath, "")
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body)
+			}
+			assertJSONMatchesSchema(t, responseSchema(t, doc, exportPath, http.MethodGet, rec.Code, "application/json"), rec.Body.Bytes())
+			assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
+			if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" || rec.Header().Get("Content-Disposition") != "" || rec.Header().Get("Cache-Control") != "" {
+				t.Fatalf("error headers: %v", rec.Header())
+			}
+		})
 	}
 }
 
