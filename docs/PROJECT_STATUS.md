@@ -2,6 +2,18 @@
 
 Дата обновления 2026-12-11. [Дорожная карта](roadmap.md)
 
+## Выпуск — release verification (5.2, закрыт)
+
+Задача 5.2 закрыта по фактически выполненным проверкам на HEAD `0f842c1`. Счётчик — 44/48. Следующий пакет — 5.4 (итоговое Code Review).
+
+**Подтверждённые результаты (запускал координатор).** Backend из `backend/`: `go test ./...` — 0 (1056 pass, 0 fail, 8 skip), `go vet ./...` — 0, `go build ./...` — 0. OpenAPI parity: `TestSpecIsValidOpenAPI31`, `TestSpecYAMLIsValidOpenAPI31`, `TestRuntimeJSONMatchesOpenAPISchemas` (ready/requires_confirmation/blocked/conflict/candidates completed+empty+not_performed), `TestSuccessfulResponsesMatchOpenAPISchemas`, `TestOpenAPISchemasExcludeSourceFieldsAndManualSearchIsOneOf` — PASS. Frontend из `frontend/`: `npm test` — 8/8 файлов, 227/227 pass, todo нет; `npm run lint` — 0; `npm run typecheck` — 0; `npm run build` — 0 (Vite, dist собран). `openspec validate deliver-site-first-matching --strict` — valid. `git diff --check` — чисто, рабочее дерево чистое.
+
+**Compose.** Стандартный `COMPOSE_DISABLE_ENV_FILE=1 docker compose config --quiet` — 0. Production `docker-compose.prod.yml` на CLI `v2.40.3-desktop.1`: без переменных `config --quiet` — exit 1 (`WEBHOOK_URL` missing), со всеми 11 синтетическими переменными — exit 0, с пустыми значениями — exit 1 (`SITE_USER`/`OD_HOST` missing). Поведение совпадает с описанием в `docs/production.md`.
+
+**Документация.** В `docs/production.md` добавлена согласованная секция «Read-only smoke после запуска»: только чтение (`/healthz`, UI 200, GET SITE по известному ID, GET CRM по известной фамилии), ожидаемые результаты, условия остановки и явный запрет POST/записи, выгрузки персональных данных и изменения конфигурации. Production smoke не выполнялся: production-доступ вне scope.
+
+**Ограничения.** Реальные production endpoints, Bitrix24 и SITE PostgreSQL не проверялись. `go test` использует синтетические фикстуры и скипает интеграционные тесты без DSN (8 skip). Docker-образы для 5.2 не пересобирались (build проверен локально). Production-доступ, закрытие change, sync и archive не выполнялись.
+
 ## Выпуск — визуальная приёмка React (5.3, закрыт)
 
 Задача 5.3 закрыта по фактическому проходу в браузере (Playwright) против локального backend `SITE_SOURCE=postgres` + `CRM_SOURCE=csv` и Vite. Счётчик — 43/48. Следующий пакет — 5.2 (release verification).
