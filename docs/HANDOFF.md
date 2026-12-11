@@ -4,8 +4,8 @@
 
 ## Снимок на 2026-12-11
 
-- Ветка: `feat/crm-name-search`. Upstream `origin/feat/crm-name-search` = **`9dda1a4`** (база change). Текущий HEAD и число коммитов впереди перепроверять командами `git log --oneline -1` и `git rev-list --count origin/feat/crm-name-search..HEAD`; число растёт с каждым docs-коммитом и в тексте не фиксируется. **Push не выполнялся и не разрешён.**
-- Рабочее дерево содержит незакоммиченные изменения D4/D3, README и архив change; перед следующей работой смотреть `git status --short --untracked-files=all`.
+- Ветка: `feat/crm-name-search`. **Push выполнен** 2026-12-11: `organization/feat/crm-name-search` и зеркало `origin/feat/crm-name-search` указывают на один коммит `3787ca5` (плюс текущий docs-коммит). Актуальный HEAD перепроверять `git log --oneline -1`.
+- Рабочее дерево чистое (`git status --short --untracked-files=all` пуст). Ветка отслеживает `organization/feat/crm-name-search`.
 - Change `deliver-site-first-matching` **заархивирован**; 45/48 задач закрыто. Открыты только **1.1–1.3** — исторические «Claude Plan Review» (решение владельца 2026-12-09, **не выполнять**), в архивном `tasks.md` оставлены `[ ]` как маркеры.
 - `openspec validate --all --strict` — 14 passed / 0 failed.
 - Добавлены пакеты D4 (BOM + защита от CSV-формул) и D3 (пакетный экспорт); оба приняты после независимого ревью GLM 5.4 (READY WITH NOTES). Детали — в `PROJECT_STATUS.md`.
@@ -24,6 +24,9 @@
 
 | Коммит | Пакет | Суть |
 |---|---|---|
+| `3787ca5` | docs | Sync specs + archive change, README/статус под факт |
+| `482ed3f` | D3 | Пакетное чтение карточек в экспорте (2N → ⌈U/50⌉+1), D2 закрыт |
+| `a677a8f` | D4 | BOM + защита от CSV-формул в выгрузке |
 | `8afe8a2` | 5.4 статус | D1 закрыт после правки правил |
 | `1c681ea` | rules | `rules/api-contract.md` и `rules/frontend.md` приведены к фактическому контракту |
 | `2f909c2` | 5.4 | Итоговое Code Review: 4 read-only прохода, READY WITH NOTES |
@@ -39,22 +42,21 @@
 | `994ac70` | 4.1 | SITE-first каркас |
 | `c72a372` | 4.8 | Генерация `frontend/src/api/schema.d.ts` |
 
-## Подтверждённые проверки (на коде `8c40d1e`, последний коммит, менявший backend/frontend; далее только docs)
+## Подтверждённые проверки (на коммите `3787ca5`, после D4/D3)
 
-- Backend из `backend/`: `go test ./...` — 1056 pass / 0 fail / 8 skip; `go vet ./...` — 0; `go build ./...` — 0.
+- Backend из `backend/`: `go test -count=1 ./...` — 1086 passed / 0 failed; `go vet ./...` — 0; `go build ./...` — 0; `go test -race` по затронутым пакетам — 333 passed.
 - Frontend из `frontend/`: `npm test` — 8/8 файлов, 227/227; `npm run lint` — 0; `npm run typecheck` — 0; `npm run build` — 0.
-- OpenAPI parity PASS; `schema.d.ts` побайтово воспроизводится из `swagger.yaml`.
-- `openspec validate deliver-site-first-matching --strict` — valid; `git diff --check` — чисто; секретов в diff нет.
-- 8 skip — интеграционные тесты без DSN. Реальные Bitrix24/SITE PostgreSQL не проверялись.
-- Повторная сверка после последних docs-коммитов: backend и frontend тесты PASS, strict validation valid, `git diff --check` чисто.
+- OpenAPI parity PASS; `schema.d.ts` воспроизводится из `swagger.yaml` (SHA-256 `f92d12bd…`).
+- `openspec validate --all --strict` — 14 passed / 0 failed; `git diff --check` — чисто; секретов в diff нет.
+- SITE PostgreSQL batch-путь дополнительно проверен интеграционным тестом на одноразовой БД (`TestSiteReaderPostgresIntegration/batch_read` PASS).
+- Не проверялись: реальный Bitrix24, реальный production SITE PostgreSQL, фактическое время экспорта сотен связей.
 
 ## Бэклог (не блокирует, не создаёт цикл ревью)
 
-- **D2** — `ExportLinks` читает CRM напрямую (`s.crmRepo.GetByID`) вместо `s.readCRM`; иная классификация `ErrInvalidCRMID`. На сохранённых канонических ID влияние низкое.
-- **D3** — экспорт делает по два последовательных внешних чтения на связь; при сотнях связей и Bitrix24 возможен подход к `WriteTimeout` 30 с. Решение — батч/list-чтение.
-- **D4** — CSV-инъекция (`=`, `+`, `-`, `@` в ФИО) и отсутствие BOM для Excel. Меняет содержимое файла/ожидания тестов — нужно решение владельца.
+- **Закрыто в D4/D3 (2026-12-11):** D4 (BOM + защита от CSV-формул), D3 (пакетное чтение в экспорте), D2 (fallback CRM через `readCRM`). Детали — в `PROJECT_STATUS.md`.
 - **D5** — `parseManualQuery` отклоняет ссылку без завершающего `/`, с `?`/`#` или с верхним регистром схемы. Low UX.
 - **CSV SITE-адаптер не заполняет `SiteClient.FullName`** (`site/csv/repo.go parseRow`), поэтому Compose-стек на CSV даёт `search_status=not_performed`. Задача 3.9 требовала `FullName` только для PostgreSQL-адаптера. При необходимости демо-автопоиска — отдельный пакет на CSV-адаптер.
+- **Бюджет таймаута экспорта** — расчётный потолок ≈350 уникальных CRM ID при `WriteTimeout` 30 с и `callTimeout` 4 с на чанк; при росте связей рассмотреть общий бюджет `context.WithTimeout` в `ExportLinks`.
 - Матчер N1: однословный CRM title → `role_uncertain` (намеренно консервативно). N2: UF имени = последнее слово title.
 - Не покрыто тестом: блокировка конкурентных вставок; Down-отказ для reason из одних пробелов; приоритет Verify над RuleVersion отдельным тестом.
 - `writeLinksCSV` лог `write csv record` потерял ID связи.
@@ -63,10 +65,11 @@
 
 ## Возможные следующие шаги (по решению владельца)
 
-1. **Sync specs** — отдельный запрос владельца; без него не выполнять.
-2. **Archive change** — только после sync и отдельного запроса.
-3. **Production read-only smoke** — инструкция готова в `docs/production.md` («Read-only smoke после запуска»). Выполняет владелец/оператор; запись (`POST /links`) требует отдельного согласования.
-4. **Бэклог-пакеты** D2–D5 или CSV `FullName` — по приоритету владельца, каждый отдельным ограниченным пакетом.
+1. **Sync specs / Archive change** — **выполнены** 2026-12-11: delta слиты в `openspec/specs`, change в `openspec/changes/archive/2026-12-11-deliver-site-first-matching`.
+2. **Production-гейты P-1…P-6** из `docs/production.md` — выполняет владелец как ответственная команда деплоя.
+3. **Production read-only smoke** — инструкция в `docs/production.md` («Read-only smoke после запуска»). Выполняет владелец/оператор; запись (`POST /links`) требует отдельного согласования.
+4. **Merge** `organization/feat/crm-name-search` → `organization/main` и тег — по решению владельца.
+5. **Бэклог-пакеты** D5 или CSV `FullName` — по приоритету владельца, каждый отдельным ограниченным пакетом.
 
 ## Окружение (локально)
 
@@ -95,9 +98,9 @@
 
 ## Договорённости
 
-- Коммит разрешён владельцем; push и изменение истории Git — **нет**.
+- Коммит и push разрешены владельцем 2026-12-11 для текущей ветки; изменение истории Git (reset/amend/force) — **нет**.
 - Стиль: `feat(scope): summary (x.y)`, `docs(scope): summary (x.y)`.
-- Перед коммитом: `openspec validate deliver-site-first-matching --strict` и `git diff --check`.
+- Перед коммитом: `openspec validate --all --strict` и `git diff --check` (change `deliver-site-first-matching` уже в архиве, отдельная валидация по имени больше не применяется).
 - OpenAPI руками не править — только `go generate ./openapi`.
 - Codex запускает владелец вручную; автоматического моста OpenCode → Codex CLI нет.
 
