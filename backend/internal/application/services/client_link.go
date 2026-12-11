@@ -103,37 +103,116 @@ type ExportRow struct {
 
 func (s *ClientLinkService) ExportLinks(ctx context.Context) ([]ExportRow, error) {
 	links, err := s.GetList(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, err
+	}
+	rows := make([]ExportRow, 0, len(links))
+	if len(links) == 0 {
+		return rows, nil
+	}
+
+	crmIDs := make([]string, 0, len(links))
+	siteIDs := make([]int64, 0, len(links))
+	seenCRM := make(map[string]struct{}, len(links))
+	seenSite := make(map[int64]struct{}, len(links))
+	for _, saved := range links {
+		if _, seen := seenCRM[saved.CRMID]; !seen {
+			seenCRM[saved.CRMID] = struct{}{}
+			crmIDs = append(crmIDs, saved.CRMID)
+		}
+		if _, seen := seenSite[saved.SiteID]; !seen {
+			seenSite[saved.SiteID] = struct{}{}
+			siteIDs = append(siteIDs, saved.SiteID)
+		}
+	}
+	crmRecords, err := s.readExportCRM(ctx, crmIDs)
+	if err != nil {
+		return nil, err
+	}
+	siteRecords, err := s.readExportSite(ctx, siteIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, saved := range links {
+		row := ExportRow{CRMID: saved.CRMID, SiteID: saved.SiteID}
+		if crm, ok := crmRecords[saved.CRMID]; ok {
+			row.CRM = &crm
+		}
+		if site, ok := siteRecords[saved.SiteID]; ok {
+			row.Site = &site
+		}
+		rows = append(rows, row)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	return rows, nil
+}
 
-	rows := make([]ExportRow, 0, len(links))
-	for _, saved := range links {
-		row := ExportRow{CRMID: saved.CRMID, SiteID: saved.SiteID}
-		crm, err := s.crmRepo.GetByID(ctx, saved.CRMID)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+func (s *ClientLinkService) readExportCRM(ctx context.Context, ids []string) (map[string]client.CRMClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	batch, ok := s.crmRepo.(ports.CRMReaderBatch)
+	if !ok {
+		return readExportRecords(ctx, ids, s.readCRM, client.ErrCRMNotFound)
+	}
+	records, err := batch.GetByIDs(ctx, ids)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read CRM records for export: %w", err)
+	}
+	for _, record := range records {
+		if record.Birthday != nil && !record.Birthday.IsValid() {
+			return nil, client.ErrInvalidSourceData
 		}
-		switch {
-		case err == nil:
-			if crm.Birthday != nil && !crm.Birthday.IsValid() {
-				return nil, client.ErrInvalidSourceData
-			}
-			row.CRM = &crm
-		case !errors.Is(err, client.ErrCRMNotFound):
-			return nil, fmt.Errorf("read CRM record for export: %w", err)
+	}
+	return records, nil
+}
+
+func (s *ClientLinkService) readExportSite(ctx context.Context, ids []int64) (map[int64]client.SiteClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	batch, ok := s.siteRepo.(ports.SiteReaderBatch)
+	if !ok {
+		return readExportRecords(ctx, ids, s.readSite, client.ErrSiteNotFound)
+	}
+	records, err := batch.GetByIDs(ctx, ids)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read site records for export: %w", err)
+	}
+	for _, record := range records {
+		if record.Birthday != nil && !record.Birthday.IsValid() {
+			return nil, client.ErrInvalidSourceData
 		}
-		site, err := s.readSite(ctx, saved.SiteID)
-		switch {
-		case err == nil:
-			row.Site = &site
-		case !errors.Is(err, client.ErrSiteNotFound):
+	}
+	return records, nil
+}
+
+func readExportRecords[ID comparable, Record any](ctx context.Context, ids []ID, read func(context.Context, ID) (Record, error), notFound error) (map[ID]Record, error) {
+	records := make(map[ID]Record, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rows = append(rows, row)
+		record, err := read(ctx, id)
+		if errors.Is(err, notFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		records[id] = record
 	}
-	return rows, nil
+	return records, nil
 }

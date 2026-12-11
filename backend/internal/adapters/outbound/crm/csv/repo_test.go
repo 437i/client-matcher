@@ -5,11 +5,38 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
+
+func TestGetByIDs(t *testing.T) {
+	repo := newRepo(t, crmData)
+	const id string = "1352"
+	want, err := repo.GetByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetByIDs(t.Context(), []string{"missing", id, id})
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[id], want) || got[id].Birthday == nil {
+		t.Fatalf("records = %v, err = %v, want %+v", got, err, want)
+	}
+	got[id].Birthday.Year = 1
+	again, err := repo.GetByID(t.Context(), id)
+	if err != nil || !reflect.DeepEqual(again, want) {
+		t.Fatalf("stored record changed: %+v, %v", again, err)
+	}
+	if got, err := repo.GetByIDs(t.Context(), nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty batch: %v, %v", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := repo.GetByIDs(ctx, []string{id}); got != nil || err != context.Canceled {
+		t.Fatalf("canceled batch: %v, %v", got, err)
+	}
+}
 
 const crmData = `id,title,birthday,clinic
 1352,Иванов Иван Бек кызы,1982-04-15,Наименование Организации

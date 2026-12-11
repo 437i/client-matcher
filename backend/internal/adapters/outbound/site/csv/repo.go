@@ -22,6 +22,7 @@ type CSVSiteRepo struct {
 }
 
 var _ ports.SiteReader = (*CSVSiteRepo)(nil)
+var _ ports.SiteReaderBatch = (*CSVSiteRepo)(nil)
 
 func NewCSVSiteRepo(path string) (*CSVSiteRepo, error) {
 	rows, err := csvutil.ReadFile(path, siteHeader)
@@ -70,4 +71,21 @@ func (r *CSVSiteRepo) GetByID(ctx context.Context, id int64) (client.SiteClient,
 
 	cl.Birthday = client.CloneDate(cl.Birthday)
 	return cl, nil
+}
+
+func (r *CSVSiteRepo) GetByIDs(ctx context.Context, ids []int64) (map[int64]client.SiteClient, error) {
+	records := make(map[int64]client.SiteClient, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if cl, ok := r.byID[id]; ok {
+			cl.Birthday = client.CloneDate(cl.Birthday)
+			records[id] = cl
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return records, nil
 }

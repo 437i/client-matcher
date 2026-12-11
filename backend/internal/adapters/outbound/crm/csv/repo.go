@@ -31,6 +31,7 @@ type CSVCRMRepo struct {
 }
 
 var _ ports.CRMReader = (*CSVCRMRepo)(nil)
+var _ ports.CRMReaderBatch = (*CSVCRMRepo)(nil)
 
 func NewCSVCRMRepo(path string) (*CSVCRMRepo, error) {
 	rows, err := csvutil.ReadFile(path, crmHeader)
@@ -145,4 +146,21 @@ func (r *CSVCRMRepo) GetByID(ctx context.Context, id string) (client.CRMClient, 
 
 	cl.Birthday = client.CloneDate(cl.Birthday)
 	return cl, nil
+}
+
+func (r *CSVCRMRepo) GetByIDs(ctx context.Context, ids []string) (map[string]client.CRMClient, error) {
+	records := make(map[string]client.CRMClient, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if cl, ok := r.byID[id]; ok {
+			cl.Birthday = client.CloneDate(cl.Birthday)
+			records[id] = cl
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return records, nil
 }

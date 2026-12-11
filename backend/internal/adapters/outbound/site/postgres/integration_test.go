@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -90,6 +91,25 @@ func TestSiteReaderPostgresIntegration(t *testing.T) {
 		}
 	}
 	repo := NewSiteRepo(openReader("UTC"))
+	t.Run("batch read", func(t *testing.T) {
+		ids := []int64{9007199254740993, 2, 3, 999, 2}
+		got, err := repo.GetByIDs(ctx, ids)
+		if err != nil || len(got) != 3 {
+			t.Fatalf("batch records = %v, err = %v", got, err)
+		}
+		for _, id := range ids[:3] {
+			want, err := repo.GetByID(ctx, id)
+			if err != nil || !reflect.DeepEqual(got[id], want) {
+				t.Fatalf("record %d differs from GetByID: %+v, %+v, %v", id, got[id], want, err)
+			}
+		}
+		for _, id := range []int64{4, 5, 6, 7} {
+			got, err := repo.GetByIDs(ctx, []int64{2, id})
+			if got != nil || !errors.Is(err, client.ErrInvalidSourceData) {
+				t.Fatalf("unsupported birthday id %d: %v, %v", id, got, err)
+			}
+		}
+	})
 	for _, id := range []int64{2, 3} {
 		got, err := repo.GetByID(ctx, id)
 		if err != nil || got.Birthday != nil {

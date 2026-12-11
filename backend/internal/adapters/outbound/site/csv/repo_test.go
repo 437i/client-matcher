@@ -5,10 +5,40 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
+
+func TestGetByIDs(t *testing.T) {
+	repo, err := NewCSVSiteRepo(writeCSV(t, "id,title,birthday\n1,Ваня Иванов,1982-04-15\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id int64 = 1
+	want, err := repo.GetByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetByIDs(t.Context(), []int64{9, id, id})
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[id], want) || got[id].Birthday == nil {
+		t.Fatalf("records = %v, err = %v, want %+v", got, err, want)
+	}
+	got[id].Birthday.Year = 1
+	again, err := repo.GetByID(t.Context(), id)
+	if err != nil || !reflect.DeepEqual(again, want) {
+		t.Fatalf("stored record changed: %+v, %v", again, err)
+	}
+	if got, err := repo.GetByIDs(t.Context(), nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty batch: %v, %v", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := repo.GetByIDs(ctx, []int64{id}); got != nil || err != context.Canceled {
+		t.Fatalf("canceled batch: %v, %v", got, err)
+	}
+}
 
 func writeCSV(t *testing.T, content string) string {
 	t.Helper()
