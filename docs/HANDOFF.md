@@ -4,7 +4,7 @@
 
 ## Снимок на 2026-12-11
 
-- Ветка: `feat/crm-name-search`. Upstream `origin/feat/crm-name-search` = **`9dda1a4`** (база change). Локально впереди на **39 коммитов**. HEAD — **`8afe8a2`**. **Push не выполнялся и не разрешён.**
+- Ветка: `feat/crm-name-search`. Upstream `origin/feat/crm-name-search` = **`9dda1a4`** (база change). HEAD на момент снимка — **`f9486b9`**; коммит правки этого файла сдвигает HEAD ещё на 1. Локально впереди на **40+ коммитов** — перепроверять `git rev-list --count origin/feat/crm-name-search..HEAD`. **Push не выполнялся и не разрешён.**
 - Рабочее дерево чистое (`git status --short --untracked-files=all` пуст).
 - Change `deliver-site-first-matching`: **45 из 48** закрыто. Все этапы 0–5 закрыты.
 - Открыты только **1.1–1.3** — исторические «Claude Plan Review». Решением владельца от 2026-12-09 заменены согласованным порядком независимого ревью. **Не выполнять**, в `tasks.md` оставлены `[ ]` как маркеры.
@@ -29,7 +29,7 @@
 | `994ac70` | 4.1 | SITE-first каркас |
 | `c72a372` | 4.8 | Генерация `frontend/src/api/schema.d.ts` |
 
-## Подтверждённые проверки (HEAD `8afe8a2`)
+## Подтверждённые проверки (на коде HEAD `8afe8a2`; последующие коммиты меняют только docs)
 
 - Backend из `backend/`: `go test ./...` — 1056 pass / 0 fail / 8 skip; `go vet ./...` — 0; `go build ./...` — 0.
 - Frontend из `frontend/`: `npm test` — 8/8 файлов, 227/227; `npm run lint` — 0; `npm run typecheck` — 0; `npm run build` — 0.
