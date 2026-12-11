@@ -2,6 +2,20 @@
 
 Дата обновления 2026-12-11. [Дорожная карта](roadmap.md)
 
+## Выпуск — пакеты D4/D3 и закрытие change (2026-12-11)
+
+Change `deliver-site-first-matching` **заархивирован** (`openspec/changes/archive/2026-12-11-deliver-site-first-matching`), delta-спеки слиты в `openspec/specs`. Открытые задачи 1.1–1.3 остались `[ ]` по решению владельца (исторические Claude Plan Review, не выполняются). `openspec validate --all --strict` — 14 passed / 0 failed.
+
+**D4 — безопасный CSV (закрыт).** `writeLinksCSV` пишет UTF-8 BOM (`\ufeff`) один раз перед заголовком; `escapeCSVName` добавляет ведущий апостроф к `site_full_name`/`crm_full_name`, если первый байт `=`, `+`, `-`, `@`, `\t` или `\r`. ID и даты не экранируются. Независимое ревью GLM 5.4 — READY WITH NOTES; два замечания опровергнуты фактами кода (`link.ClientLink` на месте, тест пустой выгрузки `TestExportEmpty` существует), гипотеза о ведущем пробеле — Low без реального риска. Открытие файла в Excel не проверялось.
+
+**D3 — пакетный экспорт (закрыт).** Новые опциональные порты `CRMReaderBatch`/`SiteReaderBatch` (существующие `CRMReader`/`SiteReader` не менялись). Bitrix24 читает через `crm.item.list` с `filter {"@id": [...]}`, чанки ≤50; SITE PostgreSQL — `WHERE id = ANY($1)` с fallback на `QueryRow`; CSV-адаптеры — из памяти с `CloneDate`. `ExportLinks` собирает уникальные ID, читает пакетно (или поштучно через `readCRM`/`readSite`), сохраняет порядок строк; отсутствующая карточка → пустые ячейки; невалидная дата → `ErrInvalidSourceData`; отмена ctx приоритетна. Число внешних чтений для N связей и U уникальных CRM ID: `2N → ⌈U/50⌉ + 1` (пустой экспорт — 0). D2 устранён (fallback CRM через `readCRM`). Независимое ревью GLM 5.4 — READY WITH NOTES; F1 (расхождение batch/fallback для неканонического CRM ID) недостижим в production (все адаптеры реализуют batch, неканонический ID нельзя сохранить), F2 (таймаут→invalid_response) опровергнут по `classifySDKError`; F4 закрыт фактическим прогоном интеграционного теста SITE PostgreSQL на одноразовой БД (`TestSiteReaderPostgresIntegration/batch_read` PASS).
+
+**Проверки (координатор, на текущем дереве).** Backend `go test ./...` — 1086 passed / 0 failed; `go test -race` по затронутым пакетам — 333 passed; `go vet`, `go build`, `gofmt -l` — чисто; `git diff --check` — чисто; OpenAPI/swagger/frontend не менялись. `openspec validate --all --strict` — 14/14.
+
+**Спецификации.** После merge delta→main появились 2 предупреждения strict о длине требований; они устранены разбиением на смысловые требования без потери сценариев (`link-confirmation`: «Обязательный assessment token», «Свежесть оценки», «Версии токена и правил», «Состав fingerprint», «Коды конфликта CRM title и UF в аудите»; `matching-assessment`: «Единые проверки и итоговый статус», «Детектор конфликта CRM title и UF», «Коды конфликта CRM title и UF в assessment»).
+
+**Остаточные риски.** Реальный Bitrix24 и реальный SITE PostgreSQL (production) не проверялись; время экспорта сотен связей против `WriteTimeout` 30 с не измерялось (расчётный потолок ≈350 уникальных CRM ID на вызов). D5 (парсер ссылки без хвостового `/`) остаётся в бэклоге.
+
 ## Выпуск — итоговое Code Review (5.4, закрыт)
 
 Задача 5.4 закрыта после четырёх независимых read-only проходов GLM 5.4 по итоговому diff `d5387c3..HEAD` с использованием скиллов `backend-review` и `frontend-review` (режим «по переданному diff»). Счётчик — 45/48. Вердикт координатора: **READY WITH NOTES** — подтверждённых Critical/High/Medium-дефектов, блокирующих выпуск, нет. Открыты только задачи 1.1–1.3, заменённые решением владельца от 2026-12-09.

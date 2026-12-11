@@ -1,14 +1,24 @@
 # Передача координации в новую сессию
 
-Точечный handoff-артефакт. Каноническое состояние — `docs/PROJECT_STATUS.md` и `docs/roadmap.md`; порядок задач — `openspec/changes/deliver-site-first-matching/tasks.md`. Этот файл можно удалить после успешного старта новой сессии.
+Точечный handoff-артефакт. Каноническое состояние — `docs/PROJECT_STATUS.md` и `docs/roadmap.md`. Change `deliver-site-first-matching` **заархивирован** (`openspec/changes/archive/2026-12-11-deliver-site-first-matching`); порядок задач — в его `tasks.md` внутри архива. Этот файл можно удалить после успешного старта новой сессии.
 
 ## Снимок на 2026-12-11
 
 - Ветка: `feat/crm-name-search`. Upstream `origin/feat/crm-name-search` = **`9dda1a4`** (база change). Текущий HEAD и число коммитов впереди перепроверять командами `git log --oneline -1` и `git rev-list --count origin/feat/crm-name-search..HEAD`; число растёт с каждым docs-коммитом и в тексте не фиксируется. **Push не выполнялся и не разрешён.**
-- Рабочее дерево чистое (`git status --short --untracked-files=all` пуст).
-- Change `deliver-site-first-matching`: **45 из 48** закрыто. Все этапы 0–5 закрыты.
-- Открыты только **1.1–1.3** — исторические «Claude Plan Review». Решением владельца от 2026-12-09 заменены согласованным порядком независимого ревью. **Не выполнять**, в `tasks.md` оставлены `[ ]` как маркеры.
+- Рабочее дерево содержит незакоммиченные изменения D4/D3, README и архив change; перед следующей работой смотреть `git status --short --untracked-files=all`.
+- Change `deliver-site-first-matching` **заархивирован**; 45/48 задач закрыто. Открыты только **1.1–1.3** — исторические «Claude Plan Review» (решение владельца 2026-12-09, **не выполнять**), в архивном `tasks.md` оставлены `[ ]` как маркеры.
+- `openspec validate --all --strict` — 14 passed / 0 failed.
+- Добавлены пакеты D4 (BOM + защита от CSV-формул) и D3 (пакетный экспорт); оба приняты после независимого ревью GLM 5.4 (READY WITH NOTES). Детали — в `PROJECT_STATUS.md`.
 - Локальные заметки владельца в корне (`m.md`, `аномалии сайта`, `замечания по макету`, `улучшение поиска.md`) в `.gitignore` — не читать и не трогать.
+
+## Следующие шаги выпуска
+
+1. **Коммит** текущих изменений (D4, D3, README, архив change, синхронизированные спеки) — по решению владельца.
+2. **Merge/push**: целевой remote/ветка — `organization/feat/crm-name-search` → `organization/main`; `origin` (`437i/client-matcher`) только дублирует.
+3. **Production-гейты P-1…P-6** из `docs/production.md` — выполняет владелец (он же ответственная команда деплоя).
+4. **Read-only smoke** на production-хосте, затем контролируемая запись `POST /links` с отдельным согласованием.
+5. **Бэклог** (не блокирует): D5 (парсер ссылки без хвостового `/`), CSV SITE-адаптер без `FullName` (демо-автопоиск), D3-бюджет таймаута экспорта при >350 уникальных CRM ID.
+
 
 ## Закрытые пакеты (этап 5 и последние frontend)
 
