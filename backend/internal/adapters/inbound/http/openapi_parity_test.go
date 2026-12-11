@@ -915,8 +915,9 @@ func TestCSVExportMatchesDocumentedSemantics(t *testing.T) {
 	const header = exportCSVHeader
 	responseSchema(t, doc, exportPath, http.MethodGet, http.StatusOK, "text/csv")
 	response := doc.Paths.Find(exportPath).Get.Responses.Status(http.StatusOK).Value
-	if response.Description == nil || *response.Description != strings.TrimSuffix(header, "\n") {
-		t.Fatalf("OpenAPI must document the CSV columns in order: %q", header)
+	columns := strings.TrimSuffix(strings.TrimPrefix(header, "\ufeff"), "\n")
+	if response.Description == nil || *response.Description != columns {
+		t.Fatalf("OpenAPI must document the CSV columns in order: %q", columns)
 	}
 	tests := []struct {
 		name  string
@@ -931,6 +932,34 @@ func TestCSVExportMatchesDocumentedSemantics(t *testing.T) {
 			crm:   &stubCRM{found: client.CRMClient{ID: "7", SourceFullName: "Иванов, \"Иван\"", Birthday: &client.Date{Year: 1990, Month: 1, Day: 2}}},
 			site:  &stubSite{found: client.SiteClient{ID: 9, FullName: "SITE\nКлиент", Birthday: &client.Date{Year: 1988, Month: 3, Day: 4}}},
 			want:  header + "9,\"SITE\nКлиент\",1988-03-04,7,\"Иванов, \"\"Иван\"\"\",1990-01-02\n",
+		},
+		{
+			name:  "formula prefixes with canonical IDs and birthdays",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: -9}}},
+			crm:   &stubCRM{found: client.CRMClient{ID: "7", SourceFullName: "+7 900", Birthday: &client.Date{Year: 1990, Month: 1, Day: 2}}},
+			site:  &stubSite{found: client.SiteClient{ID: -9, FullName: "=1+1", Birthday: &client.Date{Year: 1988, Month: 3, Day: 4}}},
+			want:  header + "-9,'=1+1,1988-03-04,7,'+7 900,1990-01-02\n",
+		},
+		{
+			name:  "at and minus prefixes",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: 9}}},
+			crm:   &stubCRM{found: client.CRMClient{ID: "7", SourceFullName: "@user"}},
+			site:  &stubSite{found: client.SiteClient{ID: 9, FullName: "-Имя"}},
+			want:  header + "9,'-Имя,,7,'@user,\n",
+		},
+		{
+			name:  "tab prefix",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: 9}}},
+			crm:   &stubCRM{found: client.CRMClient{ID: "7", SourceFullName: "\tИван"}},
+			site:  &stubSite{found: validSite},
+			want:  header + "9,Иван Иванов,1990-01-01,7,'\tИван,\n",
+		},
+		{
+			name:  "carriage return prefix",
+			links: &stubLink{links: []link.ClientLink{{CRMID: "7", SiteID: 9}}},
+			crm:   &stubCRM{found: client.CRMClient{ID: "7", SourceFullName: "\rИван"}},
+			site:  &stubSite{found: validSite},
+			want:  header + "9,Иван Иванов,1990-01-01,7,\"'\rИван\",\n",
 		},
 		{
 			name:  "missing CRM card",

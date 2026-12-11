@@ -578,7 +578,7 @@ func TestCreateLinkErrors(t *testing.T) {
 	}
 }
 
-const exportCSVHeader = "site_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday\n"
+const exportCSVHeader = "\ufeffsite_id,site_full_name,site_birthday,crm_id,crm_full_name,crm_birthday\n"
 
 func TestCreateListAndExport(t *testing.T) {
 	srv := newTestServer(t, &memLinkRepo{})
