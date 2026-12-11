@@ -7,9 +7,9 @@ Apply the [product principles](product-principles.md) to the order of steps, the
 
 A first-time user should be able to complete the task without reading technical documentation, knowing what an API is, or asking a colleague which button to press. The current interface follows these steps:
 
-1. Find a person in the main database.
-2. Choose the correct record using full name, date of birth and organization.
-3. Enter the record number received after adding the person to the site.
+1. Enter the record number received after adding the child to the site and load the site record.
+2. Get automatic candidates from the main database. If needed, search manually by full name, Bitrix ID or a link to a Bitrix record.
+3. Choose the correct child's record using the full name, date of birth and record number.
 4. Review both records together.
 5. Save the relationship and understand that it was saved.
 6. Find previously saved relationships and download the CSV when needed.
@@ -19,12 +19,12 @@ Do not claim that real users tested the interface unless actual sessions with su
 ## Language and copy
 
 - The entire interface is in clear, natural Russian. Use short sentences and familiar verbs.
-- Write for a colleague, not for a developer. Prefer “Основная база”, “База сайта”, “Номер записи”, “Найти клиента”, “Проверить данные”, “Сохранить связь”.
+- Write for a colleague, not for a developer. Prefer “Основная база”, “База сайта”, “Номер записи на сайте”, “Проверка выбранной пары”, “Сохранить связь”.
 - If the acronym CRM is useful, introduce it as “Основная база (CRM)”; do not use unexplained technical abbreviations.
 - Avoid technical words in user-facing copy: endpoint, API, JSON, HTTP, запрос, payload, сервер, mutation, cache, UUID, status code, backend, frontend.
-- Explain the site ID beside the field, e.g. “Введите номер записи, который вы получили при добавлении клиента на сайт”. Do not assume the user knows what an ID means.
+- Explain the site ID beside the field, e.g. “Вы получили номер при добавлении ребёнка на сайт. Кандидаты появятся автоматически.” Do not assume the user knows what an ID means.
 - Labels must remain visible above inputs. Placeholder text is an example, never the only label.
-- Button text must describe the result: “Найти клиента”, “Найти запись на сайте”, “Сохранить связь”, “Скачать CSV”. Avoid “OK”, “Submit”, “Продолжить” without context.
+- Button text must describe the result: “загрузить запись”, “искать”, “Сохранить связь”, “Скачать CSV”, “Изменить выбор”. Avoid “OK”, “Submit”, “Продолжить” without context.
 - Do not expose raw error codes, stack traces, SQL text or developer-oriented details. Map known API error codes to calm, actionable Russian messages; preserve the real meaning and do not invent a recovery path that the system cannot perform.
 - Do not blame the user. Prefer “Запись с таким номером не найдена. Проверьте номер и попробуйте ещё раз” over terse or accusatory messages.
 
@@ -35,13 +35,13 @@ Do not claim that real users tested the interface unless actual sessions with su
 - Keep one visually dominant primary action at a time. Secondary actions must look secondary.
 - Do not make the user navigate between multiple pages or tabs for the normal matching task.
 - Do not add dashboards, charts, activity feeds, decorative statistics, sidebars, settings pages, onboarding tours or multi-step wizards unless evidence shows they solve a real user problem.
-- Use progressive disclosure only for optional explanations. Never hide the selected person, site record, key identifiers, validation result or next required action.
+- Use progressive disclosure only for optional explanations. Never hide the selected child's record, site record, key identifiers, validation result or next required action.
 - Do not rely on icons alone. Pair meaningful icons with visible text; icon-only controls are exceptional and need accessible names and a tooltip.
 
 ## Safe and predictable workflow
 
-- For Stage 5, CRM search starts automatically after about 300 ms of pause once the query reaches the minimum length. Do not send a request for every keystroke. Enter and the clearly labelled button can start the search immediately.
-- Search results must be easy to distinguish. Show full name prominently, then date of birth and organization. Keep the record ID visible but secondary. Never select a candidate automatically.
+- Manual CRM search by name starts automatically after about 300 ms of pause once the query is eligible for name search. Do not send a request for every keystroke. Enter and the “искать” button can start the search immediately.
+- Search results must be easy to distinguish. Show full name prominently, then date of birth. Keep the record ID visible but secondary. Never select a candidate automatically.
 - Make the selected CRM record unmistakable and provide a simple “Изменить выбор” action.
 - In the current interface, a click or Enter starts site lookup. When proposing lookup changes, evaluate the need for that action against the product principles. Show the returned record before saving.
 - Before saving, show a compact review with both records and both IDs. Use clear labels (“Основная база” and “База сайта”) so the user can see exactly which records will be linked.
@@ -74,7 +74,7 @@ Use inline messages near the relevant control for field-specific problems. Use a
 - Prioritise hierarchy, alignment, whitespace and readable text over decoration. Avoid excessive cards nested inside cards, strong gradients, glassmorphism, tiny metadata, dense borders and gratuitous animation.
 - Use a consistent spacing scale and typography scale. Body text should normally be at least 16 CSS px; helper text should remain comfortably readable (prefer 14 CSS px or larger).
 - Inputs and primary buttons should be comfortably large (aim for at least 44 CSS px height). Give interactive controls enough spacing to avoid accidental clicks.
-- Full names, organization names and long Russian text must wrap without clipping or overlapping controls.
+- Full names and long Russian text must wrap without clipping or overlapping controls.
 - Format dates consistently for Russian users (e.g. 15.04.1982), while preserving the actual calendar date from the API.
 - Do not use colour as the sole way to communicate selected, successful, invalid or pending states. Combine colour with text, icon or border/shape.
 - Avoid motion that is not useful. Respect reduced-motion preferences.
