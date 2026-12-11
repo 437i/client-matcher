@@ -29,13 +29,14 @@
 | `994ac70` | 4.1 | SITE-first каркас |
 | `c72a372` | 4.8 | Генерация `frontend/src/api/schema.d.ts` |
 
-## Подтверждённые проверки (на коде HEAD `8afe8a2`; последующие коммиты меняют только docs)
+## Подтверждённые проверки (на коде `8c40d1e`, последний коммит, менявший backend/frontend; далее только docs)
 
 - Backend из `backend/`: `go test ./...` — 1056 pass / 0 fail / 8 skip; `go vet ./...` — 0; `go build ./...` — 0.
 - Frontend из `frontend/`: `npm test` — 8/8 файлов, 227/227; `npm run lint` — 0; `npm run typecheck` — 0; `npm run build` — 0.
 - OpenAPI parity PASS; `schema.d.ts` побайтово воспроизводится из `swagger.yaml`.
 - `openspec validate deliver-site-first-matching --strict` — valid; `git diff --check` — чисто; секретов в diff нет.
 - 8 skip — интеграционные тесты без DSN. Реальные Bitrix24/SITE PostgreSQL не проверялись.
+- Повторная сверка после последних docs-коммитов: backend и frontend тесты PASS, strict validation valid, `git diff --check` чисто.
 
 ## Бэклог (не блокирует, не создаёт цикл ревью)
 
