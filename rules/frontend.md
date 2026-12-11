@@ -5,12 +5,13 @@ Apply the [product principles](product-principles.md) when designing, implementi
 
 ## Product scope
 
-Frontend — небольшое русскоязычное SPA для сотрудника фонда. Текущий реализованный сценарий:
-1. Ввести имя/фамилию или фрагмент ФИО и найти кандидатов в CRM.
-2. Выбрать конкретного CRM-клиента.
-3. Ввести известный `site_id` и получить данные записи сайта для визуальной сверки.
-4. Отправить пару ID на backend для проверки и сохранения.
-5. Видеть ранее сохранённые связи после перезапуска и скачать CSV со всеми связями.
+Frontend — небольшое русскоязычное SPA для сотрудника фонда. Текущий реализованный сценарий SITE-first:
+1. Ввести известный `site_id` и получить запись сайта.
+2. Получить автоматических кандидатов CRM или найти вручную по ФИО, ID либо ссылке на карточку Bitrix.
+3. Выбрать конкретного CRM-клиента.
+4. Проверить пару и при необходимости подтвердить расхождения.
+5. Явно сохранить связь.
+6. Видеть ранее сохранённые связи после перезапуска и скачать CSV со всеми связями.
 
 Это внутренний рабочий инструмент, а не публичный сайт, CRM-клон или полноценная админ-платформа.
 
@@ -26,19 +27,20 @@ Frontend — небольшое русскоязычное SPA для сотру
 ## Existing API (verify before implementation)
 
 - `GET /api/v1/crm-clients?q=...` — CRM search; query param `q` is required; returns an array of CRM client DTOs.
+- `POST /api/v1/crm-clients/search` — manual search; JSON body `{ mode: "name", query }` or `{ mode: "id", id }`; returns an array of CRM client DTOs.
 - `GET /api/v1/site-clients/{id}` — loads a site record by known ID.
-- `POST /api/v1/links` — JSON body `{ crm_id, site_id }`; creates a link after backend validation.
+- `GET /api/v1/site-clients/{id}/candidates` — loads the site record and up to 50 automatic CRM candidates; returns `site_client`, `candidates`, `search_status` (`completed` | `not_performed`) and, only for `not_performed`, `search_reason` (`no_searchable_name`).
+- `POST /api/v1/link-assessments` — JSON body `{ crm_id, site_id }`; returns status, checks, conflicts, optional token/expiry and minimal site/CRM cards.
+- `POST /api/v1/links` — JSON body `{ crm_id, site_id, assessment_token }`, plus `confirmed` and optional `reason` for `requires_confirmation`; creates a link after backend validation.
 - `GET /api/v1/links` — returns saved ID pairs and creation timestamps.
-- `GET /api/v1/links/export.csv` — downloads CSV (`crm_id,site_id`). Use normal browser download/navigation, not JSON parsing.
+- `GET /api/v1/links/export.csv` — downloads a six-column CSV (`site_id, site_full_name, site_birthday, crm_id, crm_full_name, crm_birthday`). Use normal browser download/navigation, not JSON parsing.
 - `GET /healthz` — operational endpoint, not a user workflow requirement.
 
 Actual DTO fields are defined by OpenAPI. In the checked-in contract:
-- CRM: `id`, `full_name`, `last_name`, `first_name`, optional `patronymic`, `birthday`, `clinic`.
-- Site: `id`, `short_name`, `last_name`, `birthday`.
+- CRM: `id`, `full_name`, `birthday` (nullable), `bitrix_url`.
+- Site: `id`, `full_name`, `birthday` (nullable).
 - Link: `id`, `crm_id`, `site_id`, `created_at`.
 - Error: `code`, `message`.
-
-The task describes an organization name; the current API field is `clinic`. Present it in Russian UI with an appropriate user-facing label (e.g. «Организация/клиника») without changing the API field name.
 
 ## Recommended stack
 
