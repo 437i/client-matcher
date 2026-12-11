@@ -43,53 +43,49 @@ export function SiteLookupStep({ siteIdInput, site, disabled = false, inputRef, 
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <CardContent>
-          <form className="flex flex-col gap-3" onSubmit={handleSubmit} noValidate>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor={inputId} className="text-base">Номер записи на сайте</Label>
-              <p id={hintId} className="text-base text-muted-foreground">
-                Это номер, который вы получили при добавлении клиента на сайт. Кандидаты из основной базы появятся автоматически.
-              </p>
-              <Input
-                ref={fieldRef}
-                id={inputId}
-                name="site-id"
-                value={siteIdInput}
-                inputMode="numeric"
-                enterKeyHint="search"
-                autoComplete="off"
-                disabled={disabled}
-                required
-                onChange={(event) => {
-                  setValidationMessage(undefined)
-                  onSiteIdChange(event.target.value)
-                }}
-                aria-describedby={fieldError ? [hintId, errorId].join(' ') : hintId}
-                aria-invalid={Boolean(fieldError)}
-              />
-              <p id={errorId} role="alert" className="text-base font-medium text-destructive empty:sr-only">
-                {fieldError ?? site.errorMessage}
-              </p>
-            </div>
-
+    <Card className="overflow-visible">
+      <CardContent className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">Запись сайта</h2>
+        <form className="flex flex-col gap-2" onSubmit={handleSubmit} noValidate>
+          <Label htmlFor={inputId} className="text-base">Номер записи на сайте</Label>
+          <p id={hintId} className="text-sm text-muted-foreground">
+            Вы получили номер при добавлении ребёнка на сайт. Кандидаты появятся автоматически.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              ref={fieldRef}
+              id={inputId}
+              name="site-id"
+              value={siteIdInput}
+              inputMode="numeric"
+              enterKeyHint="search"
+              autoComplete="off"
+              disabled={disabled}
+              required
+              onChange={(event) => {
+                setValidationMessage(undefined)
+                onSiteIdChange(event.target.value)
+              }}
+              aria-describedby={fieldError ? [hintId, errorId].join(' ') : hintId}
+              aria-invalid={Boolean(fieldError)}
+            />
             <Button type="submit" disabled={disabled || isLoading} className="w-fit max-w-full whitespace-normal text-base">
               загрузить запись
             </Button>
-          </form>
-        </CardContent>
-      </Card>
+          </div>
+          <p id={errorId} role="alert" className="text-base font-medium text-destructive empty:sr-only">
+            {fieldError ?? site.errorMessage}
+          </p>
+        </form>
 
-      <p role="status" className="text-base empty:sr-only">
-        {disabled ? 'Сохраняем связь…' : isLoading ? 'Загружаем запись сайта и ищем кандидатов…' : ''}
-      </p>
+        <p role="status" className="text-base empty:sr-only">
+          {disabled ? 'Сохраняем связь…' : isLoading ? 'Загружаем запись сайта и ищем кандидатов…' : ''}
+        </p>
 
-      {record && (
-        <Card className="border-primary/40">
-          <CardContent className="flex flex-col gap-3">
-            <h2 className="text-lg font-semibold">База сайта</h2>
-            <p className="break-words text-base font-medium">{record.full_name?.trim() || 'Имя не указано'}</p>
+        {record && (
+          <div className="flex flex-col gap-2 border-t border-border pt-3">
+            <h3 className="text-lg font-semibold">База сайта</h3>
+            <p className="text-base font-medium wrap-anywhere">{record.full_name?.trim() || 'Имя не указано'}</p>
             <dl className="flex flex-col gap-1 text-base">
               <div className="flex flex-wrap gap-x-2">
                 <dt className="text-muted-foreground">Дата рождения:</dt>
@@ -97,12 +93,12 @@ export function SiteLookupStep({ siteIdInput, site, disabled = false, inputRef, 
               </div>
               <div className="flex flex-wrap gap-x-2">
                 <dt className="text-muted-foreground">Номер записи на сайте:</dt>
-                <dd>{record.id}</dd>
+                <dd className="min-w-0 wrap-anywhere">{record.id}</dd>
               </div>
             </dl>
-          </CardContent>
-        </Card>
-      )}
-    </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }

@@ -27,10 +27,10 @@ describe('доступность рабочего экрана', () => {
     const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
     expect(region).toHaveAttribute('tabindex', '0')
     const table = within(region).getByRole('table', {
-      name: 'Сохранённые связи между клиентами основной базы и записями сайта',
+      name: 'Сохранённые связи между детьми основной базы и записями сайта',
     })
     expect(table.querySelector('caption')).toHaveTextContent(
-      'Сохранённые связи между клиентами основной базы и записями сайта',
+      'Сохранённые связи между детьми основной базы и записями сайта',
     )
     for (const header of within(table).getAllByRole('columnheader')) {
       expect(header).toHaveAttribute('scope', 'col')
@@ -54,7 +54,7 @@ describe('доступность рабочего экрана', () => {
     installFetchMock(baseRoutes())
     const { container } = renderApp()
     await lookupSiteRecord(userEvent.setup())
-    expect(await screen.findByRole('region', { name: 'Найденные клиенты' })).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Найденные дети' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'База сайта' })).toBeVisible()
 
     await expectNoSeriousViolations(container)

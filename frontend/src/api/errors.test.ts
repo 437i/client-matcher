@@ -24,8 +24,8 @@ describe('messageForError', () => {
     const siteConflict = messageForError(new ApiError('site_already_linked', 409))
 
     expect(crmConflict).not.toBe(siteConflict)
-    expect(crmConflict).toContain('Этот клиент основной базы уже связан с другой записью на сайте')
-    expect(siteConflict).toContain('Эта запись на сайте уже связана с другим клиентом основной базы')
+    expect(crmConflict).toContain('Карточка этого ребёнка уже связана с другой записью на сайте')
+    expect(siteConflict).toContain('Эта запись на сайте уже связана с другим ребёнком из основной базы')
   })
 
   it('не утверждает, что текущая пара уже сохранена', () => {
@@ -47,7 +47,7 @@ describe('messageForError', () => {
       'Запись с таким номером не найдена. Проверьте номер и попробуйте ещё раз.',
     )
     expect(messageForError(new ApiError('query_empty', 400))).toContain(
-      'Введите имя или фамилию клиента',
+      'Введите имя или фамилию ребёнка',
     )
     expect(messageForError(new ApiError('invalid_body', 400))).toContain('Попробуйте ещё раз')
     expect(messageForError(new ApiError('internal_error', 500))).toContain('администратору')
@@ -106,13 +106,13 @@ describe('messageForError', () => {
   it('предлагает перевыбрать клиента, когда клиента в основной базе нет', () => {
     const message = messageForError(new ApiError('crm_client_not_found', 404))
 
-    expect(message).toContain('Повторите поиск и выберите клиента заново')
+    expect(message).toContain('Повторите поиск и выберите карточку заново')
     expect(message).not.toContain('Проверьте данные')
   })
 
   it('предлагает ввести имя или фамилию клиента', () => {
     expect(messageForError(new ApiError('invalid_query', 400))).toContain(
-      'Введите имя или фамилию клиента',
+      'Введите имя или фамилию ребёнка',
     )
   })
 })

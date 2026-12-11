@@ -277,7 +277,7 @@ describe('ручной поиск CRM', () => {
     expect(assessmentBodies(calls)).toEqual([originalPair, { ...originalPair, crm_id: crmClientC.id }])
 
     await user.click(changeChoice())
-    expect(candidates().getByRole('region', { name: 'Найденные клиенты' })).toHaveFocus()
+    expect(candidates().getByRole('region', { name: 'Найденные дети' })).toHaveFocus()
     expect(candidates().getByRole('heading', { name: crmClientC.full_name })).toBeVisible()
     expect(input()).toHaveValue('Королёв')
     expect(manualCalls(calls)).toHaveLength(1)
@@ -519,7 +519,7 @@ describe('автоматическая проверка пары', () => {
     const list = review().getByRole('list', { name: 'Почему эту пару нельзя сохранить' })
     expect(list.parentElement).toHaveClass('border-destructive')
     expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'Клиента больше нет в основной базе. Измените выбор клиента.',
+      'Карточки ребёнка больше нет в основной базе. Выберите другого ребёнка.',
       'Запись на сайте не найдена. Проверьте номер записи.',
       'Эта запись Bitrix уже связана с другой записью сайта. Выберите другого кандидата.',
       'Эта запись сайта уже связана с записью Bitrix. Выберите другую запись сайта.',
@@ -600,7 +600,7 @@ describe('автоматическая проверка пары', () => {
       expect(await screen.findByText(siteClientD.full_name)).toBeVisible()
     } else {
       await user.click(screen.getByRole('button', { name: action }))
-      expect(await screen.findByRole('region', { name: 'Найденные клиенты' })).toBeVisible()
+      expect(await screen.findByRole('region', { name: 'Найденные дети' })).toBeVisible()
       expect(screen.getByText(siteClientB.full_name)).toBeVisible()
     }
     expect(screen.queryByRole('region', { name: reviewName })).not.toBeInTheDocument()
@@ -658,13 +658,13 @@ async function expectStartAfterSave() {
   const message = await screen.findByText(/Готово\. Связь сохранена/)
   expect(message).toHaveAttribute('role', 'status')
   expect(message).toHaveClass('bg-success-surface', 'text-success')
-  expect(message).toHaveTextContent('клиент основной базы № 1352 и запись на сайте № 3586')
+  expect(message).toHaveTextContent('карточка ребёнка № 1352 в основной базе и запись на сайте № 3586')
   expect(siteInput()).toHaveValue('')
   expect(siteInput()).toHaveFocus()
   expect(screen.queryByRole('heading', { name: 'База сайта' })).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: reviewName })).not.toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: 'Найденные клиенты' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Найденные дети' })).not.toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: 'Причина подтверждения' })).not.toBeInTheDocument()
 }
@@ -915,10 +915,10 @@ describe('явное сохранение пары', () => {
     }])
     await lookupSiteRecord(user, siteClientD.id)
     expect(screen.queryByRole('region', { name: reviewName })).not.toBeInTheDocument()
-    if (attempts === 0 || !screen.queryByRole('region', { name: 'Найденные клиенты' })) {
+    if (attempts === 0 || !screen.queryByRole('region', { name: 'Найденные дети' })) {
       await waitFor(() => expect(screen.getByRole('button', { name: 'загрузить запись' })).toBeEnabled())
     }
-    if (!screen.queryByRole('region', { name: 'Найденные клиенты' })) {
+    if (!screen.queryByRole('region', { name: 'Найденные дети' })) {
       await user.click(screen.getByRole('button', { name: 'загрузить запись' }))
     }
     await selectFirstCandidate(user)
@@ -1083,7 +1083,7 @@ describe('поздний ответ сохранения', () => {
         expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
       } else {
         const alert = (await screen.findByText(previousFailure)).closest('[role="alert"]') as HTMLElement
-        expect(alert).toHaveTextContent('№ 1352 и запись на сайте № 3586')
+        expect(alert).toHaveTextContent('Карточка ребёнка № 1352 в основной базе и запись на сайте № 3586')
         await user.click(within(alert).getByRole('button', { name: 'Скрыть сообщение' }))
         expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
         expect(siteInput()).toHaveFocus()
@@ -1138,7 +1138,7 @@ describe('поздний ответ сохранения', () => {
       await selectFirstCandidate(user)
       await screen.findByRole('heading', { name: readyHeading })
       await user.click(saveButton())
-      await screen.findByRole('region', { name: 'Найденные клиенты' })
+      await screen.findByRole('region', { name: 'Найденные дети' })
       expect(screen.getAllByText(previousFailure)).toHaveLength(1)
       await selectFirstCandidate(user)
       await screen.findByRole('heading', { name: readyHeading })

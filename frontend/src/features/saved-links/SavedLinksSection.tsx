@@ -73,7 +73,7 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
               }}
             >
               <TableCaption className="sr-only">
-                Сохранённые связи между клиентами основной базы и записями сайта
+                Сохранённые связи между детьми основной базы и записями сайта
               </TableCaption>
               <TableHeader>
                 <TableRow>

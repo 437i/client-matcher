@@ -14,7 +14,7 @@ describe('SITE-first с клавиатуры', () => {
     const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
     expect(region).toHaveAttribute('tabindex', '0')
     expect(within(region).getByRole('table', {
-      name: 'Сохранённые связи между клиентами основной базы и записями сайта',
+      name: 'Сохранённые связи между детьми основной базы и записями сайта',
     })).toBeVisible()
     await user.tab()
     expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
@@ -40,7 +40,7 @@ describe('SITE-first с клавиатуры', () => {
     expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
     await user.keyboard('3586{Enter}')
 
-    const list = await screen.findByRole('region', { name: 'Найденные клиенты' })
+    const list = await screen.findByRole('region', { name: 'Найденные дети' })
     await user.tab()
     expect(screen.getByRole('button', { name: 'загрузить запись' })).toHaveFocus()
     await user.tab()
@@ -59,7 +59,7 @@ describe('SITE-first с клавиатуры', () => {
     expect(changeChoice).toHaveFocus()
     await user.keyboard('{Enter}')
 
-    const restored = screen.getByRole('region', { name: 'Найденные клиенты' })
+    const restored = screen.getByRole('region', { name: 'Найденные дети' })
     expect(restored).toHaveFocus()
     await user.tab()
     expect(within(restored).getByRole('link', { name: /Карточка в Bitrix № 1352/ })).toHaveFocus()

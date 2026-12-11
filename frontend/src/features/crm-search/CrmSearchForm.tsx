@@ -33,7 +33,7 @@ export function CrmSearchForm({ manual, disabled, onQueryChange, onSearch, onCle
   }
 
   return (
-    <details className="rounded-lg border border-border px-4" onToggle={(event) => setIsOpen(event.currentTarget.open)}>
+    <details className="rounded-lg border border-border bg-card px-4" onToggle={(event) => setIsOpen(event.currentTarget.open)}>
       <summary className="min-h-11 cursor-pointer rounded-sm py-2.5 text-base font-medium focus-visible:outline-2 focus-visible:outline-ring">
         Поиск вручную
       </summary>

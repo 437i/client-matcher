@@ -76,13 +76,13 @@ export function CrmCandidates({
           ref={listRef}
           role="region"
           tabIndex={0}
-          aria-label="Найденные клиенты"
-          className="crm-candidate-list mt-2 rounded-lg p-1 focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label="Найденные дети"
+          className="crm-candidate-list mt-2 rounded-lg border border-border bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <ul role="list" className="flex flex-col gap-3">
+          <ul role="list" className="divide-y divide-border">
             {candidates.map((candidate, index) => (
               <li key={index}>
-                <CandidateCard candidate={candidate} onSelect={onSelect} />
+                <CandidateRow candidate={candidate} onSelect={onSelect} />
               </li>
             ))}
           </ul>
@@ -92,7 +92,7 @@ export function CrmCandidates({
   )
 }
 
-function CandidateCard({ candidate, onSelect }: {
+function CandidateRow({ candidate, onSelect }: {
   candidate: CrmClient
   onSelect: (client: SelectedCrmClient) => void
 }) {
@@ -101,36 +101,36 @@ function CandidateCard({ candidate, onSelect }: {
   const birthday = formatCalendarDate(candidate.birthday)
 
   return (
-    <Card className="gap-0 py-0">
-      <CardContent className="flex flex-col gap-3 py-4">
+    <div className="flex flex-col gap-x-4 gap-y-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
         <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>
         <CrmDetails birthday={birthday} id={id} />
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {candidate.bitrix_url?.startsWith('https://') && (
-            <a
-              href={candidate.bitrix_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Карточка в Bitrix № ${fieldText(id)} (новая вкладка)`}
-              className="inline-flex min-h-11 items-center rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              Карточка в Bitrix
-            </a>
-          )}
-          <Button
-            type="button"
-            variant="secondary"
-            className="text-base"
-            aria-label={`выбрать: ${name}, ${birthday}, № ${fieldText(id)}`}
-            disabled={!id}
-            onClick={() => onSelect({ id, fullName: candidate.full_name, birthday: candidate.birthday })}
+        {!id && <p className="mt-1">У этого ребёнка нет номера, сохранить связь с ним нельзя.</p>}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:shrink-0">
+        {candidate.bitrix_url?.startsWith('https://') && (
+          <a
+            href={candidate.bitrix_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Карточка в Bitrix № ${fieldText(id)} (новая вкладка)`}
+            className="inline-flex min-h-11 items-center rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
           >
-            выбрать
-          </Button>
-        </div>
-        {!id && <p>У этого клиента нет номера, сохранить связь с ним нельзя.</p>}
-      </CardContent>
-    </Card>
+            Карточка в Bitrix
+          </a>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          className="text-base"
+          aria-label={`выбрать: ${name}, ${birthday}, № ${fieldText(id)}`}
+          disabled={!id}
+          onClick={() => onSelect({ id, fullName: candidate.full_name, birthday: candidate.birthday })}
+        >
+          выбрать
+        </Button>
+      </div>
+    </div>
   )
 }
 

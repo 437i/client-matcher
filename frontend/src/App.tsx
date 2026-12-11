@@ -240,21 +240,21 @@ export default function App() {
   return (
     <div className="min-h-svh bg-background">
       <header className="border-b border-border bg-card">
-        <div className="mx-auto w-full max-w-4xl px-4 py-6">
+        <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
           <h1 className="text-2xl font-semibold text-foreground">
-            Связать клиента с записью на сайте
+            Связать ребёнка с записью на сайте
           </h1>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8">
+      <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
         <p role="status" className="rounded-lg bg-success-surface p-3 text-success empty:sr-only">
           {confirmation}
         </p>
         {state.previousSaveFailures.map((pair) => (
           <Alert key={pair.crmId + ':' + pair.siteId} variant="destructive" className="gap-2 border-destructive text-base">
             <p className="font-semibold">Не удалось сохранить ранее отправленную пару</p>
-            <p>Клиент основной базы № {pair.crmId} и запись на сайте № {pair.siteId}.</p>
+            <p>Карточка ребёнка № {pair.crmId} в основной базе и запись на сайте № {pair.siteId}.</p>
             <Button type="button" variant="outline" className="w-fit max-w-full whitespace-normal text-base" onClick={() => {
               dispatch({ type: 'dismiss-previous-save-failure', ...pair })
               siteInputRef.current?.focus()
@@ -283,38 +283,39 @@ export default function App() {
               />
             )}
           </div>
-          <CrmCandidates
-            result={state.site.result}
-            candidateError={state.site.candidateError}
-            manual={activeManual}
-            selected={displayedCrm}
-            isChoosing={state.choosingCrm}
-            siteInputRef={siteInputRef}
-            onSelect={(client) => {
-              if (!savingRef.current && !isSaving) dispatch({ type: 'select-crm', client })
-            }}
-            onStartChanging={() => {
-              if (!savingRef.current && !isSaving) dispatch({ type: 'start-changing-crm' })
-            }}
-          />
+          <div className="flex min-w-0 flex-col gap-4">
+            <CrmCandidates
+              result={state.site.result}
+              candidateError={state.site.candidateError}
+              manual={activeManual}
+              selected={displayedCrm}
+              isChoosing={state.choosingCrm}
+              siteInputRef={siteInputRef}
+              onSelect={(client) => {
+                if (!savingRef.current && !isSaving) dispatch({ type: 'select-crm', client })
+              }}
+              onStartChanging={() => {
+                if (!savingRef.current && !isSaving) dispatch({ type: 'start-changing-crm' })
+              }}
+            />
+            <LinkReviewStep
+              crmId={crmId && siteId ? displayedCrm?.id : undefined}
+              bitrixUrl={bitrixUrl}
+              assessment={assessment}
+              confirmed={state.confirmed}
+              reason={state.reason}
+              isSaving={isSaving}
+              canSave={expiry !== undefined && Boolean(prepareSaveRequest(state))}
+              alreadySaved={alreadySaved}
+              saveError={state.saveError}
+              reassessmentNotice={state.reassessmentNotice}
+              onSave={() => void handleSave()}
+              onConfirm={(checked) => dispatch({ type: 'set-confirmed', checked })}
+              onReasonChange={(value) => dispatch({ type: 'set-reason', value })}
+              onRetryAssessment={() => dispatch({ type: 'retry-assessment', version })}
+            />
+          </div>
         </div>
-
-        <LinkReviewStep
-          crmId={crmId && siteId ? displayedCrm?.id : undefined}
-          bitrixUrl={bitrixUrl}
-          assessment={assessment}
-          confirmed={state.confirmed}
-          reason={state.reason}
-          isSaving={isSaving}
-          canSave={expiry !== undefined && Boolean(prepareSaveRequest(state))}
-          alreadySaved={alreadySaved}
-          saveError={state.saveError}
-          reassessmentNotice={state.reassessmentNotice}
-          onSave={() => void handleSave()}
-          onConfirm={(checked) => dispatch({ type: 'set-confirmed', checked })}
-          onReasonChange={(value) => dispatch({ type: 'set-reason', value })}
-          onRetryAssessment={() => dispatch({ type: 'retry-assessment', version })}
-        />
 
         <SavedLinksSection
           links={savedLinks}

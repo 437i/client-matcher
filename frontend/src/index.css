@@ -111,15 +111,17 @@
   gap: 1.5rem;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 1024px) {
   .site-workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+    gap: 2rem;
   }
 
   .crm-candidate-list {
-    max-height: max(12rem, calc(100svh - 14rem));
+    max-height: max(24rem, calc(100dvh - 13rem));
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
 }
 

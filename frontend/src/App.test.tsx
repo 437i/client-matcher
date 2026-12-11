@@ -74,7 +74,7 @@ describe('SITE-first', () => {
     renderApp()
     await lookupSiteRecord(user)
 
-    const list = await screen.findByRole('region', { name: 'Найденные клиенты' })
+    const list = await screen.findByRole('region', { name: 'Найденные дети' })
     expect(screen.getByRole('heading', { name: 'Кандидаты из основной базы' })).toBeVisible()
     expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
     const candidates = within(list).getAllByRole('listitem')
@@ -97,7 +97,7 @@ describe('SITE-first', () => {
 
     await screen.findByRole('heading', { name: 'Связь можно сохранить' })
     await user.click(screen.getByRole('button', { name: 'Изменить выбор' }))
-    const restored = screen.getByRole('region', { name: 'Найденные клиенты' })
+    const restored = screen.getByRole('region', { name: 'Найденные дети' })
     const [restoredFirst, restoredSecond] = within(restored).getAllByRole('listitem')
     expect(within(restoredFirst!).getByText('1359')).toBeVisible()
     expect(within(restoredSecond!).getByText('1352')).toBeVisible()
@@ -116,10 +116,10 @@ describe('SITE-first', () => {
     renderApp()
     await lookupSiteRecord(userEvent.setup())
 
-    const list = within(await screen.findByRole('region', { name: 'Найденные клиенты' }))
+    const list = within(await screen.findByRole('region', { name: 'Найденные дети' }))
     expect(list.getByRole('heading', { name: 'Имя не указано' })).toBeVisible()
     expect(list.getByRole('button', { name: /^выбрать:/ })).toBeDisabled()
-    expect(list.getByText('У этого клиента нет номера, сохранить связь с ним нельзя.')).toBeVisible()
+    expect(list.getByText('У этого ребёнка нет номера, сохранить связь с ним нельзя.')).toBeVisible()
     expect(list.queryByRole('link')).not.toBeInTheDocument()
   })
 
@@ -156,7 +156,7 @@ describe('SITE-first', () => {
     await lookupSiteRecord(userEvent.setup())
     expect(await screen.findByText('По имени этой записи нельзя найти кандидатов автоматически.')).toBeVisible()
     expect(screen.getByText('Иванов')).toBeVisible()
-    expect(screen.queryByRole('region', { name: 'Найденные клиенты' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Найденные дети' })).not.toBeInTheDocument()
   })
 
   it('повторяет поиск с тем же номером после SITE 503', async () => {
