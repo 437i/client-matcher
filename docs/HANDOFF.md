@@ -4,7 +4,7 @@
 
 ## Снимок на 2026-12-11
 
-- Ветка: `feat/crm-name-search`. Upstream `origin/feat/crm-name-search` = **`9dda1a4`** (база change). Текущий HEAD и число коммитов впереди перепроверять командами `git log --oneline -1` и `git rev-list --count origin/feat/crm-name-search..HEAD` — на снимке было 41. **Push не выполнялся и не разрешён.**
+- Ветка: `feat/crm-name-search`. Upstream `origin/feat/crm-name-search` = **`9dda1a4`** (база change). Текущий HEAD и число коммитов впереди перепроверять командами `git log --oneline -1` и `git rev-list --count origin/feat/crm-name-search..HEAD`; число растёт с каждым docs-коммитом и в тексте не фиксируется. **Push не выполнялся и не разрешён.**
 - Рабочее дерево чистое (`git status --short --untracked-files=all` пуст).
 - Change `deliver-site-first-matching`: **45 из 48** закрыто. Все этапы 0–5 закрыты.
 - Открыты только **1.1–1.3** — исторические «Claude Plan Review». Решением владельца от 2026-12-09 заменены согласованным порядком независимого ревью. **Не выполнять**, в `tasks.md` оставлены `[ ]` как маркеры.
