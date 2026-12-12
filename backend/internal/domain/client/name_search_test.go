@@ -92,6 +92,32 @@ func TestMatchNameTokens(t *testing.T) {
 	}
 }
 
+func TestMatchNameTokensCandidateCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, candidate string
+		want                   int
+	}{
+		{"missing patronymic", "Иван Петров Сидорович", "Петров Иван", 1333},
+		{"full match", "Иван Петров Сидорович", "Петров Иван Сидорович", 3000},
+		{"distinct query words required", "Иван Петров Сидорович", "Петров Петров", 0},
+		{"one word candidate", "Иван Петров", "Петров", 0},
+		{"query shorter than candidate", "Иван Петров", "Петров Иван Сидорович", 2000},
+		{"aliases allowed for given name", "Ваня Сидорович", "Петров Иван", 0},
+		{"given name alias with extra word", "Ваня Петров Сидорович", "Петров Иван", 1213},
+		{"alias disallowed for surname", "Ваня Петров Сидорович", "Иван Петров", 0},
+		{"query over limit", strings.Repeat("Петров ", 64), "Петров", 0},
+		{"candidate over limit", "Петров", strings.Repeat("Петров ", 64), 0},
+		{"query at limit", strings.Repeat("Петров ", 63), "Петров Петров", 63},
+		{"query over limit with two-word candidate", strings.Repeat("Петров ", 64), "Петров Петров", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MatchNameTokens(TokenizeSearchQuery(tc.query), tokenizedCandidate(tc.candidate)); got != tc.want {
+				t.Errorf("score = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNameSearchFormsDoNotTransliteratePureLatin(t *testing.T) {
 	tokens := TokenizeName("sokolov")
 	if len(tokens) != 1 {
@@ -179,5 +205,37 @@ func TestAuthoritativeCRMSearchTokens(t *testing.T) {
 		if len(tokens) != tc.words || (MatchNameTokens(TokenizeSearchQuery(tc.query), tokens) > 0) != tc.matched {
 			t.Fatalf("%q searched as %q: %+v", tc.title, tc.query, tokens)
 		}
+	}
+}
+
+func TestTokenizeCRMNameInfersGivenNameFromTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, last, first, patronymic string
+		givenIndex                           int
+	}{
+		{"three words", "Волков Александр Николаевич", "", "", "", 1},
+		{"whitespace", "Волков  	 Александр", "", "	 ", "", 1},
+		{"confirmed surname takes priority", "Николаевич Волков Александр", "Волков", "", "Николаевич", 2},
+		{"confirmed surname at end", "Николаевич Александр Волков", "Волков", "", "", -1},
+		{"nonempty UF first", "Волков Александр Николаевич", "", "Алексей", "", -1},
+		{"hyphen", "Волков-Александр Николаевич", "Волков", "", "", -1},
+		{"dot", "Волков.Александр Николаевич", "", "", "", -1},
+		{"punctuation after confirmed surname", "Николаевич Волков.Александр", "Волков", "", "", -1},
+		{"surname conflict", "Волков Пётр", " ПЕТР ", "", "", -1},
+		{"patronymic conflict", "Волков Пётр", "Волков", "", " ПЕТР ", -1},
+		{"one word", "Александр", "", "", "", -1},
+		{"four words without confirmed surname", "Волков Александр Николаевич Младший", "", "", "", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tokens := TokenizeCRMName(CRMClient{SourceFullName: tc.title, LastName: tc.last, FirstName: tc.first, Patronymic: tc.patronymic})
+			if tc.givenIndex >= len(tokens) {
+				t.Fatalf("missing token at index %d", tc.givenIndex)
+			}
+			for i, token := range tokens {
+				if token.IsGivenName != (i == tc.givenIndex) {
+					t.Errorf("token %d (%s): IsGivenName = %v, want %v", i, token.Forms[0].Value, token.IsGivenName, i == tc.givenIndex)
+				}
+			}
+		})
 	}
 }

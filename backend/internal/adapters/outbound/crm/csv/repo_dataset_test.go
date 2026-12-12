@@ -157,7 +157,7 @@ func TestStage0FullDataset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if digest := fmt.Sprintf("%x", sha256.Sum256(encoded)); digest != "ab255e5cbdf56331f7ea20fa98f76fbed1e74a9342265dc710391bc00ac4c6df" {
+	if digest := fmt.Sprintf("%x", sha256.Sum256(encoded)); digest != "983405b0b6b2c2a2693683eea61bdfd21e132930b8e76d74f67fb3edc7544e48" {
 		t.Fatalf("ordered search snapshot: %s", digest)
 	}
 	// The known date discrepancy must not remove the selected search candidate.

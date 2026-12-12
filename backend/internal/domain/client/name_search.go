@@ -24,7 +24,7 @@ type SearchForm struct {
 // SearchToken представляет одно слово ФИО и допустимые формы его написания.
 type SearchToken struct {
 	Forms       []SearchForm
-	IsGivenName bool // true только для компонента FirstName в записи кандидата
+	IsGivenName bool // true только для слова с ролью имени в записи кандидата
 }
 
 // nameAliasGroups содержит только распространённые варианты имён, которые
@@ -100,12 +100,16 @@ func TokenizeSourceQuery(value string) []SearchToken {
 }
 
 // TokenizeCRMName строит поисковое представление структурированного ФИО.
-// Словарь кратких имён применяется только к FirstName, но не к фамилии или
-// отчеству. Исходные поля CRM при этом не изменяются.
+// Словарь кратких имён применяется только к слову с ролью имени.
+// Исходные поля CRM при этом не изменяются.
 func TokenizeCRMName(value CRMClient) []SearchToken {
 	if strings.TrimSpace(value.SourceFullName) != "" {
 		tokens := TokenizeName(value.SourceFullName)
-		_, first, _ := ConfirmedTitleRoles(TitleWords(value.SourceFullName), value)
+		words := TitleWords(value.SourceFullName)
+		last, first, patronymic := ConfirmedTitleRoles(words, value)
+		if !first.Present() && strings.TrimSpace(value.FirstName) == "" {
+			first = inferredTitleFirstName(words, value, last, patronymic)
+		}
 		for i := first.Start; i < min(first.End, len(tokens)); i++ {
 			tokens[i].IsGivenName = true
 			for _, alias := range nameAliases[tokens[i].Forms[0].Value] {
@@ -122,6 +126,29 @@ func TokenizeCRMName(value CRMClient) []SearchToken {
 	tokens = append(tokens, tokenizeName(value.FirstName, true, true)...)
 	tokens = append(tokens, tokenizeName(value.Patronymic, false, false)...)
 	return tokens
+}
+
+func inferredTitleFirstName(words []NameWord, value CRMClient, last, patronymic NameSpan) NameSpan {
+	index := 1
+	if last.Present() {
+		index = last.End
+	} else if len(words) > 3 {
+		return NameSpan{}
+	}
+	if index >= len(words) || patronymic.Contains(index) {
+		return NameSpan{}
+	}
+
+	raw := value.SourceFullName
+	if strings.TrimSpace(raw[words[0].End:words[1].Start]) != "" ||
+		strings.TrimSpace(raw[words[index-1].End:words[index].Start]) != "" {
+		return NameSpan{}
+	}
+	word := words[index].Primary
+	if word == NormalizeName(value.LastName) || word == NormalizeName(value.Patronymic) {
+		return NameSpan{}
+	}
+	return NameSpan{Start: index, End: index + 1}
 }
 
 func tokenizeName(value string, addAliases, isGivenName bool) []SearchToken {
@@ -167,12 +194,27 @@ func nameWords(normalized string) []string {
 }
 
 // MatchNameTokens возвращает оценку совпадения или 0, если запрос не подходит.
-// Каждое слово запроса должно соответствовать отдельному слову ФИО. Благодаря
-// этому запрос «Иван Иванов» не совпадёт с одной фамилией «Иванова».
+// Каждое слово короткой стороны должно соответствовать отдельному слову
+// другой стороны. Если запрос длиннее ФИО, требуется минимум два слова в ФИО,
+// а оценка уменьшается пропорционально доле сопоставленных слов запроса.
 // Чем выше оценка, тем точнее совпадение.
 func MatchNameTokens(query, candidate []SearchToken) int {
-	if len(query) == 0 || len(query) > len(candidate) || len(candidate) > 63 {
+	if len(query) == 0 || len(candidate) == 0 || len(query) > 63 || len(candidate) > 63 {
 		return 0
+	}
+
+	if len(query) > len(candidate) {
+		if len(candidate) < 2 {
+			return 0
+		}
+		scores := make([][]int, len(candidate))
+		for i := range candidate {
+			scores[i] = make([]int, len(query))
+			for j := range query {
+				scores[i][j] = matchToken(query[j], candidate[i])
+			}
+		}
+		return maxAssignmentScore(scores) * len(candidate) / len(query)
 	}
 
 	n, m := len(query), len(candidate)
@@ -183,7 +225,11 @@ func MatchNameTokens(query, candidate []SearchToken) int {
 			scores[i][j] = matchToken(query[i], candidate[j])
 		}
 	}
+	return maxAssignmentScore(scores)
+}
 
+func maxAssignmentScore(scores [][]int) int {
+	n, m := len(scores), len(scores[0])
 	// Прямоугольный алгоритм Венгера минимизирует отрицательные оценки.
 	// Нулевые рёбра исключены: если увеличивающего пути нет, полного назначения нет.
 	// Индекс 0 — фиктивный столбец для начала увеличивающего пути.

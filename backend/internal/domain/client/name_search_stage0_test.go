@@ -142,26 +142,41 @@ func TestStage0AssignmentMatchesExhaustiveSearch(t *testing.T) {
 		for j := range candidate {
 			candidate[j] = TokenizeName(words[(seed/7+j*5)%len(words)])[0]
 		}
-		var enumerate func(int, uint) int
-		enumerate = func(i int, used uint) int {
-			if i == n {
-				return 0
-			}
-			best := -1
-			for j := range candidate {
-				score := matchToken(query[i], candidate[j])
-				if used&(1<<j) != 0 || score == 0 {
-					continue
-				}
-				if rest := enumerate(i+1, used|(1<<j)); rest >= 0 {
-					best = max(best, score+rest)
-				}
-			}
-			return best
+		var want int
+		switch {
+		case n <= m:
+			want = exhaustiveNameAssignment(n, m, func(i, j int) int {
+				return matchToken(query[i], candidate[j])
+			})
+		case m >= 2:
+			base := exhaustiveNameAssignment(m, n, func(i, j int) int {
+				return matchToken(query[j], candidate[i])
+			})
+			want = base * m / n
 		}
-		want := max(0, enumerate(0, 0))
 		if got := MatchNameTokens(query, candidate); got != want {
 			t.Fatalf("seed %d (%dx%d): got %d, want %d", seed, n, m, got, want)
 		}
 	}
+}
+
+func exhaustiveNameAssignment(rows, columns int, score func(int, int) int) int {
+	var enumerate func(int, uint) int
+	enumerate = func(row int, used uint) int {
+		if row == rows {
+			return 0
+		}
+		best := -1
+		for column := 0; column < columns; column++ {
+			weight := score(row, column)
+			if used&(1<<column) != 0 || weight == 0 {
+				continue
+			}
+			if rest := enumerate(row+1, used|(1<<column)); rest >= 0 {
+				best = max(best, weight+rest)
+			}
+		}
+		return best
+	}
+	return max(0, enumerate(0, 0))
 }

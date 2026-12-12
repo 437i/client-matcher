@@ -27,6 +27,48 @@ type searchSite struct {
 	err    error
 }
 
+type candidateRecallCRM []client.CRMClient
+
+func (records candidateRecallCRM) Search(_ context.Context, query string, limit int) ([]client.CRMClient, error) {
+	queryTokens := client.TokenizeSearchQuery(query)
+	var candidates []client.CRMClient
+	for _, record := range records {
+		if len(candidates) == limit {
+			break
+		}
+		if client.MatchNameTokens(queryTokens, client.TokenizeCRMName(record)) > 0 {
+			candidates = append(candidates, record)
+		}
+	}
+	return candidates, nil
+}
+
+func (candidateRecallCRM) GetByID(context.Context, string) (client.CRMClient, error) {
+	panic("unexpected GetByID")
+}
+
+func TestSearchSiteCandidatesIncludesRecallMatches(t *testing.T) {
+	crm := candidateRecallCRM{
+		{ID: "1", LastName: "Петров", FirstName: "Иван"},
+		{ID: "2", SourceFullName: "Волков Александр Николаевич"},
+	}
+	for _, tc := range []struct{ name, fullName, wantID string }{
+		{"missing CRM patronymic", "Иван Петров Сидорович", "1"},
+		{"alias with blank CRM first name", "Саша Волков", "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := searchSite{record: client.SiteClient{FullName: tc.fullName}}
+			result, err := NewClientSearchService(crm, site).SearchSiteCandidates(context.Background(), 73)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.SearchStatus != SiteCandidateSearchCompleted || len(result.Candidates) != 1 || result.Candidates[0].ID != tc.wantID {
+				t.Fatalf("status = %s, candidates = %+v, want completed with CRM ID %s", result.SearchStatus, result.Candidates, tc.wantID)
+			}
+		})
+	}
+}
+
 func (f searchSite) GetByID(context.Context, int64) (client.SiteClient, error) {
 	return f.record, f.err
 }
