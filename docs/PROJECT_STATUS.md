@@ -14,7 +14,7 @@
 
 **Проверки (координатор, текущее дерево).** Backend: `go test ./...` — все ok; `go vet`, `go build` — 0; `gofmt -l` — пусто; `git diff --check` — чисто; `TestStage0*` — ok (снимок `983405…` не изменён). Frontend: `typecheck`, `lint`, `test` (256 passed, 8 файлов), `build` — успешно. `openspec validate birthday-tiebreak --strict` — valid; `--all --strict` — 15/15. Задачи `birthday-tiebreak` закрыты (12/12).
 
-**Статус.** Закоммичено комбинированно (пакеты 1+2). Sync спецификаций и Archive `birthday-tiebreak` — отдельным запросом владельца; порядок синка дельт: сначала пакет 1 (уже в основной `frontend-app`), затем пакет 2.
+**Статус.** Закоммичено комбинированно (пакеты 1+2), коммит `4bbc17f`, запушен в `origin/main` и `organization/main`. Change `birthday-tiebreak` **синхронизирован и заархивирован** (`openspec/changes/archive/2026-12-14-birthday-tiebreak`); delta слита в `openspec/specs/site-first-candidate-search` (+2 требования: порядок с учётом даты, границы tie-break) и `openspec/specs/frontend-app` (+2: метка даты, границы метки). `openspec validate --all --strict` — 14/14.
 
 **Остаточные риски.** Tie-break работает после обрезки до 50, поэтому не поднимает карточку за пределами топ-50 по имени (соответствует требованию «состав не меняется»); метка «совпадает» — сигнал, не подтверждение личности (assessment и подтверждение не тронуты); реальный Bitrix/PostgreSQL, браузер и WCAG-аудит не прогонялись.
 
