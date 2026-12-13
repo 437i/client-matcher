@@ -286,19 +286,26 @@ func TestSearchSiteCandidatesHTTP(t *testing.T) {
 		t.Fatal("completed response contains search_reason")
 	}
 	for _, tc := range []struct {
-		id         string
-		wantStatus string
-		wantReason string
+		id              string
+		siteID          int64
+		fullName        string
+		crmErr          error
+		crmResults      []client.CRMClient
+		wantStatus      string
+		wantReason      string
+		wantCalled      bool
+		wantCandidateID string
 	}{
-		{id: "3591", wantStatus: "completed"},
-		{id: "3592", wantStatus: "not_performed", wantReason: "no_searchable_name"},
+		{id: "3591", siteID: 3591, fullName: "Найденная запись", wantStatus: "completed", wantCalled: true},
+		{id: "3592", siteID: 3592, wantStatus: "not_performed", wantReason: "no_searchable_name"},
+		{id: "3593", siteID: 3593, fullName: "И", wantStatus: "not_performed", wantReason: "query_too_short"},
+		{id: "3594", siteID: 3594, fullName: "Иванов Иван", crmErr: errors.Join(ports.ErrCRMSearchFailed, ports.ErrCRMSearchIncomplete), crmResults: []client.CRMClient{{ID: "500", SourceFullName: "Иванов Иван"}}, wantStatus: "partial", wantReason: "page_budget_exceeded", wantCalled: true, wantCandidateID: "500"},
+		{id: "3595", siteID: 3595, fullName: "Иванов Иван", crmErr: ports.ErrCRMSearchIncomplete, wantStatus: "partial", wantReason: "page_budget_exceeded", wantCalled: true},
 	} {
 		crm.ctx = nil
-		crm.results = nil
-		site.record = client.SiteClient{ID: 3591, FullName: "Найденная запись"}
-		if tc.wantReason != "" {
-			site.record = client.SiteClient{ID: 3592}
-		}
+		crm.results = tc.crmResults
+		crm.searchErr = tc.crmErr
+		site.record = client.SiteClient{ID: tc.siteID, FullName: tc.fullName}
 		rec = do(t, srv, http.MethodGet, "/api/v1/site-clients/"+tc.id+"/candidates", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status %d: %s", tc.id, rec.Code, rec.Body)
@@ -323,8 +330,23 @@ func TestSearchSiteCandidatesHTTP(t *testing.T) {
 		if reason != tc.wantReason {
 			t.Errorf("%s search_reason = %q", tc.id, reason)
 		}
-		if string(response["candidates"]) != "[]" {
-			t.Errorf("%s candidates = %s, want []", tc.id, response["candidates"])
+		if tc.wantCandidateID == "" {
+			if string(response["candidates"]) != "[]" {
+				t.Errorf("%s candidates = %s, want []", tc.id, response["candidates"])
+			}
+		} else {
+			var candidates []map[string]json.RawMessage
+			if err := json.Unmarshal(response["candidates"], &candidates); err != nil || len(candidates) != 1 {
+				t.Fatalf("%s candidates = %s (%v), want 1", tc.id, response["candidates"], err)
+			}
+			assertKeys(t, candidates[0], []string{"id", "full_name", "birthday", "bitrix_url"})
+			var candidateID string
+			if err := json.Unmarshal(candidates[0]["id"], &candidateID); err != nil {
+				t.Fatalf("%s candidate id: %v", tc.id, err)
+			}
+			if candidateID != tc.wantCandidateID {
+				t.Errorf("%s candidate id = %q, want %q", tc.id, candidateID, tc.wantCandidateID)
+			}
 		}
 		var card map[string]json.RawMessage
 		if err := json.Unmarshal(response["site_client"], &card); err != nil {
@@ -334,8 +356,8 @@ func TestSearchSiteCandidatesHTTP(t *testing.T) {
 		if string(card["birthday"]) != "null" {
 			t.Errorf("%s: birthday = %s, want null", tc.id, card["birthday"])
 		}
-		if called := crm.ctx != nil; called != (tc.wantStatus == "completed") {
-			t.Fatalf("%s: CRM called = %t", tc.wantStatus, called)
+		if called := crm.ctx != nil; called != tc.wantCalled {
+			t.Fatalf("%s: CRM called = %t, want %t", tc.id, called, tc.wantCalled)
 		}
 	}
 }
@@ -912,6 +934,8 @@ func TestManualSearchValidationDoesNotReadSources(t *testing.T) {
 		{`{"mode":"name","query":"Иван","id":null}`, 400, "invalid_body"},
 		{`{"mode":"id","id":"01"}`, 400, "invalid_body"},
 		{`{"mode":"name","query":"   "}`, 400, "invalid_body"},
+		{`{"mode":"name","query":"И"}`, 400, "query_too_short"},
+		{`{"mode":"name","query":" А "}`, 400, "query_too_short"},
 		{`{"mode":"id","id":1}`, 400, "invalid_body"},
 		{`{"mode":"id","id":"1"} {}`, 400, "invalid_body"},
 		{strings.Repeat(" ", 16*1024+1), 413, "request_too_large"},
@@ -922,6 +946,23 @@ func TestManualSearchValidationDoesNotReadSources(t *testing.T) {
 		assertManualSearchError(t, rec, tc.status, tc.code)
 		if crm.searchCalls != 0 || crm.getCalls != 0 || site.ctx != nil {
 			t.Fatal("invalid body reached source")
+		}
+	}
+}
+
+func TestManualSearchNameBoundariesAndExhaustion(t *testing.T) {
+	for _, query := range []string{"Ив", "А Б"} {
+		crm := &manualSearchCRM{results: []client.CRMClient{{ID: "1"}}}
+		srv := newSiteCandidateTestServer(t, crm, &siteCandidateSite{})
+		body := fmt.Sprintf(`{"mode":"name","query":%q}`, query)
+		if rec := do(t, srv, http.MethodPost, manualSearchPath, body); rec.Code != 200 || crm.searchCalls != 1 || crm.query != query {
+			t.Fatalf("query %q: %d %s, calls=%d", query, rec.Code, rec.Body, crm.searchCalls)
+		}
+		crm.err = ports.ErrCRMSearchIncomplete
+		assertManualSearchError(t, do(t, srv, http.MethodPost, manualSearchPath, body), 502, "crm_search_failed")
+		crm.err = nil
+		if rec := do(t, srv, http.MethodGet, "/api/v1/crm-clients?q=%D0%98", ""); rec.Code != 200 || crm.query != "И" {
+			t.Fatalf("legacy GET: %d %s, query=%q", rec.Code, rec.Body, crm.query)
 		}
 	}
 }

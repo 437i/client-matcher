@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import type { SiteCandidateSearch } from '@/api/client'
+import { siteClientB } from '@/test/utils'
+
 import {
   assessmentExpiry,
   saveRequest,
@@ -28,6 +31,10 @@ describe('parseManualQuery', () => {
     [card, { kind: 'id', id: '1352' }],
     [' ' + cardPrefix + '9223372036854775807/ ', { kind: 'id', id: '9223372036854775807' }],
     ['Иванов', { kind: 'name', query: 'Иванов' }],
+    ['И', { kind: 'too-short' }],
+    ['Ив', { kind: 'name', query: 'Ив' }],
+    [' А ', { kind: 'too-short' }],
+    ['А Б', { kind: 'name', query: 'А Б' }],
     ['  Иван Петров  ', { kind: 'name', query: 'Иван Петров' }],
     ['', { kind: 'empty' }],
     [' \t\n ', { kind: 'empty' }],
@@ -83,6 +90,39 @@ describe('parseManualQuery', () => {
 const clientA = { id: '1352', fullName: 'Иванов Иван', birthday: '1982-04-15', clinic: 'Организация' }
 const clientC = { id: '1354', fullName: 'Королёв Пётр', birthday: '2001-09-09', clinic: 'НИИ' }
 const siteRecord = { id: '3586', shortName: 'Ваня', lastName: 'Иванов', birthday: '1982-04-15' }
+
+describe('site-candidates-finished', () => {
+  const requestId = 1
+  const loading = workflowReducer(
+    workflowReducer(initialWorkflowState, { type: 'change-site-id', value: siteClientB.id }),
+    { type: 'site-lookup-started', requestId },
+  )
+
+  const cases = [
+    ['completed', undefined, 'loaded'],
+    ['partial', 'page_budget_exceeded', 'loaded'],
+    ['not_performed', 'no_searchable_name', 'loaded'],
+    ['not_performed', 'query_too_short', 'loaded'],
+    ['partial', undefined, 'failed'],
+    ['partial', 'no_searchable_name', 'failed'],
+    ['completed', 'page_budget_exceeded', 'failed'],
+    ['not_performed', undefined, 'failed'],
+    ['not_performed', 'page_budget_exceeded', 'failed'],
+  ] satisfies [SiteCandidateSearch['search_status'], SiteCandidateSearch['search_reason'], 'loaded' | 'failed'][]
+
+  it.each(cases)('для статуса %s и причины %s переходит в %s', (status, reason, expected) => {
+    const result: SiteCandidateSearch = {
+      site_client: siteClientB,
+      candidates: [],
+      search_status: status,
+      ...(reason === undefined ? {} : { search_reason: reason }),
+    }
+    const state = workflowReducer(loading, { type: 'site-candidates-finished', requestId, outcome: { result } })
+
+    expect(state.site.status).toBe(expected)
+    expect(state.site.result).toEqual(expected === 'loaded' ? result : undefined)
+  })
+})
 
 function stateWithLoadedPair(): WorkflowState {
   let state = workflowReducer(initialWorkflowState, { type: 'select-crm', client: clientA })

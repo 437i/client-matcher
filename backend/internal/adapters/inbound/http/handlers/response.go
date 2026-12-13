@@ -56,6 +56,8 @@ func mapError(err error) apiError {
 		return apiError{http.StatusBadGateway, "crm_source_invalid_response", "Внутренняя ошибка сервера"}
 	case errors.Is(err, ports.ErrCRMSearchFailed):
 		return apiError{http.StatusBadGateway, "crm_search_failed", "Внутренняя ошибка сервера"}
+	case errors.Is(err, ports.ErrCRMSearchIncomplete):
+		return apiError{http.StatusBadGateway, "crm_search_failed", "Внутренняя ошибка сервера"}
 	case errors.Is(err, client.ErrInvalidSourceData):
 		return apiError{http.StatusBadGateway, "invalid_source_client_data", "Источник вернул некорректные данные клиента"}
 	case errors.Is(err, client.ErrCRMNotFound):

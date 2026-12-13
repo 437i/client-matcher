@@ -114,7 +114,7 @@ export interface paths {
         put?: never;
         /**
          * Ручной поиск в CRM
-         * @description Для mode=name передайте непустой после удаления внешних пробелов query. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+         * @description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
          */
         post: {
             parameters: {
@@ -139,7 +139,7 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.CRMClientResponse"][];
                     };
                 };
-                /** @description invalid_body */
+                /** @description invalid_body или query_too_short при имени короче двух Unicode-кодовых точек */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -715,7 +715,7 @@ export interface paths {
         };
         /**
          * Автоматический поиск кандидатов CRM по записи сайта
-         * @description Возвращает карточку SITE и до 50 кандидатов CRM. При completed массив может быть пуст. Если у SITE нет пригодного для поиска имени, возвращает not_performed, пустой массив и search_reason=no_searchable_name. В остальных успешных ответах search_reason отсутствует.
+         * @description Возвращает карточку SITE и до 50 кандидатов CRM. При partial кандидаты накоплены до исчерпания бюджета страниц. Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
          */
         get: {
             parameters: {
@@ -947,9 +947,9 @@ export interface components {
         "handlers.SiteCandidateSearchResponse": {
             candidates?: components["schemas"]["handlers.CRMClientResponse"][];
             /** @enum {string} */
-            search_reason?: "no_searchable_name";
+            search_reason?: "no_searchable_name" | "page_budget_exceeded" | "query_too_short";
             /** @enum {string} */
-            search_status?: "completed" | "not_performed";
+            search_status?: "completed" | "partial" | "not_performed";
             site_client?: components["schemas"]["handlers.SiteClientResponse"];
         };
         "handlers.SiteClientResponse": {

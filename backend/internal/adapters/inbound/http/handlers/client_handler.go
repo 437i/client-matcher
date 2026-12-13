@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -86,7 +88,7 @@ func (h *ClientHandler) GetSiteClient(c *gin.Context) {
 // SearchSiteCandidates получает запись SITE и автоматически ищет кандидатов CRM.
 //
 // @Summary Автоматический поиск кандидатов CRM по записи сайта
-// @Description Возвращает карточку SITE и до 50 кандидатов CRM. При completed массив может быть пуст. Если у SITE нет пригодного для поиска имени, возвращает not_performed, пустой массив и search_reason=no_searchable_name. В остальных успешных ответах search_reason отсутствует.
+// @Description Возвращает карточку SITE и до 50 кандидатов CRM. При partial кандидаты накоплены до исчерпания бюджета страниц. Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
 // @Tags site
 // @Produce json
 // @Param id path string true "Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы." example(3586)
@@ -120,14 +122,14 @@ func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
 // SearchManual выполняет ручной поиск по имени или ID CRM.
 //
 // @Summary Ручной поиск в CRM
-// @Description Для mode=name передайте непустой после удаления внешних пробелов query. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+// @Description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
 // @Tags crm
 // @Accept json
 // @Produce json
 // @Param byName body handlers.ManualSearchByNameRequest true "Поиск по имени"
 // @Param byID body handlers.ManualSearchByIDRequest true "Поиск по ID"
 // @Success 200 {array} handlers.CRMClientResponse
-// @Failure 400 {object} handlers.ErrorResponse "invalid_body"
+// @Failure 400 {object} handlers.ErrorResponse "invalid_body или query_too_short при имени короче двух Unicode-кодовых точек"
 // @Failure 404 {object} handlers.ErrorResponse "crm_client_not_found при достоверном отсутствии карточки"
 // @Failure 413 {object} handlers.ErrorResponse "request_too_large для тела больше 16 КиБ"
 // @Failure 499 {object} handlers.ErrorResponse "request_canceled"
@@ -145,6 +147,10 @@ func (h *ClientHandler) SearchManual(c *gin.Context) {
 	var clients []client.CRMClient
 	switch req.Mode {
 	case "name":
+		if utf8.RuneCountInString(strings.TrimSpace(req.Query)) < 2 {
+			respondBadRequest(c, "query_too_short", "Введите не менее двух символов имени или фамилии")
+			return
+		}
 		clients, err = h.clientService.SearchClients(c.Request.Context(), req.Query)
 	case "id":
 		var record client.CRMClient

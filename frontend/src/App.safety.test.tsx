@@ -142,6 +142,25 @@ describe('ручной поиск CRM', () => {
     expectSitePreserved()
   })
 
+  it('не планирует поиск и не отправляет POST для одного символа', async () => {
+    const { calls } = await setup()
+    vi.useFakeTimers()
+    const schedule = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      enterQuery('И')
+      expect(schedule.mock.calls.some(([, delay]) => delay === 300)).toBe(false)
+      await advance(300)
+      expect(manualCalls(calls)).toHaveLength(0)
+
+      fireEvent.click(searchButton())
+      expect(screen.getByText('Введите не менее двух букв имени или фамилии.')).toBeVisible()
+      expect(manualCalls(calls)).toHaveLength(0)
+    } finally {
+      schedule.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it.each([
     ['1352', 'Enter'],
     [bitrixCard, 'кнопку'],

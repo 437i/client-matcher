@@ -54,6 +54,7 @@ const bitrixCardPrefix = 'https://bitrix.podari-zhizn.ru/page/children_database/
 type ManualQuery =
   | { kind: 'empty' }
   | { kind: 'name'; query: string }
+  | { kind: 'too-short' }
   | { kind: 'id'; id: string }
   | { kind: 'invalid-id' }
   | { kind: 'invalid-url' }
@@ -77,6 +78,7 @@ export function parseManualQuery(input: string): ManualQuery {
   if (/^[+-]?\d+$/.test(query)) {
     return isCanonicalCrmId(query) ? { kind: 'id', id: query } : { kind: 'invalid-id' }
   }
+  if (Array.from(query).length < 2) return { kind: 'too-short' }
   return { kind: 'name', query }
 }
 
@@ -258,8 +260,10 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       }
 
       if (!Array.isArray(result.candidates) || (
-        result.search_status !== 'completed' &&
-        !(result.search_status === 'not_performed' && result.search_reason === 'no_searchable_name')
+        !(result.search_status === 'completed' && result.search_reason === undefined) &&
+        !(result.search_status === 'partial' && result.search_reason === 'page_budget_exceeded') &&
+        !(result.search_status === 'not_performed' &&
+          (result.search_reason === 'no_searchable_name' || result.search_reason === 'query_too_short'))
       )) {
         return {
           ...state,

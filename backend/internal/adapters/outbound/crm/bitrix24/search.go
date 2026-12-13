@@ -49,12 +49,18 @@ func (r *Repo) Search(ctx context.Context, query string, limit int) ([]client.CR
 	defer cancel()
 	result, err := r.search(searchCtx, query, limit)
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+			return nil, ctxErr
+		}
 		if err != nil {
 			return nil, bitrixError{itemList, ctxErr, err}
 		}
 		return nil, ctxErr
 	}
 	if searchErr := searchCtx.Err(); searchErr != nil {
+		if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+			err = nil
+		}
 		return nil, bitrixError{itemList, ports.ErrCRMSearchFailed, errors.Join(searchErr, err)}
 	}
 	return result, err
@@ -74,17 +80,28 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	}
 	records := make(map[string]client.CRMClient)
 	remaining := r.policy.maxPages
-	if err := r.collect(ctx, predicates(sourceTokens), records, &remaining); err != nil {
+	collectErr := r.collect(ctx, predicates(sourceTokens), records, &remaining)
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if collectErr != nil && !errors.Is(collectErr, errPages) {
+		return nil, collectErr
 	}
 	ranked, err := rank(ctx, tokens, records)
 	if err != nil {
 		return nil, err
 	}
-	if r.policy.expandTypos && len(ranked) == 0 && remaining > 0 {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if collectErr == nil && r.policy.expandTypos && len(ranked) == 0 && remaining > 0 {
 		if extra := typoPredicates(tokens); len(extra) > 0 && len(extra) <= r.policy.maxConditions {
-			if err := r.collect(ctx, extra, records, &remaining); err != nil {
+			collectErr = r.collect(ctx, extra, records, &remaining)
+			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if collectErr != nil && !errors.Is(collectErr, errPages) {
+				return nil, collectErr
 			}
 			ranked, err = rank(ctx, tokens, records)
 			if err != nil {
@@ -99,6 +116,9 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if collectErr != nil {
+		return out, bitrixError{itemList, ports.ErrCRMSearchFailed, errors.Join(ports.ErrCRMSearchIncomplete, errPages)}
 	}
 	return out, nil
 }

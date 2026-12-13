@@ -33,6 +33,7 @@ const candidateSearchErrorMessage = 'Не удалось получить кан
 const messagesByCode: Record<string, string> = {
   invalid_query: 'Введите имя или фамилию ребёнка и попробуйте ещё раз.',
   query_empty: 'Введите имя или фамилию ребёнка — были введены только пробелы.',
+  query_too_short: 'Введите не менее двух букв имени или фамилии.',
   invalid_body: 'Что-то пошло не так при сохранении. Попробуйте ещё раз.',
   assessment_token_required: 'Для сохранения сначала проверьте пару.',
   invalid_assessment_token: 'Не удалось сохранить связь по предыдущей проверке.',

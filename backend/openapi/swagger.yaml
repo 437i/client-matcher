@@ -181,10 +181,13 @@ components:
                 search_reason:
                     enum:
                         - no_searchable_name
+                        - page_budget_exceeded
+                        - query_too_short
                     type: string
                 search_status:
                     enum:
                         - completed
+                        - partial
                         - not_performed
                     type: string
                 site_client:
@@ -275,7 +278,7 @@ paths:
                 - crm
     /api/v1/crm-clients/search:
         post:
-            description: Для mode=name передайте непустой после удаления внешних пробелов query. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+            description: Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
             requestBody:
                 content:
                     application/json:
@@ -303,7 +306,7 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
-                    description: invalid_body
+                    description: invalid_body или query_too_short при имени короче двух Unicode-кодовых точек
                 "404":
                     content:
                         application/json:
@@ -644,7 +647,7 @@ paths:
                 - site
     /api/v1/site-clients/{id}/candidates:
         get:
-            description: Возвращает карточку SITE и до 50 кандидатов CRM. При completed массив может быть пуст. Если у SITE нет пригодного для поиска имени, возвращает not_performed, пустой массив и search_reason=no_searchable_name. В остальных успешных ответах search_reason отсутствует.
+            description: Возвращает карточку SITE и до 50 кандидатов CRM. При partial кандидаты накоплены до исчерпания бюджета страниц. Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
             parameters:
                 - description: Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
                   example: "3586"

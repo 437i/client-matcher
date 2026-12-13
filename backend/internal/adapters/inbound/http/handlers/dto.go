@@ -86,8 +86,8 @@ type SiteClientResponse struct {
 type SiteCandidateSearchResponse struct {
 	SiteClient   SiteClientResponse  `json:"site_client"`
 	Candidates   []CRMClientResponse `json:"candidates"`
-	SearchStatus string              `json:"search_status" enums:"completed,not_performed"`
-	SearchReason string              `json:"search_reason,omitempty" enums:"no_searchable_name"`
+	SearchStatus string              `json:"search_status" enums:"completed,partial,not_performed"`
+	SearchReason string              `json:"search_reason,omitempty" enums:"no_searchable_name,page_budget_exceeded,query_too_short"`
 }
 
 type LinkResponse struct {

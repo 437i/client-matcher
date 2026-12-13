@@ -246,6 +246,33 @@ func TestSearchSiteCandidatesSkipsCRMWithoutSearchTokens(t *testing.T) {
 	}
 }
 
+func TestSearchSiteCandidatesPartialAndShortName(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		fullName   string
+		crmErr     error
+		wantStatus SiteCandidateSearchStatus
+		wantReason string
+		wantCalls  int
+	}{
+		{"partial", "Иванов Иван", errors.Join(ports.ErrCRMSearchFailed, ports.ErrCRMSearchIncomplete), SiteCandidateSearchPartial, SiteCandidateSearchPageBudget, 1},
+		{"one rune", " И ", nil, SiteCandidateSearchNotPerformed, SiteCandidateSearchTooShort, 0},
+		{"two runes", "Ив", nil, SiteCandidateSearchCompleted, "", 1},
+		{"one rune multibyte", " А ", nil, SiteCandidateSearchNotPerformed, SiteCandidateSearchTooShort, 0},
+		{"two tokens", "А Б", nil, SiteCandidateSearchCompleted, "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			order := []string{}
+			crm := &orderedSearchCRM{order: &order, clients: []client.CRMClient{{ID: "1"}}, err: tc.crmErr}
+			site := &orderedSearchSite{order: &order, record: client.SiteClient{ID: 2, FullName: tc.fullName}}
+			got, err := NewClientSearchService(crm, site).SearchSiteCandidates(context.Background(), 2)
+			if err != nil || got.SearchStatus != tc.wantStatus || got.SearchReason != tc.wantReason || len(order) != 1+tc.wantCalls {
+				t.Fatalf("result=%+v order=%v err=%v", got, order, err)
+			}
+		})
+	}
+}
+
 func TestSearchSiteCandidatesPropagatesErrorsWithoutPartialResult(t *testing.T) {
 	cause := &wrappedSourceCause{label: "site cause"}
 	for _, tc := range []struct {

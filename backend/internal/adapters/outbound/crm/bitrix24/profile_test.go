@@ -129,7 +129,7 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	slices.Sort(exactIDs)
 	wantTop := exactIDs[:50]
 
-	profile := func(query string, want error, width, pageCalls int) {
+	profile := func(query string, want error, width, pageCalls int, wantTop []string) {
 		t.Helper()
 		var samples []time.Duration
 		calls.Store(0)
@@ -138,7 +138,7 @@ func TestSyntheticSearchProfile(t *testing.T) {
 			start := time.Now()
 			got, err := repo.Search(t.Context(), query, 50)
 			samples = append(samples, time.Since(start))
-			if !errors.Is(err, want) || want != nil && got != nil || want == nil && len(got) != 50 {
+			if !errors.Is(err, want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (want == errPages) || len(got) != len(wantTop) {
 				t.Fatalf("profile %q: %d records, %v", query, len(got), err)
 			}
 			for i, record := range got {
@@ -154,9 +154,15 @@ func TestSyntheticSearchProfile(t *testing.T) {
 		t.Logf("%s: OR width=%d, pages/attempts=%d, p50=%v p95=%v, mean fake server=%v", query, width, pageCalls, samples[9], samples[18], time.Duration(serverTime.Load())/time.Duration(len(samples)))
 	}
 	repo.policy.maxPages = 12
-	profile("Иванов", errPages, 625, 12)
+	partialIDs := make([]string, 0, len(exactIDs))
+	for _, id := range exactIDs {
+		if len(id) < 3 || id <= "600" {
+			partialIDs = append(partialIDs, id)
+		}
+	}
+	profile("Иванов", errPages, 625, 12, partialIDs[:50])
 	repo.policy.maxPages = defaultBudget
-	profile("Иванов", nil, 625, 13)
+	profile("Иванов", nil, 625, 13, wantTop)
 	queries := []struct{ value, id string }{{"Малиновв", fmt.Sprint(population)}, {"Галубева", fmt.Sprint(population - 1)}, {"Карнеев", fmt.Sprint(population - 2)}, {"Берзеина", fmt.Sprint(population - 3)}}
 	for _, expand := range []bool{false, true} {
 		repo.policy.expandTypos = expand
@@ -198,6 +204,7 @@ func TestExpansionSharedBudget(t *testing.T) {
 	}{
 		{"deduplicate across filters", [][]byte{listPage(nil, map[string]any{"id": 1, "title": "Другой"}), listPage(nil, row, map[string]any{"id": 2, "title": "Малинов"})}, 2, 2, nil},
 		{"exhaustion", [][]byte{listPage(nil), listPage(b24test.Ptr(50), row)}, 2, 2, errPages},
+		{"no budget to expand", [][]byte{listPage(nil)}, 1, 1, nil},
 		{"error", [][]byte{listPage(nil), b24test.ErrorBody("ACCESS_DENIED", "private")}, 2, 2, ports.ErrCRMSourceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,8 +213,26 @@ func TestExpansionSharedBudget(t *testing.T) {
 			repo.policy.expandTypos = true
 			repo.policy.maxPages = tc.budget
 			got, err := repo.Search(t.Context(), "Малиновв", 50)
-			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || tc.want != nil && got != nil || tc.want == nil && (len(got) != 1 || got[0].ID != "2") {
+			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) {
 				t.Fatalf("expansion: %v, %v, %d calls", got, err, len(p.Calls()))
+			}
+			switch tc.name {
+			case "deduplicate across filters":
+				if len(got) != 1 || got[0].ID != "2" {
+					t.Fatalf("got %v", got)
+				}
+			case "exhaustion":
+				if len(got) != 1 || got[0].ID != "1" {
+					t.Fatalf("got %v", got)
+				}
+			case "no budget to expand":
+				if got == nil || len(got) != 0 {
+					t.Fatalf("got %v", got)
+				}
+			default:
+				if got != nil {
+					t.Fatalf("got %v", got)
+				}
 			}
 		})
 	}
@@ -234,7 +259,7 @@ func TestExpansionDefaultSharedPageBudget(t *testing.T) {
 			repo.policy.expandTypos = true
 			got, err := repo.Search(t.Context(), "Малиновв", 50)
 			calls := p.CallsTo(itemList)
-			if !errors.Is(err, tc.want) || (tc.want != nil && got != nil) || (tc.want == nil && (len(got) != 1 || got[0].ID != "1")) || len(calls) != 20 {
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) || len(got) != 1 || got[0].ID != "1" || len(calls) != 20 {
 				t.Fatalf("expansion: %v, %v, %d calls", got, err, len(calls))
 			}
 			if calls[18].Params["start"] != float64(18*b24.DefaultPageSize) || calls[19].Params["start"] != nil {

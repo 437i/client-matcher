@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type RefObject } from 'react'
+import { TriangleAlert } from 'lucide-react'
 
 import type { CrmClient, SiteCandidateSearch } from '@/api/client'
 import { Button } from '@/components/ui/button'
@@ -29,6 +30,16 @@ export function CrmCandidates({
 }: CrmCandidatesProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const headingId = useId()
+  const partial = !manual && result?.search_status === 'partial'
+  const partialMessage = partial && (result.candidates?.length
+    ? 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
+    : 'Проверка остановлена: в просмотренной части совпадений нет. Найдите карточку вручную по номеру или ссылке.')
+  const partialNotice = partialMessage && (
+    <p className="flex items-start gap-2 rounded-md border border-amber-700/40 bg-amber-50 p-3 text-amber-950">
+      <TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+      <span>{partialMessage}</span>
+    </p>
+  )
 
   useEffect(() => {
     if (isChoosing) {
@@ -37,10 +48,15 @@ export function CrmCandidates({
   }, [isChoosing, siteInputRef])
 
   if (selected) {
-    return <SelectedCrmCard selected={selected} onStartChanging={onStartChanging} />
+    return (
+      <>
+        {partialNotice && <div role="status">{partialNotice}</div>}
+        <SelectedCrmCard selected={selected} onStartChanging={onStartChanging} />
+      </>
+    )
   }
 
-  const automaticCandidates = result?.search_status === 'completed' ? result.candidates ?? [] : undefined
+  const automaticCandidates = result && (result.search_status === 'completed' || result.search_status === 'partial') ? result.candidates ?? [] : undefined
   const candidates = manual ? (manual.status === 'loaded' ? manual.candidates : undefined) : automaticCandidates
   const searchError = manual ? manual.errorMessage : candidateError
   const showHeading = Boolean(manual || result || candidateError)
@@ -51,12 +67,15 @@ export function CrmCandidates({
         <h2 id={headingId} className="mb-2 text-lg font-semibold">Кандидаты из основной базы</h2>
       )}
       <div role="status" className="flex flex-col gap-2 empty:sr-only">
+        {partialNotice}
         {manual?.status === 'loading' && <p>Ищем в Bitrix…</p>}
         {!manual && result?.search_status === 'not_performed' && (
-          <p>По имени этой записи нельзя найти кандидатов автоматически.</p>
+          <p>{result.search_reason === 'query_too_short'
+            ? 'Имя в записи сайта слишком короткое для поиска. Найдите карточку вручную по номеру или ссылке.'
+            : 'По имени этой записи нельзя найти кандидатов автоматически.'}</p>
         )}
-        {candidates && <p>{'Найдено кандидатов: ' + candidates.length}</p>}
-        {candidates?.length === 0 && (
+        {candidates && (!partial || candidates.length > 0) && <p>{'Найдено кандидатов: ' + candidates.length}</p>}
+        {!partial && candidates?.length === 0 && (
           <>
             <p>Подходящие карточки не найдены.</p>
             <p>{manual

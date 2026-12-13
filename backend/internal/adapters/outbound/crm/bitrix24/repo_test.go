@@ -749,7 +749,7 @@ func TestSearchCursorAndBudget(t *testing.T) {
 		want          error
 	}{
 		{"last page on budget", [][]byte{listPage(nil, row)}, 1, 1, nil},
-		{"budget", [][]byte{listPage(b24test.Ptr(50), row)}, 1, 1, errPages},
+		{"budget", [][]byte{listPage(b24test.Ptr(50), row)}, 1, 1, ports.ErrCRMSearchIncomplete},
 		{"empty page", [][]byte{listPage(b24test.Ptr(50)), listPage(nil, row)}, 2, 2, nil},
 		{"zero", [][]byte{listPage(b24test.Ptr(0), row)}, 3, 1, ports.ErrCRMSourceInvalidResponse},
 		{"negative", [][]byte{listPage(b24test.Ptr(-1), row)}, 3, 1, ports.ErrCRMSourceInvalidResponse},
@@ -764,11 +764,11 @@ func TestSearchCursorAndBudget(t *testing.T) {
 			r := fakeRepo(p)
 			r.policy.maxPages = tc.budget
 			got, err := r.Search(t.Context(), "Иванов", 50)
-			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || tc.want != nil && got != nil || tc.want == nil && len(got) != 1 {
+			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || tc.want != nil && tc.want != ports.ErrCRMSearchIncomplete && got != nil || tc.want == nil && len(got) != 1 {
 				t.Fatalf("got %+v, %v, %d calls", got, err, len(p.Calls()))
 			}
-			if tc.want == errPages && !errors.Is(err, ports.ErrCRMSearchFailed) {
-				t.Fatalf("page budget classification: %v", err)
+			if tc.want == ports.ErrCRMSearchIncomplete && (!errors.Is(err, ports.ErrCRMSearchFailed) || !errors.Is(err, errPages) || len(got) != 1 || got[0].ID != "1") {
+				t.Fatalf("page budget result: %v %v", got, err)
 			}
 		})
 	}
@@ -810,10 +810,20 @@ func TestSearchDefaultPageBudget(t *testing.T) {
 			}
 			p := b24test.NewPortal(t).On(itemList, replies...)
 			got, err := fakeRepo(p).Search(t.Context(), "Иванов", 50)
-			if !errors.Is(err, tc.want) || (tc.want != nil && got != nil) || (tc.want == nil && len(got) != 20) || len(p.Calls()) != 20 {
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) || len(got) != 20 || len(p.Calls()) != 20 {
 				t.Fatalf("got %d records, %v, %d calls", len(got), err, len(p.Calls()))
 			}
 		})
+	}
+}
+
+func TestSearchEmptyPartial(t *testing.T) {
+	p := b24test.NewPortal(t).On(itemList, listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Другой"}))
+	repo := fakeRepo(p)
+	repo.policy.maxPages = 1
+	got, err := repo.Search(t.Context(), "Иванов", 50)
+	if !errors.Is(err, ports.ErrCRMSearchIncomplete) || got == nil || len(got) != 0 || len(p.Calls()) != 1 {
+		t.Fatalf("got %#v, %v, %d calls", got, err, len(p.Calls()))
 	}
 }
 

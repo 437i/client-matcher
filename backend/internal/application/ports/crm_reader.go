@@ -12,7 +12,8 @@ type CRMReader interface {
 	// Search ищет по любым компонентам ФИО, независимо от порядка слов.
 	// Реализация может использовать нормализацию, варианты имён и ранжирование.
 	// Возвращает не более limit кандидатов в стабильном порядке; пустой результат — не ошибка.
-	// Сбой выполнения поиска обозначается ErrCRMSearchFailed.
+	// При ErrCRMSearchIncomplete кандидаты валидны, ранжированы и ограничены limit.
+	// При любой другой ошибке кандидаты равны nil. Сбой обозначается ErrCRMSearchFailed.
 	Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error)
 
 	// GetByID возвращает client.ErrCRMNotFound (можно обёрнутую), если записи нет.

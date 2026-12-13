@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  baseRoutes, crmClientA, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp, savedLinkA,
+  assessmentPath, baseRoutes, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp, savedLinkA,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
 
@@ -145,6 +145,56 @@ describe('SITE-first', () => {
     expect(screen.getByText('Проверьте номер записи и попробуйте ещё раз.')).toBeVisible()
     expect(screen.getByText('Найдено кандидатов: 0')).toBeVisible()
     expect(screen.getByText('Маша Иванова')).toBeVisible()
+  })
+
+  it('объявляет неполную выдачу и сохраняет предупреждение после ручного выбора', async () => {
+    const { calls } = installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
+      search_status: 'partial', search_reason: 'page_budget_exceeded',
+    }) }]))
+    const user = userEvent.setup()
+    const warning = 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
+    const selectedCard = () => screen.queryByRole('heading', { name: 'Основная база (CRM)' })
+    renderApp()
+    await lookupSiteRecord(user)
+
+    expect((await screen.findByText(warning)).closest('[role="status"]')).toBeVisible()
+    const first = screen.getByRole('button', { name: new RegExp('^выбрать: ' + crmClientA.full_name) })
+    const second = screen.getByRole('button', { name: new RegExp('^выбрать: ' + crmClientC.full_name) })
+    expect(first).toBeEnabled()
+    expect(second).toBeEnabled()
+    expect(selectedCard()).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
+    expect(calls.filter(({ method, pathname }) =>
+      method === 'POST' && [assessmentPath, '/api/v1/links'].includes(pathname),
+    )).toHaveLength(0)
+
+    await user.click(second)
+    expect(selectedCard()).toBeVisible()
+    expect(screen.getByText(warning).closest('[role="status"]')).toBeVisible()
+  })
+
+  it('объясняет остановку поиска при пустой неполной выдаче', async () => {
+    installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
+      candidates: [], search_status: 'partial', search_reason: 'page_budget_exceeded',
+    }) }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+
+    expect(await screen.findByText('Проверка остановлена: в просмотренной части совпадений нет. Найдите карточку вручную по номеру или ссылке.')).toBeVisible()
+    expect(screen.queryByText('Подходящие карточки не найдены.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Найдено кандидатов: 0')).not.toBeInTheDocument()
+  })
+
+  it('объясняет пропуск автопоиска из-за слишком короткого имени', async () => {
+    installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
+      site_client: { ...siteClientB, full_name: 'И' }, candidates: [],
+      search_status: 'not_performed', search_reason: 'query_too_short',
+    }) }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+
+    expect(await screen.findByText('Имя в записи сайта слишком короткое для поиска. Найдите карточку вручную по номеру или ссылке.')).toBeVisible()
+    expect(screen.queryByText('По имени этой записи нельзя найти кандидатов автоматически.')).not.toBeInTheDocument()
   })
 
   it('показывает пропущенный автопоиск и сохраняет имя записи SITE', async () => {

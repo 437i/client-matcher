@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
@@ -17,8 +18,11 @@ type SiteCandidateSearchStatus string
 
 const (
 	SiteCandidateSearchCompleted    SiteCandidateSearchStatus = "completed"
+	SiteCandidateSearchPartial      SiteCandidateSearchStatus = "partial"
 	SiteCandidateSearchNotPerformed SiteCandidateSearchStatus = "not_performed"
 	SiteCandidateSearchNoName       string                    = "no_searchable_name"
+	SiteCandidateSearchPageBudget   string                    = "page_budget_exceeded"
+	SiteCandidateSearchTooShort     string                    = "query_too_short"
 )
 
 type SiteCandidateSearchResult struct {
@@ -88,10 +92,24 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 			SearchStatus: SiteCandidateSearchNotPerformed, SearchReason: SiteCandidateSearchNoName,
 		}, nil
 	}
+	if utf8.RuneCountInString(strings.TrimSpace(siteClient.FullName)) < 2 {
+		return &SiteCandidateSearchResult{
+			SiteClient: siteClient, Candidates: []client.CRMClient{},
+			SearchStatus: SiteCandidateSearchNotPerformed, SearchReason: SiteCandidateSearchTooShort,
+		}, nil
+	}
 
 	candidates, err := s.crmRepo.Search(ctx, siteClient.FullName, searchLimit)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
+	}
+	if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+		if candidates == nil {
+			candidates = []client.CRMClient{}
+		}
+		return &SiteCandidateSearchResult{
+			SiteClient: siteClient, Candidates: candidates, SearchStatus: SiteCandidateSearchPartial, SearchReason: SiteCandidateSearchPageBudget,
+		}, nil
 	}
 	if err != nil {
 		return nil, err
