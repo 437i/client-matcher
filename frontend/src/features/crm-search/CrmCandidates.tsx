@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, type RefObject } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { Info, TriangleAlert } from 'lucide-react'
 
 import type { CrmClient, SiteCandidateSearch } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { fieldText, formatCalendarDate } from '@/lib/format'
 import type { ManualSearchState, SelectedCrmClient } from '@/lib/workflow'
+
+// Лимит выдачи backend (searchLimit = 50).
+const SEARCH_LIMIT = 50
 
 type CrmCandidatesProps = {
   result: SiteCandidateSearch | undefined
@@ -58,6 +61,8 @@ export function CrmCandidates({
 
   const automaticCandidates = result && (result.search_status === 'completed' || result.search_status === 'partial') ? result.candidates ?? [] : undefined
   const candidates = manual ? (manual.status === 'loaded' ? manual.candidates : undefined) : automaticCandidates
+  const siteBirthday = result?.site_client?.birthday
+  const validSiteBirthday = isCalendarDate(siteBirthday) ? siteBirthday : undefined
   const searchError = manual ? manual.errorMessage : candidateError
   const showHeading = Boolean(manual || result || candidateError)
 
@@ -75,6 +80,16 @@ export function CrmCandidates({
             : 'По имени этой записи нельзя найти кандидатов автоматически.'}</p>
         )}
         {candidates && (!partial || candidates.length > 0) && <p>{'Найдено кандидатов: ' + candidates.length}</p>}
+        {!partial && !searchError && candidates && candidates.length >= SEARCH_LIMIT && (
+          <p className="flex items-start gap-2 rounded-md bg-muted p-3 text-foreground">
+            <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+            <span>
+              Показаны первые {SEARCH_LIMIT} совпадений. Если нужного ребёнка нет, {manual
+                ? 'уточните фамилию или имя.'
+                : 'найдите его вручную по номеру карточки или ссылке ниже.'}
+            </span>
+          </p>
+        )}
         {!partial && candidates?.length === 0 && (
           <>
             <p>Подходящие карточки не найдены.</p>
@@ -101,7 +116,7 @@ export function CrmCandidates({
           <ul role="list" className="divide-y divide-border">
             {candidates.map((candidate, index) => (
               <li key={index}>
-                <CandidateRow candidate={candidate} onSelect={onSelect} />
+                <CandidateRow candidate={candidate} siteBirthday={validSiteBirthday} onSelect={onSelect} />
               </li>
             ))}
           </ul>
@@ -111,8 +126,16 @@ export function CrmCandidates({
   )
 }
 
-function CandidateRow({ candidate, onSelect }: {
+function isCalendarDate(value: string | null | undefined): value is string {
+  if (!value || value.length !== 10 || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
+
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function CandidateRow({ candidate, siteBirthday, onSelect }: {
   candidate: CrmClient
+  siteBirthday: string | undefined
   onSelect: (client: SelectedCrmClient) => void
 }) {
   const id = candidate.id?.trim() ?? ''
@@ -124,6 +147,11 @@ function CandidateRow({ candidate, onSelect }: {
       <div className="min-w-0">
         <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>
         <CrmDetails birthday={birthday} id={id} />
+        {siteBirthday && isCalendarDate(candidate.birthday) && (
+          <p className="mt-1">
+            {candidate.birthday === siteBirthday ? 'Дата рождения совпадает' : 'Дата рождения не совпадает'}
+          </p>
+        )}
         {!id && <p className="mt-1">У этого ребёнка нет номера, сохранить связь с ним нельзя.</p>}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:shrink-0">

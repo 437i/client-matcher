@@ -1,8 +1,10 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -86,38 +88,73 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
-	if len(client.TokenizeSearchQuery(siteClient.FullName)) == 0 {
+	query := siteClient.FullName
+	queryTokens := client.TokenizeSearchQuery(query)
+	if len(queryTokens) == 0 {
 		return &SiteCandidateSearchResult{
 			SiteClient: siteClient, Candidates: []client.CRMClient{},
 			SearchStatus: SiteCandidateSearchNotPerformed, SearchReason: SiteCandidateSearchNoName,
 		}, nil
 	}
-	if utf8.RuneCountInString(strings.TrimSpace(siteClient.FullName)) < 2 {
+	if utf8.RuneCountInString(strings.TrimSpace(query)) < 2 {
 		return &SiteCandidateSearchResult{
 			SiteClient: siteClient, Candidates: []client.CRMClient{},
 			SearchStatus: SiteCandidateSearchNotPerformed, SearchReason: SiteCandidateSearchTooShort,
 		}, nil
 	}
 
-	candidates, err := s.crmRepo.Search(ctx, siteClient.FullName, searchLimit)
+	candidates, err := s.crmRepo.Search(ctx, query, searchLimit)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
+	status, reason := SiteCandidateSearchCompleted, ""
 	if errors.Is(err, ports.ErrCRMSearchIncomplete) {
-		if candidates == nil {
-			candidates = []client.CRMClient{}
-		}
-		return &SiteCandidateSearchResult{
-			SiteClient: siteClient, Candidates: candidates, SearchStatus: SiteCandidateSearchPartial, SearchReason: SiteCandidateSearchPageBudget,
-		}, nil
-	}
-	if err != nil {
+		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchPageBudget
+	} else if err != nil {
 		return nil, err
 	}
 	if candidates == nil {
 		candidates = []client.CRMClient{}
 	}
+	if len(candidates) > 0 {
+		candidates = sortSiteCandidates(candidates, queryTokens, siteClient.Birthday)
+	}
 	return &SiteCandidateSearchResult{
-		SiteClient: siteClient, Candidates: candidates, SearchStatus: SiteCandidateSearchCompleted,
+		SiteClient: siteClient, Candidates: candidates, SearchStatus: status, SearchReason: reason,
 	}, nil
+}
+
+func sortSiteCandidates(candidates []client.CRMClient, query []client.SearchToken, siteBirthday *client.Date) []client.CRMClient {
+	type scoredCandidate struct {
+		client.CRMClient
+		nameScore     int
+		birthdayMatch bool
+	}
+	scored := make([]scoredCandidate, len(candidates))
+	validSiteBirthday := siteBirthday != nil && siteBirthday.IsValid()
+	for i, candidate := range candidates {
+		birth := candidate.Birthday
+		scored[i] = scoredCandidate{
+			CRMClient:     candidate,
+			nameScore:     client.MatchNameTokens(query, client.TokenizeCRMName(candidate)),
+			birthdayMatch: validSiteBirthday && birth != nil && birth.IsValid() && *birth == *siteBirthday,
+		}
+	}
+	slices.SortStableFunc(scored, func(a, b scoredCandidate) int {
+		if order := cmp.Compare(b.nameScore, a.nameScore); order != 0 {
+			return order
+		}
+		if a.birthdayMatch == b.birthdayMatch {
+			return 0
+		}
+		if a.birthdayMatch {
+			return -1
+		}
+		return 1
+	})
+	result := make([]client.CRMClient, len(candidates))
+	for i, candidate := range scored {
+		result[i] = candidate.CRMClient
+	}
+	return result
 }

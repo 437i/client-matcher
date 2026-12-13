@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, baseRoutes, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord, renderApp, savedLinkA,
+  assessmentPath, baseRoutes, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
+  manualSearchPath, renderApp, savedLinkA, selectFirstCandidate,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
 
@@ -11,6 +12,14 @@ const path = siteCandidatesPath('3586')
 const input = () => screen.getByRole('textbox', { name: 'Номер записи на сайте' })
 const submit = () => screen.getByRole('button', { name: 'загрузить запись' })
 const candidateError = 'Не удалось получить кандидатов. Попробуйте ещё раз.'
+const birthdayMatches = 'Дата рождения совпадает'
+const birthdayDiffers = 'Дата рождения не совпадает'
+const truncatedResultsMessage = /^Показаны первые 50 совпадений\./
+const fullCandidateList = [crmClientA, crmClientC, ...Array.from({ length: 48 }, (_, index) => ({
+  ...crmClientA,
+  id: String(2000 + index),
+  bitrix_url: '',
+}))]
 
 describe('SITE-first', () => {
   it('начинается с пустого поля и не запускает автопоиск до отправки', async () => {
@@ -137,19 +146,115 @@ describe('SITE-first', () => {
     expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
   })
 
-  it('показывает пустую выдачу', async () => {
+  it('показывает обе метки даты в строках автоматической выдачи', async () => {
+    const { calls } = installFetchMock(baseRoutes())
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+
+    const list = within(await screen.findByRole('region', { name: 'Найденные дети' }))
+    const [matching, different] = list.getAllByRole('listitem')
+    expect(matching).toHaveTextContent(birthdayMatches)
+    expect(different).toHaveTextContent(birthdayDiffers)
+    expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+    expect(calls.some(({ method }) => method === 'POST')).toBe(false)
+  })
+
+  it.each([
+    [undefined, crmClientA.birthday],
+    ['1900-02-29', '1900-02-29'],
+    [siteClientB.birthday, undefined],
+    [siteClientB.birthday, '1982-04-31'],
+    [siteClientB.birthday, '1982-4-15'],
+    [siteClientB.birthday, '1982-04-15\n'],
+    ['0000-01-01', '0000-01-01'],
+  ])('не показывает меток при датах SITE %j и CRM %j', async (siteBirthday, crmBirthday) => {
+    installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
+      site_client: { ...siteClientB, ...(siteBirthday === undefined ? { birthday: null } : { birthday: siteBirthday }) },
+      candidates: [{ ...crmClientA, ...(crmBirthday === undefined ? { birthday: null } : { birthday: crmBirthday }) }],
+    }) }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+
+    const list = within(await screen.findByRole('region', { name: 'Найденные дети' }))
+    expect(list.getByRole('button', { name: /^выбрать:/ })).toBeEnabled()
+    expect(list.queryByText(birthdayMatches)).not.toBeInTheDocument()
+    expect(list.queryByText(birthdayDiffers)).not.toBeInTheDocument()
+  })
+
+  it('показывает метки в ручном поиске и сохраняет порядок CRM', async () => {
+    installFetchMock(baseRoutes([{ method: 'POST', path: manualSearchPath, handler: () =>
+      jsonResponse([crmClientC, crmClientA]) }]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
+    await user.type(await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' }), 'Иванов{Enter}')
+
+    const list = within(await screen.findByRole('region', { name: 'Найденные дети' }))
+    expect(list.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      crmClientC.full_name, crmClientA.full_name,
+    ])
+    const [different, matching] = list.getAllByRole('listitem')
+    expect(different).toHaveTextContent(birthdayDiffers)
+    expect(matching).toHaveTextContent(birthdayMatches)
+  })
+
+  it('объясняет выдачу из 50 автоматических кандидатов в области статуса', async () => {
+    installFetchMock(baseRoutes([{ method: 'GET', path, handler: () =>
+      siteCandidatesResponse({ candidates: fullCandidateList }) }]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+
+    const results = within(await screen.findByRole('region', { name: 'Кандидаты из основной базы' }))
+    const status = within(results.getByRole('status'))
+    expect(status.getByText('Найдено кандидатов: 50')).toBeVisible()
+    expect(status.getByText('Показаны первые 50 совпадений. Если нужного ребёнка нет, найдите его вручную по номеру карточки или ссылке ниже.')).toBeVisible()
+    expect(results.getByText(birthdayDiffers)).toBeVisible()
+
+    await selectFirstCandidate(user)
+    expect(screen.getByRole('heading', { name: 'Основная база (CRM)' })).toBeVisible()
+    expect(screen.queryByText(truncatedResultsMessage)).not.toBeInTheDocument()
+  })
+
+  it('не показывает подсказку о первых 50 при 49 автоматических кандидатах', async () => {
+    installFetchMock(baseRoutes([{ method: 'GET', path, handler: () =>
+      siteCandidatesResponse({ candidates: fullCandidateList.slice(0, 49) }) }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+
+    expect(await screen.findByText('Найдено кандидатов: 49')).toBeVisible()
+    expect(screen.queryByText(truncatedResultsMessage)).not.toBeInTheDocument()
+  })
+
+  it('объясняет выдачу из 50 кандидатов после ручного поиска', async () => {
+    installFetchMock(baseRoutes([{ method: 'POST', path: manualSearchPath, handler: () =>
+      jsonResponse(fullCandidateList) }]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
+    await user.type(await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' }), 'Иванов{Enter}')
+
+    expect(await screen.findByText('Найдено кандидатов: 50')).toBeVisible()
+    const results = within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+    expect(within(results.getByRole('status')).getByText('Показаны первые 50 совпадений. Если нужного ребёнка нет, уточните фамилию или имя.')).toBeVisible()
+  })
+
+  it('показывает пустую выдачу без подсказки о первых 50', async () => {
     installFetchMock(baseRoutes())
     renderApp()
     await lookupSiteRecord(userEvent.setup(), '3587')
     expect(await screen.findByText('Подходящие карточки не найдены.')).toBeVisible()
     expect(screen.getByText('Проверьте номер записи и попробуйте ещё раз.')).toBeVisible()
     expect(screen.getByText('Найдено кандидатов: 0')).toBeVisible()
+    expect(screen.queryByText(truncatedResultsMessage)).not.toBeInTheDocument()
     expect(screen.getByText('Маша Иванова')).toBeVisible()
   })
 
-  it('объявляет неполную выдачу и сохраняет предупреждение после ручного выбора', async () => {
+  it('объявляет неполную выдачу из 50 кандидатов и сохраняет предупреждение после ручного выбора', async () => {
     const { calls } = installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
-      search_status: 'partial', search_reason: 'page_budget_exceeded',
+      candidates: fullCandidateList, search_status: 'partial', search_reason: 'page_budget_exceeded',
     }) }]))
     const user = userEvent.setup()
     const warning = 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
@@ -158,7 +263,10 @@ describe('SITE-first', () => {
     await lookupSiteRecord(user)
 
     expect((await screen.findByText(warning)).closest('[role="status"]')).toBeVisible()
-    const first = screen.getByRole('button', { name: new RegExp('^выбрать: ' + crmClientA.full_name) })
+    expect(screen.getByText(birthdayDiffers)).toBeVisible()
+    expect(screen.getByText('Найдено кандидатов: 50')).toBeVisible()
+    expect(screen.queryByText(truncatedResultsMessage)).not.toBeInTheDocument()
+    const first = screen.getByRole('button', { name: new RegExp('^выбрать: ' + crmClientA.full_name + '.*№ ' + crmClientA.id + '$') })
     const second = screen.getByRole('button', { name: new RegExp('^выбрать: ' + crmClientC.full_name) })
     expect(first).toBeEnabled()
     expect(second).toBeEnabled()

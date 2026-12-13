@@ -1,8 +1,11 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -268,6 +271,76 @@ func TestSearchSiteCandidatesPartialAndShortName(t *testing.T) {
 			got, err := NewClientSearchService(crm, site).SearchSiteCandidates(context.Background(), 2)
 			if err != nil || got.SearchStatus != tc.wantStatus || got.SearchReason != tc.wantReason || len(order) != 1+tc.wantCalls {
 				t.Fatalf("result=%+v order=%v err=%v", got, order, err)
+			}
+		})
+	}
+}
+
+func TestSearchSiteCandidatesBirthdayTiebreak(t *testing.T) {
+	const fullName = "  Иванов Иван Петрович  "
+	exact := &client.Date{Year: 2012, Month: 2, Day: 29}
+	invalid := &client.Date{Year: 2011, Month: 2, Day: 29}
+	other := &client.Date{Year: 2012, Month: 2, Day: 28}
+	dates := []*client.Date{other, exact, nil, exact, invalid}
+	var input, matches, nonMatches []client.CRMClient
+	for i := range 24 {
+		date := dates[i%len(dates)]
+		candidate := client.CRMClient{ID: strconv.Itoa(i + 1), SourceFullName: "Иванов Иван Петрович", Birthday: date}
+		input = append(input, candidate)
+		if date == exact {
+			matches = append(matches, candidate)
+		} else {
+			nonMatches = append(nonMatches, candidate)
+		}
+	}
+	lower := client.CRMClient{ID: "25", SourceFullName: "Иванов Иван", Birthday: exact}
+	query := client.TokenizeSearchQuery(fullName)
+	score := func(candidate client.CRMClient) int {
+		return client.MatchNameTokens(query, client.TokenizeCRMName(candidate))
+	}
+	if score(lower) <= 0 || score(lower) >= score(input[0]) {
+		t.Fatalf("fixture must have a positive lower name score, got %d vs %d", score(lower), score(input[0]))
+	}
+	input = append([]client.CRMClient{lower}, input...)
+	slices.SortStableFunc(input, func(a, b client.CRMClient) int { return cmp.Compare(score(b), score(a)) })
+	wantSorted := append(matches, nonMatches...)
+	wantSorted = append(wantSorted, lower)
+	siteExact := *exact
+	siteInvalid := *invalid
+	for _, tc := range []struct {
+		name       string
+		siteDate   *client.Date
+		crmErr     error
+		wantStatus SiteCandidateSearchStatus
+		wantReason string
+		want       []client.CRMClient
+	}{
+		{"completed", &siteExact, nil, SiteCandidateSearchCompleted, "", wantSorted},
+		{"partial", &siteExact, ports.ErrCRMSearchIncomplete, SiteCandidateSearchPartial, SiteCandidateSearchPageBudget, wantSorted},
+		{"missing SITE date", nil, nil, SiteCandidateSearchCompleted, "", input},
+		{"invalid SITE date", &siteInvalid, nil, SiteCandidateSearchCompleted, "", input},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidates := slices.Clone(input)
+			site := searchSite{record: client.SiteClient{FullName: fullName, Birthday: tc.siteDate}}
+			crm := searchCRM{clients: candidates, searchErr: tc.crmErr}
+			result, err := NewClientSearchService(crm, site).SearchSiteCandidates(context.Background(), 73)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.SearchStatus != tc.wantStatus || result.SearchReason != tc.wantReason {
+				t.Fatalf("status/reason = %s/%q, want %s/%q", result.SearchStatus, result.SearchReason, tc.wantStatus, tc.wantReason)
+			}
+			if !slices.Equal(candidates, input) {
+				t.Fatal("CRM result slice was mutated")
+			}
+			if len(result.Candidates) != len(tc.want) {
+				t.Fatalf("got %d candidates, want %d", len(result.Candidates), len(tc.want))
+			}
+			for i, want := range tc.want {
+				if got := result.Candidates[i]; got != want {
+					t.Fatalf("candidate %d = %+v, want %+v", i, got, want)
+				}
 			}
 		})
 	}
