@@ -204,7 +204,7 @@ func invalidPagination(cause error) error {
 }
 
 func NewWithClient(sdk *b24.Client) *Repo {
-	return &Repo{sdk: sdk, policy: policy{maxPages: 20, maxConditions: 64, searchTimeout: 12 * time.Second, callTimeout: 4 * time.Second}}
+	return &Repo{sdk: sdk, policy: policy{maxPages: 20, maxConditions: 128, searchTimeout: 12 * time.Second, callTimeout: 4 * time.Second}}
 }
 
 type item struct {

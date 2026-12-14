@@ -216,7 +216,7 @@ func TestSearchSiteCandidatesUsesOriginalFullNameAfterSITE(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sitePort.id != 73 || crm.query != name || crm.limit != searchLimit {
+			if sitePort.id != 73 || crm.query != name || crm.limit != 200 {
 				t.Fatalf("site ID/query/limit = %d/%q/%d", sitePort.id, crm.query, crm.limit)
 			}
 			if len(order) != 2 || order[0] != "site" || order[1] != "crm" {
@@ -343,6 +343,33 @@ func TestSearchSiteCandidatesBirthdayTiebreak(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSearchSiteCandidatesBirthdayBeforeLimit(t *testing.T) {
+	const name = "Иванов Иван Петрович"
+	birth := &client.Date{Year: 2012, Month: 2, Day: 29}
+	input := make([]client.CRMClient, 60)
+	for i := range input {
+		input[i] = client.CRMClient{ID: strconv.Itoa(i + 1), SourceFullName: name}
+	}
+	input[58].Birthday = birth
+	input[59].SourceFullName = "Иванов Иван"
+	input[59].Birthday = birth
+	original := slices.Clone(input)
+	var order []string
+	crm := &orderedSearchCRM{order: &order, clients: input}
+	s := NewClientSearchService(crm, searchSite{record: client.SiteClient{FullName: name, Birthday: birth}})
+	got, err := s.SearchSiteCandidates(t.Context(), 73)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]client.CRMClient{original[58]}, original[:49]...)
+	if len(got.Candidates) != 50 || !slices.Equal(got.Candidates, want) || !slices.Equal(input, original) {
+		t.Fatalf("unexpected visible candidates or mutated CRM results: %v", got.Candidates)
+	}
+	if _, err := s.SearchClients(t.Context(), name); err != nil || crm.limit != 50 {
+		t.Fatalf("manual search limit = %d, err = %v", crm.limit, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 
@@ -80,7 +81,20 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	}
 	records := make(map[string]client.CRMClient)
 	remaining := r.policy.maxPages
-	collectErr := r.collect(ctx, predicates(sourceTokens), records, &remaining)
+	selective := len(sourceTokens) == 2
+	wideDone := false
+	var collectErr error
+	if selective {
+		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens[:1]), predicates(sourceTokens[1:]))
+		if collectErr != nil && remaining == r.policy.maxPages && ctx.Err() == nil &&
+			!errors.Is(collectErr, errPages) && !errors.Is(collectErr, errConditions) {
+			slog.WarnContext(ctx, "bitrix24: selective search fallback", "category", safeCategory(collectErr))
+			collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
+			wideDone = true
+		}
+	} else {
+		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -94,9 +108,23 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if selective && !wideDone && collectErr == nil && len(ranked) == 0 && remaining > 0 {
+		slog.WarnContext(ctx, "bitrix24: selective search empty rank reserve", "category", safeCategory(collectErr))
+		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if collectErr != nil && !errors.Is(collectErr, errPages) {
+			return nil, collectErr
+		}
+		ranked, err = rank(ctx, tokens, records)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if collectErr == nil && r.policy.expandTypos && len(ranked) == 0 && remaining > 0 {
 		if extra := typoPredicates(tokens); len(extra) > 0 && len(extra) <= r.policy.maxConditions {
-			collectErr = r.collect(ctx, extra, records, &remaining)
+			collectErr = r.collect(ctx, records, &remaining, extra)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -109,7 +137,7 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 			}
 		}
 	}
-	count := min(limit, len(ranked))
+	count := min(limit, len(ranked), r.policy.maxPages*b24.DefaultPageSize)
 	out := make([]client.CRMClient, 0, count)
 	for _, entry := range ranked[:count] {
 		out = append(out, entry.record)
@@ -121,6 +149,19 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 		return out, bitrixError{itemList, ports.ErrCRMSearchFailed, errors.Join(ports.ErrCRMSearchIncomplete, errPages)}
 	}
 	return out, nil
+}
+
+func safeCategory(err error) string {
+	switch {
+	case errors.Is(err, ports.ErrCRMSourceUnavailable):
+		return "source_unavailable"
+	case errors.Is(err, ports.ErrCRMSourceInvalidResponse):
+		return "invalid_response"
+	case errors.Is(err, ports.ErrCRMSearchFailed):
+		return "search_failed"
+	default:
+		return "other"
+	}
 }
 
 func typoPredicates(tokens []client.SearchToken) []predicate {
@@ -138,19 +179,27 @@ func typoPredicates(tokens []client.SearchToken) []predicate {
 	return predicates(client.TokenizeName(string(longest[:mid]) + " " + string(longest[mid:])))
 }
 
-func (r *Repo) collect(ctx context.Context, conditions []predicate, records map[string]client.CRMClient, remaining *int) error {
-	if len(conditions) > r.policy.maxConditions {
+func (r *Repo) collect(ctx context.Context, records map[string]client.CRMClient, remaining *int, groups ...[]predicate) error {
+	leaves := 0
+	for _, conditions := range groups {
+		leaves += len(conditions)
+	}
+	if leaves > r.policy.maxConditions {
 		return bitrixError{itemList, ports.ErrCRMSearchFailed, errConditions}
 	}
-	or := map[string]any{"logic": "OR"}
-	for i, condition := range conditions {
-		or[strconv.Itoa(i)] = map[string]string{"%" + condition.field: condition.value}
+	filter := make(map[string]any, len(groups))
+	for i, conditions := range groups {
+		or := map[string]any{"logic": "OR"}
+		for j, condition := range conditions {
+			or[strconv.Itoa(j)] = map[string]string{"%" + condition.field: condition.value}
+		}
+		filter[strconv.Itoa(i)] = or
 	}
 	params := map[string]any{
 		"entityTypeId": entityTypeID,
 		"select":       []string{"id", titleField, lastField, firstField, patronymicField, birthdayField},
 		"order":        map[string]string{"id": "ASC"},
-		"filter":       map[string]any{"0": or},
+		"filter":       filter,
 	}
 	pager, err := r.sdk.Core().Pages(itemList, params, b24.WithCallOptions(b24.WithTimeout(r.policy.callTimeout)))
 	if err != nil {

@@ -16,6 +16,9 @@ import (
 // а реальный CRM API не должен отдавать тысячи записей.
 const searchLimit = 50
 
+// candidateWindow оставляет место для учёта даты рождения до обрезки выдачи.
+const candidateWindow = 200
+
 type SiteCandidateSearchStatus string
 
 const (
@@ -103,7 +106,7 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 		}, nil
 	}
 
-	candidates, err := s.crmRepo.Search(ctx, query, searchLimit)
+	candidates, err := s.crmRepo.Search(ctx, query, candidateWindow)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -118,6 +121,7 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 	}
 	if len(candidates) > 0 {
 		candidates = sortSiteCandidates(candidates, queryTokens, siteClient.Birthday)
+		candidates = candidates[:min(searchLimit, len(candidates))]
 	}
 	return &SiteCandidateSearchResult{
 		SiteClient: siteClient, Candidates: candidates, SearchStatus: status, SearchReason: reason,

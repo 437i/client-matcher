@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -703,40 +704,341 @@ func TestSearchWireAndRanking(t *testing.T) {
 	if len(params) != 4 || params["entityTypeId"] != float64(135) || !reflect.DeepEqual(params["order"], map[string]any{"id": "ASC"}) || !reflect.DeepEqual(params["select"], []any{"id", titleField, lastField, firstField, patronymicField, birthdayField}) {
 		t.Fatalf("list params: %#v", params)
 	}
-	filter := params["filter"].(map[string]any)
-	group := filter["0"].(map[string]any)
-	if len(filter) != 1 || group["logic"] != "OR" {
-		t.Fatalf("filter: %#v", filter)
+	if !reflect.DeepEqual(params["filter"], wantSearchFilter(wantYoGroup(), wantAliasGroup())) {
+		t.Fatalf("filter: %#v", params["filter"])
 	}
-	expected := map[predicate]bool{}
-	for _, field := range nameFields {
-		for _, word := range []string{"семенов", "семёнов", "саша"} {
-			expected[predicate{"%" + field, word}] = true
-		}
+}
+
+func wantNameLeaves(word string) []map[string]any {
+	return []map[string]any{
+		{"%title": word}, {"%ufCrm7_1657182997586": word},
+		{"%ufCrm7_1656048402": word}, {"%ufCrm7_1656048409": word},
 	}
-	for _, field := range []string{titleField, firstField} {
-		for _, word := range []string{"александр", "александра"} {
-			expected[predicate{"%" + field, word}] = true
+}
+
+func wantYoGroup() []map[string]any {
+	return append(wantNameLeaves("семенов"), wantNameLeaves("семёнов")...)
+}
+
+func wantAliasGroup() []map[string]any {
+	return append(wantNameLeaves("саша"),
+		map[string]any{"%title": "александр"}, map[string]any{"%ufCrm7_1656048402": "александр"},
+		map[string]any{"%title": "александра"}, map[string]any{"%ufCrm7_1656048402": "александра"})
+}
+
+func wantSearchFilter(groups ...[]map[string]any) map[string]any {
+	filter := make(map[string]any, len(groups))
+	for i, leaves := range groups {
+		group := map[string]any{"logic": "OR"}
+		for j, leaf := range leaves {
+			group[strconv.Itoa(j)] = leaf
 		}
+		filter[strconv.Itoa(i)] = group
 	}
-	for key, v := range group {
-		if key == "logic" {
-			continue
-		}
-		cond := v.(map[string]any)
-		if len(cond) != 1 {
-			t.Fatal(cond)
-		}
-		for field, value := range cond {
-			pair := predicate{field, value.(string)}
-			if !expected[pair] {
-				t.Fatalf("unexpected predicate: %+v", pair)
+	return filter
+}
+
+func TestSearchFilterBySourceWordCount(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		title string
+		want  map[string]any
+	}{
+		{"Саша", "Саша", wantSearchFilter(wantAliasGroup())},
+		{"Семёнов Саша", "Семёнов Саша", wantSearchFilter(wantYoGroup(), wantAliasGroup())},
+		{"Семёнов Саша Петрович", "Семёнов Саша Петрович", wantSearchFilter(append(append(wantYoGroup(), wantAliasGroup()...), wantNameLeaves("петрович")...))},
+		{"Семёнов Семёнов", "Семёнов Семёнов", wantSearchFilter(wantYoGroup(), wantYoGroup())},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			p := b24test.NewPortal(t).On(itemList, listPage(nil, map[string]any{"id": 1, "title": tc.title}))
+			if _, err := fakeRepo(p).Search(t.Context(), tc.query, 50); err != nil {
+				t.Fatal(err)
 			}
-			delete(expected, pair)
-		}
+			calls := p.CallsTo(itemList)
+			if len(calls) != 1 {
+				t.Fatalf("got %d calls, want 1", len(calls))
+			}
+			if got := calls[0].Params["filter"]; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("filter: %#v, want %#v", got, tc.want)
+			}
+		})
 	}
-	if len(expected) != 0 {
-		t.Fatalf("missing predicates: %+v", expected)
+}
+
+func TestSearchSelectiveEmptyRankReserve(t *testing.T) {
+	exact := map[string]any{"id": 1, "title": "Иванов Александр"}
+	typo := map[string]any{"id": 2, "title": "Иваннов Александр"}
+	surname := wantNameLeaves("иванов")
+	givenName := append(wantNameLeaves("александр"),
+		map[string]any{"%title": "саша"}, map[string]any{"%ufCrm7_1656048402": "саша"},
+		map[string]any{"%title": "александра"}, map[string]any{"%ufCrm7_1656048402": "александра"})
+	selective := wantSearchFilter(surname, givenName)
+	wide := wantSearchFilter(append(surname, givenName...))
+	for _, tc := range []struct {
+		name    string
+		pages   int
+		replies [][]byte
+		wantID  string
+		wantErr error
+	}{
+		{"empty rank", 3, [][]byte{listPage(nil, map[string]any{"id": 3, "title": "Александр"}), listPage(nil, typo)}, "2", nil},
+		{"nonempty rank", 3, [][]byte{listPage(nil, exact)}, "1", nil},
+		{"shared budget exhausted", 2, [][]byte{listPage(nil), listPage(b24test.Ptr(50), typo)}, "2", ports.ErrCRMSearchIncomplete},
+		{"no budget for reserve", 1, [][]byte{listPage(nil)}, "", nil},
+		{"reserve fails", 3, [][]byte{listPage(nil), b24test.ErrorBody("ACCESS_DENIED", "synthetic")}, "", ports.ErrCRMSourceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := b24test.NewPortal(t).On(itemList, tc.replies...)
+			repo := fakeRepo(p)
+			repo.policy.maxPages = tc.pages
+			got, err := repo.Search(t.Context(), "Иванов Александр", 50)
+			if !errors.Is(err, tc.wantErr) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.wantErr == ports.ErrCRMSearchIncomplete) {
+				t.Fatalf("search error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantID != "" {
+				if len(got) != 1 || got[0].ID != tc.wantID {
+					t.Fatalf("candidates = %v, want ID %s", got, tc.wantID)
+				}
+			} else if len(got) != 0 || (err != nil && got != nil) {
+				t.Fatalf("unexpected candidates: %v", got)
+			}
+			calls := p.CallsTo(itemList)
+			if len(calls) != len(tc.replies) || len(calls) > tc.pages {
+				t.Fatalf("got %d calls, want %d within budget %d", len(calls), len(tc.replies), tc.pages)
+			}
+			if !reflect.DeepEqual(calls[0].Params["filter"], selective) {
+				t.Fatalf("unexpected selective filter: %v", calls[0].Params["filter"])
+			}
+			if len(calls) == 2 && !reflect.DeepEqual(calls[1].Params["filter"], wide) {
+				t.Fatalf("unexpected reserve filter: %v", calls[1].Params["filter"])
+			}
+		})
+	}
+}
+
+func TestSearchSelectiveReserveAndTypoShareBudget(t *testing.T) {
+	row := map[string]any{"id": 42, "title": "Иваннов Александр"}
+	p := b24test.NewPortal(t).On(itemList, listPage(nil), listPage(nil), listPage(b24test.Ptr(50), row))
+	repo := fakeRepo(p)
+	repo.policy.maxPages = 3
+	repo.policy.expandTypos = true
+	got, err := repo.Search(t.Context(), "Иванов Александр", 50)
+	if !errors.Is(err, ports.ErrCRMSearchIncomplete) || len(got) != 1 || got[0].ID != "42" {
+		t.Fatalf("search = %v, %v, want candidate 42 and incomplete search", got, err)
+	}
+	calls := p.CallsTo(itemList)
+	if len(calls) != repo.policy.maxPages {
+		t.Fatalf("got %d calls, want %d", len(calls), repo.policy.maxPages)
+	}
+	wantTypo := wantSearchFilter(append(wantNameLeaves("алек"), wantNameLeaves("сандр")...))
+	if !reflect.DeepEqual(calls[2].Params["filter"], wantTypo) {
+		t.Fatalf("third pass filter = %v, want %v", calls[2].Params["filter"], wantTypo)
+	}
+}
+
+func TestSearchSelectiveFallback(t *testing.T) {
+	row := map[string]any{"id": 42, "title": "Семёнов Саша"}
+	rejected := b24test.ErrorBody("INVALID_FILTER", "synthetic")
+	unavailable := b24test.ErrorBody("ACCESS_DENIED", "synthetic")
+	for _, tc := range []struct {
+		name     string
+		replies  [][]byte
+		fallback bool
+		want     error
+	}{
+		{"first request rejected", [][]byte{rejected, listPage(nil, row)}, true, nil},
+		{"both passes fail", [][]byte{rejected, unavailable}, true, ports.ErrCRMSourceUnavailable},
+		{"error after rows", [][]byte{listPage(b24test.Ptr(50), row), unavailable}, false, ports.ErrCRMSourceUnavailable},
+		{"error after empty page", [][]byte{listPage(b24test.Ptr(50)), unavailable}, false, ports.ErrCRMSourceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := b24test.NewPortal(t).On(itemList, tc.replies...)
+			got, err := fakeRepo(p).Search(t.Context(), "Семёнов Саша", 50)
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) {
+				t.Fatalf("search error = %v, want %v", err, tc.want)
+			}
+			if tc.want == nil {
+				if len(got) != 1 || got[0].ID != "42" {
+					t.Fatalf("fallback candidates = %v", got)
+				}
+			} else if got != nil {
+				t.Fatalf("results returned with error: %v", got)
+			}
+			calls := p.CallsTo(itemList)
+			if len(calls) != 2 {
+				t.Fatalf("got %d calls, want 2", len(calls))
+			}
+			selective := wantSearchFilter(wantYoGroup(), wantAliasGroup())
+			if !reflect.DeepEqual(calls[0].Params["filter"], selective) {
+				t.Fatal("first pass did not use the selective filter")
+			}
+			wantFilter, wantStart := selective, any(float64(50))
+			if tc.fallback {
+				wantFilter, wantStart = wantSearchFilter(append(wantYoGroup(), wantAliasGroup()...)), nil
+			}
+			if !reflect.DeepEqual(calls[1].Params["filter"], wantFilter) || calls[1].Params["start"] != wantStart {
+				t.Fatalf("unexpected second request: %#v", calls[1].Params)
+			}
+		})
+	}
+}
+
+func TestSearchSelectiveFallbackSafeLog(t *testing.T) {
+	const query = "Семёнов Саша"
+	const secret = "synthetic-webhook-secret"
+	const responseMarker = "synthetic-response-body"
+	for _, tc := range []struct {
+		name, category, message string
+		firstReply              []byte
+	}{
+		{"error fallback", "search_failed", "bitrix24: selective search fallback", b24test.ErrorBody("INVALID_FILTER", query+" "+secret+" "+responseMarker)},
+		{"empty rank reserve", "other", "bitrix24: selective search empty rank reserve", listPage(nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			previousOutput, previousFlags := log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() {
+				slog.SetDefault(previous)
+				log.SetOutput(previousOutput)
+				log.SetFlags(previousFlags)
+			})
+			p := b24test.NewPortal(t).On(itemList, tc.firstReply, listPage(nil))
+			if got, err := fakeRepo(p).Search(t.Context(), query, 50); err != nil || len(got) != 0 || len(p.CallsTo(itemList)) != 2 {
+				t.Fatalf("search = %v, %v, calls = %d", got, err, len(p.CallsTo(itemList)))
+			}
+			logged := logs.String()
+			for _, marker := range []string{"Семёнов", "Саша", secret, responseMarker} {
+				if strings.Contains(logged, marker) {
+					t.Fatalf("log contains private marker %q: %s", marker, logged)
+				}
+			}
+			var record map[string]any
+			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+				t.Fatalf("expected one JSON record, got %q: %v", logged, err)
+			}
+			if len(record) != 4 || record["time"] == nil || record["level"] != "WARN" || record["msg"] != tc.message || record["category"] != tc.category {
+				t.Fatalf("unexpected fallback record: %v", record)
+			}
+		})
+	}
+}
+
+func TestSearchSelectiveFallbackContext(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		calls int
+		want  error
+	}{
+		{"cancellation", 1, context.Canceled},
+		{"first pass deadline", 1, context.DeadlineExceeded},
+		{"shared fallback deadline", 2, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				const timeout = 12 * time.Second
+				started := time.Now()
+				calls := 0
+				transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					if tc.want == context.Canceled {
+						cancel()
+					}
+					if tc.calls == 2 && calls == 1 {
+						time.Sleep(9 * time.Second)
+						body := b24test.ErrorBody("INVALID_FILTER", "synthetic")
+						return &http.Response{StatusCode: 400, Body: io.NopCloser(bytes.NewReader(body))}, nil
+					}
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				})
+				repo := NewWithClient(b24.NewClient("https://example.invalid/rest/1/synthetic/",
+					b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})))
+				repo.policy.searchTimeout, repo.policy.callTimeout = timeout, 2*timeout
+				got, err := repo.Search(ctx, "Семёнов Саша", 50)
+				if got != nil || !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) || calls != tc.calls {
+					t.Fatalf("search = %v, %v, %d calls", got, err, calls)
+				}
+				if tc.want == context.DeadlineExceeded && time.Since(started) != timeout {
+					t.Fatalf("elapsed %v, want %v", time.Since(started), timeout)
+				}
+				if tc.want == context.DeadlineExceeded && !errors.Is(err, ports.ErrCRMSearchFailed) {
+					t.Fatalf("search deadline category = %v, want %v", err, ports.ErrCRMSearchFailed)
+				}
+			})
+		})
+	}
+}
+
+func TestSearchSelectiveCallTimeoutFallsBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		wantFilters := []map[string]any{
+			wantSearchFilter(wantYoGroup(), wantAliasGroup()),
+			wantSearchFilter(append(wantYoGroup(), wantAliasGroup()...)),
+		}
+		calls := 0
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			var params struct{ Filter map[string]any }
+			if err := json.NewDecoder(req.Body).Decode(&params); err != nil {
+				return nil, err
+			}
+			calls++
+			if calls > len(wantFilters) || !reflect.DeepEqual(params.Filter, wantFilters[calls-1]) {
+				return nil, fmt.Errorf("unexpected filter on call %d: %v", calls, params.Filter)
+			}
+			if calls == 1 {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			body := listPage(nil, map[string]any{"id": 42, "title": "Семёнов Саша"})
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
+		})
+		repo, err := newWebhookRepo("https://example.invalid/rest/1/synthetic/", &http.Client{Transport: transport})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo.policy.callTimeout, repo.policy.searchTimeout = time.Second, 12*time.Second
+		started := time.Now()
+		got, err := repo.Search(t.Context(), "Семёнов Саша", 50)
+		if err != nil || len(got) != 1 || got[0].ID != "42" || calls != 2 {
+			t.Fatalf("search = %v, %v, %d calls", got, err, calls)
+		}
+		if elapsed := time.Since(started); elapsed != repo.policy.callTimeout {
+			t.Fatalf("elapsed %v, want %v", elapsed, repo.policy.callTimeout)
+		}
+	})
+}
+
+func TestSearchConditionLimitCountsLeaves(t *testing.T) {
+	for _, count := range []int{64, 65, 128, 129} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			p := b24test.NewPortal(t).On(itemList, listPage(nil))
+			repo := fakeRepo(p)
+			leaves := make([]predicate, count)
+			for i := range leaves {
+				leaves[i] = predicate{titleField, strconv.Itoa(i)}
+			}
+			remaining := repo.policy.maxPages
+			err := repo.collect(t.Context(), nil, &remaining, leaves[:32], leaves[32:])
+			if count <= 128 {
+				if err != nil || len(p.Calls()) != 1 {
+					t.Fatalf("collect: %v, %d calls", err, len(p.Calls()))
+				}
+			} else if !errors.Is(err, errConditions) || len(p.Calls()) != 0 {
+				t.Fatalf("collect: %v, %d calls", err, len(p.Calls()))
+			}
+		})
+	}
+	p := b24test.NewPortal(t)
+	repo := fakeRepo(p)
+	// The selective filter has 16 leaves, while the deduplicated wide one has 8.
+	repo.policy.maxConditions = 8
+	got, err := repo.Search(t.Context(), "Семёнов Семёнов", 50)
+	if got != nil || !errors.Is(err, errConditions) || len(p.Calls()) != 0 {
+		t.Fatalf("condition limit triggered fallback: %v, %v, %d calls", got, err, len(p.Calls()))
 	}
 }
 
@@ -821,9 +1123,23 @@ func TestSearchEmptyPartial(t *testing.T) {
 	p := b24test.NewPortal(t).On(itemList, listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Другой"}))
 	repo := fakeRepo(p)
 	repo.policy.maxPages = 1
-	got, err := repo.Search(t.Context(), "Иванов", 50)
+	got, err := repo.Search(t.Context(), "Иванов Иван", 50)
 	if !errors.Is(err, ports.ErrCRMSearchIncomplete) || got == nil || len(got) != 0 || len(p.Calls()) != 1 {
 		t.Fatalf("got %#v, %v, %d calls", got, err, len(p.Calls()))
+	}
+}
+
+func TestSearchCandidateWindowRespectsPageBudget(t *testing.T) {
+	rows := make([]map[string]any, 60)
+	for i := range rows {
+		rows[i] = map[string]any{"id": i + 1, "title": "Иванов Иван"}
+	}
+	p := b24test.NewPortal(t).On(itemList, listPage(nil, rows...))
+	repo := fakeRepo(p)
+	repo.policy.maxPages = 1
+	got, err := repo.Search(t.Context(), "Иванов Иван", 200)
+	if err != nil || len(got) != b24.DefaultPageSize || len(p.Calls()) != 1 {
+		t.Fatalf("window: %d records, %v, %d calls", len(got), err, len(p.Calls()))
 	}
 }
 

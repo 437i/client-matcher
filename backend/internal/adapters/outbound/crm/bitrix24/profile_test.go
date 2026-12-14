@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,13 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	for i, name := range []string{"Малинов", "Голубева", "Корнеев", "Березина"} {
 		rows[population-1-i][titleField] = name
 	}
+	// The target is beyond the first 20 pages of cards sharing the first name.
+	for i := 625; i < 1725; i++ {
+		rows[i][firstField] = "Александр"
+	}
+	rows[population-5] = map[string]any{"id": population - 4, titleField: "", lastField: "Александр", firstField: "Зайцев", patronymicField: ""}
+	rows[population-6] = map[string]any{"id": population - 5, titleField: "", lastField: "Белова", firstField: "Анна-Мария", patronymicField: ""}
+	rows[population-7] = map[string]any{"id": population - 6, titleField: "Орлова Ирина", lastField: "Орлова", firstField: "Ирина", patronymicField: ""}
 	normalized := make(map[string][]string, len(nameFields))
 	for _, field := range nameFields {
 		values := make([]string, len(rows))
@@ -58,35 +66,52 @@ func TestSyntheticSearchProfile(t *testing.T) {
 			http.Error(w, "invalid request", 400)
 			return
 		}
-		var conditions []predicate
-		for key, raw := range req.Filter["0"] {
-			if key == "logic" {
-				continue
-			}
-			var term map[string]string
-			if err := json.Unmarshal(raw, &term); err != nil {
-				http.Error(w, "invalid filter", 400)
+		// Each OR group contributes a union. The top-level filter intersects the groups.
+		if len(req.Filter) == 0 {
+			http.Error(w, "empty filter", 400)
+			return
+		}
+		var ids map[int]struct{}
+		for _, group := range req.Filter {
+			if string(group["logic"]) != `"OR"` {
+				http.Error(w, "invalid group", 400)
 				return
 			}
-			for field, word := range term {
-				conditions = append(conditions, predicate{strings.TrimPrefix(field, "%"), word})
-			}
-		}
-		// The fixture is immutable. Reuse matches across pages and samples.
-		ids := make(map[int]struct{})
-		for _, term := range conditions {
-			cached, ok := matchesByTerm.Load(term)
-			if !ok {
-				var matches []int
-				for i, value := range normalized[term.field] {
-					if strings.Contains(value, term.value) {
-						matches = append(matches, i)
+			groupIDs := make(map[int]struct{})
+			for key, raw := range group {
+				if key == "logic" {
+					continue
+				}
+				var leaf map[string]string
+				if err := json.Unmarshal(raw, &leaf); err != nil || len(leaf) != 1 {
+					http.Error(w, "invalid filter", 400)
+					return
+				}
+				for field, word := range leaf {
+					term := predicate{strings.TrimPrefix(field, "%"), word}
+					// The fixture is immutable. Reuse matches across pages and samples.
+					cached, ok := matchesByTerm.Load(term)
+					if !ok {
+						var matches []int
+						for i, value := range normalized[term.field] {
+							if strings.Contains(value, term.value) {
+								matches = append(matches, i)
+							}
+						}
+						cached, _ = matchesByTerm.LoadOrStore(term, matches)
+					}
+					for _, i := range cached.([]int) {
+						groupIDs[i] = struct{}{}
 					}
 				}
-				cached, _ = matchesByTerm.LoadOrStore(term, matches)
 			}
-			for _, i := range cached.([]int) {
-				ids[i] = struct{}{}
+			if ids == nil {
+				ids = groupIDs
+			} else {
+				maps.DeleteFunc(ids, func(id int, _ struct{}) bool {
+					_, matches := groupIDs[id]
+					return !matches
+				})
 			}
 		}
 		matches := make([]map[string]any, 0, len(ids))
@@ -110,7 +135,7 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	defaultBudget := repo.policy.maxPages
 	records := make(map[string]client.CRMClient)
 	remaining := defaultBudget
-	if err := repo.collect(t.Context(), predicates(client.TokenizeSourceQuery("Иванов")), records, &remaining); err != nil {
+	if err := repo.collect(t.Context(), records, &remaining, predicates(client.TokenizeSourceQuery("Иванов"))); err != nil {
 		t.Fatal(err)
 	}
 	if len(records) != 625 || calls.Load() != 13 || remaining != 7 {
@@ -163,6 +188,27 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	profile("Иванов", errPages, 625, 12, partialIDs[:50])
 	repo.policy.maxPages = defaultBudget
 	profile("Иванов", nil, 625, 13, wantTop)
+	for _, tc := range []struct {
+		query string
+		id    int
+		width int32
+	}{
+		{"Александр Зайцев", population - 4, 1},
+		{"Зайцев Александр", population - 4, 1},
+		{"Белова Мария", population - 5, 1},
+		{"Белова Анна-Мария", population - 5, 1},
+	} {
+		calls.Store(0)
+		got, err := repo.Search(t.Context(), tc.query, 50)
+		if err != nil || len(got) != 1 || got[0].ID != fmt.Sprint(tc.id) || calls.Load() != 1 || matched.Load() != tc.width {
+			t.Fatalf("%q: got %v, err %v, %d pages, %d portal matches", tc.query, got, err, calls.Load(), matched.Load())
+		}
+	}
+	// Both name parts are present, but the three-word query has an extra patronymic.
+	got, err := repo.Search(t.Context(), "Орлова Ирина Сергеевна", 50)
+	if err != nil || len(got) != 1 || got[0].ID != fmt.Sprint(population-6) {
+		t.Fatalf("wide filter: %v, %v", got, err)
+	}
 	queries := []struct{ value, id string }{{"Малиновв", fmt.Sprint(population)}, {"Галубева", fmt.Sprint(population - 1)}, {"Карнеев", fmt.Sprint(population - 2)}, {"Берзеина", fmt.Sprint(population - 3)}}
 	for _, expand := range []bool{false, true} {
 		repo.policy.expandTypos = expand
@@ -238,7 +284,7 @@ func TestExpansionSharedBudget(t *testing.T) {
 	}
 }
 
-func TestExpansionDefaultSharedPageBudget(t *testing.T) {
+func TestSelectiveReserveDefaultSharedPageBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		next *int
@@ -249,21 +295,33 @@ func TestExpansionDefaultSharedPageBudget(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			replies := make([][]byte, 20)
-			for i := range 18 {
-				replies[i] = listPage(b24test.Ptr((i + 1) * b24.DefaultPageSize))
+			replies[0] = listPage(b24test.Ptr(b24.DefaultPageSize), map[string]any{"id": 2, "title": "Другой"})
+			replies[1] = listPage(nil)
+			for i := 2; i < 19; i++ {
+				replies[i] = listPage(b24test.Ptr((i - 1) * b24.DefaultPageSize))
 			}
-			replies[18] = listPage(nil)
-			replies[19] = listPage(tc.next, map[string]any{"id": 1, "title": "Малинов"})
+			var next *int
+			if tc.next != nil {
+				next = b24test.Ptr(18 * b24.DefaultPageSize)
+			}
+			replies[19] = listPage(next, map[string]any{"id": 1, "title": "Иван Малинов"}, map[string]any{"id": 2, "title": "Иван Малинов"})
 			p := b24test.NewPortal(t).On(itemList, replies...)
 			repo := fakeRepo(p)
 			repo.policy.expandTypos = true
-			got, err := repo.Search(t.Context(), "Малиновв", 50)
+			got, err := repo.Search(t.Context(), "Иван Малиновв", 50)
 			calls := p.CallsTo(itemList)
 			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) || len(got) != 1 || got[0].ID != "1" || len(calls) != 20 {
-				t.Fatalf("expansion: %v, %v, %d calls", got, err, len(calls))
+				t.Fatalf("reserve: %v, %v, %d calls", got, err, len(calls))
 			}
-			if calls[18].Params["start"] != float64(18*b24.DefaultPageSize) || calls[19].Params["start"] != nil {
-				t.Fatal("expected 19 base pages followed by the first expansion page")
+			if calls[1].Params["start"] != float64(b24.DefaultPageSize) || calls[2].Params["start"] != nil || calls[19].Params["start"] != float64(17*b24.DefaultPageSize) {
+				t.Fatal("expected two selective pages followed by 18 reserve pages")
+			}
+			ivan := append(wantNameLeaves("иван"), map[string]any{"%title": "ваня"}, map[string]any{"%ufCrm7_1656048402": "ваня"})
+			wantWide := wantSearchFilter(append(ivan, wantNameLeaves("малиновв")...))
+			for _, call := range calls[2:] {
+				if !reflect.DeepEqual(call.Params["filter"], wantWide) {
+					t.Fatalf("unexpected reserve filter: %v", call.Params["filter"])
+				}
 			}
 		})
 	}
