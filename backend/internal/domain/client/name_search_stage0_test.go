@@ -133,6 +133,7 @@ func TestStage0AssignmentMatchesExhaustiveSearch(t *testing.T) {
 	// Малые графы с разными весами и отсутствующими рёбрами проверяются
 	// независимым полным перебором; большие графы здесь не перебираются.
 	words := []string{"я", "ю", "иван", "иванов", "ван", "соколов", "сооклов", "со"}
+	aliases := []string{"миша", "михаил", "михаилов", "софия", "софья", "александр", "олег", "алик"}
 	for seed := 0; seed < 300; seed++ {
 		n, m := 1+seed%4, 1+(seed/4)%5
 		query, candidate := make([]SearchToken, n), make([]SearchToken, m)
@@ -142,21 +143,34 @@ func TestStage0AssignmentMatchesExhaustiveSearch(t *testing.T) {
 		for j := range candidate {
 			candidate[j] = TokenizeName(words[(seed/7+j*5)%len(words)])[0]
 		}
-		var want int
-		switch {
-		case n <= m:
-			want = exhaustiveNameAssignment(n, m, func(i, j int) int {
-				return matchToken(query[i], candidate[j])
-			})
-		case m >= 2:
-			base := exhaustiveNameAssignment(m, n, func(i, j int) int {
-				return matchToken(query[j], candidate[i])
-			})
-			want = base * m / n
+		checkExhaustiveNameAssignment(t, seed, query, candidate)
+		for i := range query {
+			query[i] = TokenizeSearchQuery(aliases[(seed+i*3)%len(aliases)])[0]
 		}
-		if got := MatchNameTokens(query, candidate); got != want {
-			t.Fatalf("seed %d (%dx%d): got %d, want %d", seed, n, m, got, want)
+		for j := range candidate {
+			candidate[j] = TokenizeCRMName(CRMClient{FirstName: aliases[(seed/7+j*5)%len(aliases)]})[0]
 		}
+		checkExhaustiveNameAssignment(t, seed, query, candidate)
+	}
+}
+
+func checkExhaustiveNameAssignment(t *testing.T, seed int, query, candidate []SearchToken) {
+	t.Helper()
+	n, m := len(query), len(candidate)
+	var want int
+	switch {
+	case n <= m:
+		want = exhaustiveNameAssignment(n, m, func(i, j int) int {
+			return matchToken(query[i], candidate[j])
+		})
+	case m >= 2:
+		base := exhaustiveNameAssignment(m, n, func(i, j int) int {
+			return matchToken(query[j], candidate[i])
+		})
+		want = base * m / n
+	}
+	if got := MatchNameTokens(query, candidate); got != want {
+		t.Fatalf("seed %d (%dx%d): got %d, want %d", seed, n, m, got, want)
 	}
 }
 

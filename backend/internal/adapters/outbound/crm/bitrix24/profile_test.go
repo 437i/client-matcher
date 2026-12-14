@@ -316,7 +316,7 @@ func TestSelectiveReserveDefaultSharedPageBudget(t *testing.T) {
 			if calls[1].Params["start"] != float64(b24.DefaultPageSize) || calls[2].Params["start"] != nil || calls[19].Params["start"] != float64(17*b24.DefaultPageSize) {
 				t.Fatal("expected two selective pages followed by 18 reserve pages")
 			}
-			ivan := append(wantNameLeaves("иван"), map[string]any{"%title": "ваня"}, map[string]any{"%ufCrm7_1656048402": "ваня"})
+			ivan := wantGivenNameLeaves("иван", "ванечка", "ваня")
 			wantWide := wantSearchFilter(append(ivan, wantNameLeaves("малиновв")...))
 			for _, call := range calls[2:] {
 				if !reflect.DeepEqual(call.Params["filter"], wantWide) {

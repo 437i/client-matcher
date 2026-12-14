@@ -721,9 +721,15 @@ func wantYoGroup() []map[string]any {
 }
 
 func wantAliasGroup() []map[string]any {
-	return append(wantNameLeaves("саша"),
-		map[string]any{"%title": "александр"}, map[string]any{"%ufCrm7_1656048402": "александр"},
-		map[string]any{"%title": "александра"}, map[string]any{"%ufCrm7_1656048402": "александра"})
+	return wantGivenNameLeaves("саша", "александр", "александра")
+}
+
+func wantGivenNameLeaves(word string, aliases ...string) []map[string]any {
+	leaves := wantNameLeaves(word)
+	for _, alias := range aliases {
+		leaves = append(leaves, map[string]any{"%title": alias}, map[string]any{"%ufCrm7_1656048402": alias})
+	}
+	return leaves
 }
 
 func wantSearchFilter(groups ...[]map[string]any) map[string]any {
@@ -769,9 +775,7 @@ func TestSearchSelectiveEmptyRankReserve(t *testing.T) {
 	exact := map[string]any{"id": 1, "title": "Иванов Александр"}
 	typo := map[string]any{"id": 2, "title": "Иваннов Александр"}
 	surname := wantNameLeaves("иванов")
-	givenName := append(wantNameLeaves("александр"),
-		map[string]any{"%title": "саша"}, map[string]any{"%ufCrm7_1656048402": "саша"},
-		map[string]any{"%title": "александра"}, map[string]any{"%ufCrm7_1656048402": "александра"})
+	givenName := wantGivenNameLeaves("александр", "александра", "алик", "саня", "саша", "сашенька", "сашуля", "шура")
 	selective := wantSearchFilter(surname, givenName)
 	wide := wantSearchFilter(append(surname, givenName...))
 	for _, tc := range []struct {

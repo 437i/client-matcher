@@ -164,14 +164,22 @@ func TestKnownGivenNameAliases(t *testing.T) {
 		{"варя", "варвара"},
 		{"лева", "лев"},
 		{"петя", "петр"},
+		{"миша", "михаил"},
+		{"катя", "екатерина"},
+		{"женя", "евгений"},
+		{"женя", "евгения"},
+		{"александр", "александра"},
+		{"софья", "софия"},
+		{"даниил", "данил"},
+		{"наталья", "наталия"},
 	}
 
 	for _, pair := range pairs {
 		t.Run(pair[0]+"_"+pair[1], func(t *testing.T) {
 			query := TokenizeSearchQuery(pair[0])
 			candidate := TokenizeCRMName(CRMClient{LastName: "Иванов", FirstName: pair[1]})
-			if score := MatchNameTokens(query, candidate); score == 0 {
-				t.Fatalf("query %q should match given name %q", pair[0], pair[1])
+			if score := MatchNameTokens(query, candidate); score < 820 {
+				t.Fatalf("query %q vs given name %q: score %d, want at least 820", pair[0], pair[1], score)
 			}
 		})
 	}

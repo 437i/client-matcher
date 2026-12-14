@@ -46,6 +46,7 @@ var nameAliasGroups = [][]string{
 }
 
 var nameAliases = buildNameAliases()
+var searchAliases = mustBuildSearchAliases()
 
 func buildNameAliases() map[string][]string {
 	aliases := make(map[string][]string)
@@ -112,7 +113,7 @@ func TokenizeCRMName(value CRMClient) []SearchToken {
 		}
 		for i := first.Start; i < min(first.End, len(tokens)); i++ {
 			tokens[i].IsGivenName = true
-			for _, alias := range nameAliases[tokens[i].Forms[0].Value] {
+			for _, alias := range searchAliases[tokens[i].Forms[0].Value] {
 				tokens[i].Forms = append(tokens[i].Forms, SearchForm{Value: alias, Kind: SearchFormAlias})
 			}
 		}
@@ -160,7 +161,7 @@ func tokenizeName(value string, addAliases, isGivenName bool) []SearchToken {
 			forms = append(forms, SearchForm{Value: folded, Kind: SearchFormHomoglyph})
 		}
 		if addAliases {
-			for _, alias := range nameAliases[word] {
+			for _, alias := range searchAliases[word] {
 				forms = append(forms, SearchForm{Value: alias, Kind: SearchFormAlias})
 			}
 		}
@@ -307,6 +308,9 @@ func matchToken(query, candidate SearchToken) int {
 			continue
 		}
 		for _, c := range candidate.Forms {
+			if q.Kind == SearchFormAlias && c.Kind == SearchFormAlias {
+				continue
+			}
 			if q.Value == c.Value {
 				score := 1000
 				switch {
