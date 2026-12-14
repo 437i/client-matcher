@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  assessmentPath, baseRoutes, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
+  assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
   deferred, failedAssessment, installFetchMock, lookupSiteRecord, manualSearchPath, readyAssessment, renderApp,
   selectFirstCandidate, siteCandidatesResponse, siteCandidatesPath, siteClientB, siteClientD,
   jsonResponse, savedLinkA, type FetchCall, type Route,
@@ -140,6 +140,60 @@ describe('ручной поиск CRM', () => {
     expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
     expect(candidates().queryByRole('heading', { name: crmClientA.full_name })).not.toBeInTheDocument()
     expectSitePreserved()
+  })
+
+  it.each([
+    ['Иванов', 'debounce', { mode: 'name', query: 'Иванов' }],
+    ['Иванов', 'Enter', { mode: 'name', query: 'Иванов' }],
+    ['Иванов', 'кнопка', { mode: 'name', query: 'Иванов' }],
+    ['1352', 'Enter', { mode: 'id', id: '1352' }],
+    [bitrixCard, 'кнопка', { mode: 'id', id: '1352' }],
+  ] as const)('после сбоя автопоиска ищет %s через %s', async (query, submit, body) => {
+    const response = deferred<Response>()
+    const { user, calls } = await setup([failedAutomaticSearch, manualRoute(() => response.promise)])
+    expect(candidates().getByRole('alert')).toHaveTextContent(automaticSearchError)
+    await user.click(input())
+    if (submit === 'debounce') {
+      vi.useFakeTimers()
+      try {
+        enterQuery(query)
+        await advance(299)
+        expect(manualCalls(calls)).toHaveLength(0)
+        await advance(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    } else {
+      enterQuery(query)
+      if (submit === 'Enter') await user.keyboard('{Enter}')
+      else fireEvent.click(searchButton())
+    }
+    expect(await candidates().findByText('Ищем в Bitrix…')).toBeVisible()
+    expect(candidates().queryByRole('alert')).not.toBeInTheDocument()
+    expect(manualCalls(calls)).toMatchObject([{ body }])
+    response.resolve(jsonResponse([crmClientA, crmClientC]))
+    expect(await candidates().findByText('Найдено кандидатов: 2')).toBeVisible()
+    expect(candidates().getByText('Дата рождения совпадает')).toBeVisible()
+    expect(candidates().getByText('Дата рождения не совпадает')).toBeVisible()
+    expect(candidates().queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(clearButton())
+    expect(candidates().getByRole('alert')).toHaveTextContent(automaticSearchError)
+    expect(candidates().queryByText('Найдено кандидатов: 2')).not.toBeInTheDocument()
+    expectSitePreserved()
+  })
+
+  it('после сбоя автопоиска показывает ошибку ручного поиска и сохраняет ввод', async () => {
+    const { user } = await setup([failedAutomaticSearch, manualRoute(() => jsonResponse({ code: 'crm_search_failed' }, 502))])
+    enterQuery('Иванов')
+    fireEvent.click(searchButton())
+    expect(await candidates().findByRole('alert')).toHaveTextContent('Не удалось получить кандидатов. Попробуйте ещё раз.')
+    expect(candidates().getByText('Нажмите «искать», чтобы повторить.')).toBeVisible()
+    expect(candidates().queryByText(/Подходящие карточки не найдены|Найдено кандидатов/)).not.toBeInTheDocument()
+    expect(candidates().queryByText(automaticSearchError)).not.toBeInTheDocument()
+    expect(input()).toHaveValue('Иванов')
+    expectSitePreserved()
+    await user.click(clearButton())
+    expect(candidates().getByRole('alert')).toHaveTextContent(automaticSearchError)
   })
 
   it('не планирует поиск и не отправляет POST для одного символа', async () => {
@@ -1167,5 +1221,106 @@ describe('поздний ответ сохранения', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+
+describe('выбор и сохранение после сбоя автопоиска', () => {
+  async function selectManualPair(handler: Route['handler']) {
+    const { calls } = installFetchMock(baseRoutes([failedAutomaticSearch, assessmentRoute(handler)]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
+    const query = await screen.findByRole('searchbox')
+    await user.type(query, '1352{Enter}')
+    await selectFirstCandidate(user)
+    return { user, calls }
+  }
+
+  it.each([
+    [readyHeading, () => readyAssessment({ site_client: siteSnapshot }), false],
+    [confirmationHeading, () => confirmationAssessment({ site_client: siteSnapshot }), true],
+  ] as const)('явно сохраняет пару после оценки «%s»', async (heading, handler, needsConfirmation) => {
+    const { user, calls } = await selectManualPair(handler)
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    expect(screen.getByText(siteSnapshot.full_name)).toBeVisible()
+    expect(review().getByRole('link', { name: /Карточка в Bitrix/ })).toHaveAttribute('href', crmClientA.bitrix_url)
+    expect(assessmentBodies(calls)).toEqual([originalPair])
+    expect(saveBodies(calls)).toEqual([])
+    if (needsConfirmation) {
+      expect(saveButton()).toBeDisabled()
+      await user.click(checkbox())
+    }
+    expect(saveButton()).toBeEnabled()
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(saveBodies(calls)).toEqual([{
+      ...originalPair, assessment_token: 'assessment-token', ...(needsConfirmation && { confirmed: true }),
+    }])
+  })
+
+  it.each([
+    [() => blockedAssessment(), 'Связь сохранить нельзя'],
+    [failedAssessment, 'Не удалось проверить пару. Попробуйте ещё раз.'],
+  ] as const)('не сохраняет пару при состоянии «%s»', async (handler, message) => {
+    const { calls } = await selectManualPair(handler)
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.getByText(siteClientB.full_name)).toBeVisible()
+    const save = screen.queryByRole('button', { name: saveName })
+    if (save) expect(save).toBeDisabled()
+    expect(assessmentBodies(calls)).toEqual([originalPair])
+    expect(saveBodies(calls)).toEqual([])
+  })
+
+  it('при истечении токена заново оценивает ту же пару и сохраняет только со свежим токеном', async () => {
+    const next = deferred<Response>()
+    let attempts = 0
+    const { user, calls } = await selectManualPair(() => ++attempts === 1
+      ? readyAssessment({ token: 'old-token', expires_at: new Date(Date.now() + 650).toISOString() })
+      : next.promise)
+    expect(await screen.findByRole('heading', { name: readyHeading })).toBeVisible()
+    expect(await screen.findByText(expiredNotice, {}, { timeout: 2500 })).toBeVisible()
+    expect(screen.queryByRole('button', { name: saveName })).not.toBeInTheDocument()
+    expect(screen.getByText(siteClientB.full_name)).toBeVisible()
+    expect(saveBodies(calls)).toEqual([])
+    next.resolve(readyAssessment({ token: 'fresh-token' }))
+    await screen.findByRole('heading', { name: readyHeading })
+    await user.click(saveButton())
+    await expectStartAfterSave()
+    expect(assessmentBodies(calls)).toEqual([originalPair, originalPair])
+    expect(saveBodies(calls)).toEqual([{ ...originalPair, assessment_token: 'fresh-token' }])
+  })
+
+  it('при смене SITE сбрасывает выбранную пару и подтверждение', async () => {
+    const { user, calls } = await selectManualPair(() => confirmationAssessment())
+    await screen.findByRole('heading', { name: confirmationHeading })
+    await user.click(checkbox())
+    await user.type(reason(), 'Сверено')
+    expect(saveButton()).toBeEnabled()
+    await lookupSiteRecord(user, siteClientD.id)
+    expect(await screen.findByText(siteClientD.full_name)).toBeVisible()
+    expect(screen.queryByText(crmClientA.full_name)).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: saveName })).not.toBeInTheDocument()
+    expect(assessmentBodies(calls)).toEqual([originalPair])
+    expect(saveBodies(calls)).toEqual([])
+  })
+
+  it.each([
+    { candidates: null },
+    { search_status: 'unknown' },
+    { search_status: 'completed', search_reason: 'page_budget_exceeded' },
+  ])('сохраняет SITE и отбрасывает непригодную автовыдачу %j', async (fields) => {
+    installFetchMock(baseRoutes([{
+      method: 'GET', path: siteCandidatesPath(siteClientB.id),
+      handler: () => jsonResponse({ site_client: siteClientB, candidates: [crmClientA], search_status: 'completed', ...fields }),
+    }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+    expect(await screen.findByText(automaticSearchError)).toBeVisible()
+    expect(screen.getByText(siteClientB.full_name)).toBeVisible()
+    expect(screen.getByText('Поиск вручную', { selector: 'summary' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Найденные дети' })).not.toBeInTheDocument()
   })
 })

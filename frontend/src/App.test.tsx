@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, baseRoutes, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
+  assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
   manualSearchPath, renderApp, savedLinkA, selectFirstCandidate,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
@@ -341,12 +341,63 @@ describe('SITE-first', () => {
     const user = userEvent.setup()
     renderApp()
     await lookupSiteRecord(user)
-    expect(await screen.findByText(candidateError)).toHaveAttribute('role', 'alert')
-    expect(screen.getByText('Нажмите «загрузить запись», чтобы повторить.')).toBeVisible()
+    expect(await screen.findByText(automaticSearchError)).toHaveAttribute('role', 'alert')
+    expect(screen.queryByText('Нажмите «загрузить запись», чтобы повторить.')).not.toBeInTheDocument()
+    expect(screen.getByText('Поиск вручную', { selector: 'summary' })).toBeVisible()
     expect(screen.getByText('Ваня Иванов')).toBeVisible()
     expect(input()).toHaveValue('3586')
     await user.click(submit())
     expect(await screen.findByText('Найдено кандидатов: 2')).toBeVisible()
+  })
+
+  it('сохраняет ручной путь при повторном сбое автопоиска с тем же номером', async () => {
+    const { calls } = installFetchMock(baseRoutes([failedAutomaticSearch]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    expect(await screen.findByText(automaticSearchError)).toBeVisible()
+    await user.click(submit())
+    expect(await screen.findByText(automaticSearchError)).toBeVisible()
+    expect(screen.getByText(siteClientB.full_name)).toBeVisible()
+    expect(screen.getByText('Поиск вручную', { selector: 'summary' })).toBeVisible()
+    expect(calls.filter(({ pathname }) => pathname === path)).toHaveLength(2)
+  })
+
+  it.each([
+    ['недоступен', () => Promise.reject(new TypeError('offline'))],
+    ['404', () => jsonResponse({ code: 'site_client_not_found' }, 404)],
+    ['чужой ID', () => jsonResponse(siteClientD)],
+    ['ID неправильного типа', () => jsonResponse({ ...siteClientB, id: 3586 })],
+    ['invalid_id', () => jsonResponse({ code: 'invalid_id' }, 400)],
+  ] as const)('предлагает повторить загрузку, если отдельный GET SITE вернул %s', async (_, handler) => {
+    const { calls } = installFetchMock(baseRoutes([failedAutomaticSearch, {
+      method: 'GET', path: '/api/v1/site-clients/3586', handler,
+    }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+    expect(await screen.findByText(candidateError)).toHaveAttribute('role', 'alert')
+    expect(screen.getByText('Нажмите «загрузить запись», чтобы повторить.')).toBeVisible()
+    expect(input()).toHaveValue('3586')
+    expect(screen.queryByText(automaticSearchError)).not.toBeInTheDocument()
+    expect(screen.queryByText('Поиск вручную')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'База сайта' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
+    expect(calls.filter(({ method }) => method === 'POST')).toEqual([])
+  })
+
+  it('закрывает ручной путь при invalid_source_client_data без отдельной карточки SITE', async () => {
+    const { calls } = installFetchMock(baseRoutes([{
+      method: 'GET', path, handler: () => jsonResponse({ code: 'invalid_source_client_data' }, 502),
+    }, {
+      method: 'GET', path: '/api/v1/site-clients/3586', handler: () => jsonResponse({ code: 'invalid_source_client_data' }, 502),
+    }]))
+    renderApp()
+    await lookupSiteRecord(userEvent.setup())
+    expect(await screen.findByText(candidateError)).toHaveAttribute('role', 'alert')
+    expect(screen.getByText('Нажмите «загрузить запись», чтобы повторить.')).toBeVisible()
+    expect(screen.queryByText(automaticSearchError)).not.toBeInTheDocument()
+    expect(screen.queryByText('Поиск вручную')).not.toBeInTheDocument()
+    expect(calls.filter(({ method }) => method === 'POST')).toEqual([])
   })
 
   it('объявляет загрузку и блокирует повторную отправку', async () => {

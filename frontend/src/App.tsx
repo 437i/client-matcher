@@ -137,8 +137,12 @@ export default function App() {
   const snapshot = (assessment?.status === 'failed' ? undefined : assessment?.result) ?? state.reviewSnapshot
   const crmSnapshot = snapshot?.crm_client
   const siteSnapshot = snapshot?.site_client
-  const displayedSite = site.result && siteSnapshot
-    ? { ...site, result: { ...site.result, site_client: siteSnapshot } }
+  const displayedSite = site.status === 'loaded' && siteSnapshot
+    ? {
+        ...site,
+        ...(site.result && { result: { ...site.result, site_client: siteSnapshot } }),
+        ...(site.siteClient && { siteClient: siteSnapshot }),
+      }
     : site
   const displayedCrm = selected && crmSnapshot
     ? { id: crmSnapshot.id ?? selected.id, fullName: crmSnapshot.full_name, birthday: crmSnapshot.birthday }
@@ -286,7 +290,8 @@ export default function App() {
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <CrmCandidates
-              result={state.site.result}
+              result={site.result}
+              siteClient={displayedSite.result?.site_client ?? displayedSite.siteClient}
               candidateError={state.site.candidateError}
               manual={activeManual}
               selected={displayedCrm}

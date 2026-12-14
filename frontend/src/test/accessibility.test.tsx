@@ -4,7 +4,7 @@ import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, baseRoutes, blockedAssessment, confirmationAssessment, failedAssessment,
+  assessmentPath, automaticSearchError, baseRoutes, blockedAssessment, confirmationAssessment, failedAssessment, failedAutomaticSearch,
   installFetchMock, jsonResponse, lookupSiteRecord, readyAssessment, renderApp, savedLinkA, selectFirstCandidate,
 } from '@/test/utils'
 
@@ -57,6 +57,28 @@ describe('доступность рабочего экрана', () => {
     expect(await screen.findByRole('region', { name: 'Найденные дети' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'База сайта' })).toBeVisible()
 
+    await expectNoSeriousViolations(container)
+  })
+
+  it('после сбоя автопоиска объявляет ошибку и ручную выдачу по одному разу', async () => {
+    installFetchMock(baseRoutes([failedAutomaticSearch]))
+    const { container } = renderApp()
+    const user = userEvent.setup()
+    await lookupSiteRecord(user)
+    expect(await screen.findByText(automaticSearchError)).toHaveAttribute('role', 'alert')
+    expect(screen.getAllByText(automaticSearchError)).toHaveLength(1)
+    await user.click(screen.getByText('Поиск вручную', { selector: 'summary' }))
+    const query = await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' })
+    expect(query).toHaveAccessibleDescription(/Поиск по имени начнётся автоматически/)
+    await expectNoSeriousViolations(container)
+
+    await user.type(query, '1352{Enter}')
+    const region = within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+    const count = await region.findByText('Найдено кандидатов: 1')
+    expect(count.closest('[role="status"]')).toBeVisible()
+    expect(screen.getAllByText('Найдено кандидатов: 1')).toHaveLength(1)
+    expect(screen.queryByText(automaticSearchError)).not.toBeInTheDocument()
+    expect(region.queryByRole('alert')).not.toBeInTheDocument()
     await expectNoSeriousViolations(container)
   })
 

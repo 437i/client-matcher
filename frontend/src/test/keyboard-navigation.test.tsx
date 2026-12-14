@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { baseRoutes, crmClientA, installFetchMock, jsonResponse, renderApp, savedLinkA } from '@/test/utils'
+import { baseRoutes, crmClientA, failedAutomaticSearch, installFetchMock, jsonResponse, renderApp, savedLinkA } from '@/test/utils'
 
 describe('SITE-first с клавиатуры', () => {
   it('даёт перейти по Tab к таблице связей и скачиванию файла', async () => {
@@ -63,5 +63,51 @@ describe('SITE-first с клавиатуры', () => {
     expect(restored).toHaveFocus()
     await user.tab()
     expect(within(restored).getByRole('link', { name: /Карточка в Bitrix № 1352/ })).toHaveFocus()
+  })
+
+  it('после сбоя автопоиска находит карточку и сохраняет пару только с клавиатуры', async () => {
+    const { calls } = installFetchMock(baseRoutes([failedAutomaticSearch]))
+    const user = userEvent.setup()
+    renderApp()
+
+    await user.tab()
+    await user.keyboard('3586{Enter}')
+    const summary = await screen.findByText('Поиск вручную', { selector: 'summary' })
+    await user.tab()
+    await user.tab()
+    expect(summary).toHaveFocus()
+    expect(summary).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-ring')
+    // jsdom не выполняет нативную активацию summary по Enter.
+    summary.click()
+    const search = await screen.findByRole('searchbox')
+    await user.tab()
+    expect(search).toHaveFocus()
+    expect(search).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-ring')
+    await user.keyboard('1352{Enter}')
+    const list = await screen.findByRole('region', { name: 'Найденные дети' })
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'искать' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Очистить поиск' })).toHaveFocus()
+    await user.tab()
+    expect(list).toHaveFocus()
+    expect(list).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-ring')
+    await user.tab()
+    expect(within(list).getByRole('link', { name: /Карточка в Bitrix № 1352/ })).toHaveFocus()
+    await user.tab()
+    expect(within(list).getByRole('button', { name: /^выбрать:/ })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    const save = await screen.findByRole('button', { name: 'Сохранить связь' })
+    expect(screen.getByText(crmClientA.full_name)).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Изменить выбор' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('link', { name: /Карточка в Bitrix № 1352/ })).toHaveFocus()
+    await user.tab()
+    expect(save).toHaveFocus()
+    expect(calls.filter(({ method, pathname }) => method === 'POST' && pathname === '/api/v1/links')).toEqual([])
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText(/Готово\. Связь сохранена/)).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
   })
 })

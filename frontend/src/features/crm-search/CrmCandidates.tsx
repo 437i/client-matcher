@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type RefObject } from 'react'
 import { Info, TriangleAlert } from 'lucide-react'
 
-import type { CrmClient, SiteCandidateSearch } from '@/api/client'
+import type { CrmClient, SiteCandidateSearch, SiteClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { fieldText, formatCalendarDate } from '@/lib/format'
@@ -12,6 +12,7 @@ const SEARCH_LIMIT = 50
 
 type CrmCandidatesProps = {
   result: SiteCandidateSearch | undefined
+  siteClient: SiteClient | undefined
   candidateError: string | undefined
   manual?: Pick<ManualSearchState, 'status' | 'candidates' | 'errorMessage'> | undefined
   selected: SelectedCrmClient | undefined
@@ -23,6 +24,7 @@ type CrmCandidatesProps = {
 
 export function CrmCandidates({
   result,
+  siteClient,
   candidateError,
   manual,
   selected,
@@ -61,7 +63,7 @@ export function CrmCandidates({
 
   const automaticCandidates = result && (result.search_status === 'completed' || result.search_status === 'partial') ? result.candidates ?? [] : undefined
   const candidates = manual ? (manual.status === 'loaded' ? manual.candidates : undefined) : automaticCandidates
-  const siteBirthday = result?.site_client?.birthday
+  const siteBirthday = siteClient?.birthday
   const validSiteBirthday = isCalendarDate(siteBirthday) ? siteBirthday : undefined
   const searchError = manual ? manual.errorMessage : candidateError
   const showHeading = Boolean(manual || result || candidateError)
@@ -102,7 +104,8 @@ export function CrmCandidates({
       {searchError && (
         <div className="flex flex-col gap-2">
           <p role="alert" className="font-medium text-destructive">{searchError}</p>
-          <p>{manual ? 'Нажмите «искать», чтобы повторить.' : 'Нажмите «загрузить запись», чтобы повторить.'}</p>
+          {manual && <p>Нажмите «искать», чтобы повторить.</p>}
+          {!manual && !siteClient && <p>Нажмите «загрузить запись», чтобы повторить.</p>}
         </div>
       )}
       {candidates && candidates.length > 0 && (

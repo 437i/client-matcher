@@ -142,6 +142,12 @@ type SiteCandidateOutcome =
   | { candidateError: string; siteClient?: SiteClient }
   | { errorMessage: string; invalidId: boolean }
 
+const automaticSearchError = 'Не удалось подобрать карточки автоматически. Найдите ребёнка вручную по ФИО, номеру карточки или ссылке.'
+
+function hasActiveSite(site: SiteLookupState): boolean {
+  return site.status !== 'idle' || Boolean(site.result || site.siteClient || site.record)
+}
+
 function invalidateAssessment(state: WorkflowState): WorkflowState {
   return {
     ...state,
@@ -205,11 +211,11 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       if (state.siteIdInput.trim() === action.value.trim()) {
         return next
       }
-      const replacingSite = state.site.status !== 'idle' || state.site.numberChanged
+      const replacingSite = hasActiveSite(state.site) || state.site.numberChanged
       return invalidateAssessment({
         ...next,
         manual: initialManualSearch,
-        ...(state.site.result && { selected: undefined, choosingCrm: false }),
+        ...(hasActiveSite(state.site) && { selected: undefined, choosingCrm: false }),
         site: replacingSite ? { status: 'idle', numberChanged: true } : state.site,
       })
     }
@@ -218,7 +224,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       return invalidateAssessment({
         ...state,
         manual: initialManualSearch,
-        ...(state.site.result && { selected: undefined, choosingCrm: false }),
+        ...(hasActiveSite(state.site) && { selected: undefined, choosingCrm: false }),
         site: {
           status: 'loading',
           requestedId: state.siteIdInput.trim(),
@@ -241,10 +247,10 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
 
       if ('candidateError' in outcome) {
         const { siteClient, candidateError } = outcome
-        const verifiedSite = siteClient?.id && siteRecordMatches(requestedId, siteClient.id)
-          ? { siteClient }
-          : {}
-        return { ...state, site: { ...next, ...verifiedSite, status: 'failed', candidateError } }
+        if (siteClient?.id && siteRecordMatches(requestedId, siteClient.id)) {
+          return { ...state, site: { ...next, status: 'loaded', siteClient, candidateError: automaticSearchError } }
+        }
+        return { ...state, site: { ...next, status: 'failed', candidateError } }
       }
 
       const { result } = outcome
@@ -269,9 +275,9 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
           ...state,
           site: {
             ...next,
-            status: 'failed',
+            status: 'loaded',
             siteClient: result.site_client,
-            candidateError: 'Не удалось получить кандидатов. Попробуйте ещё раз.',
+            candidateError: automaticSearchError,
           },
         }
       }
@@ -391,20 +397,20 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
 
 // SITE возвращает каноническую десятичную строку. BigInt сохраняет точность int64.
 export function siteRecordMatches(siteId: string, recordId: string): boolean {
-  return /^[+-]?\d+$/.test(siteId) && BigInt(siteId).toString() === recordId.trim()
+  return typeof recordId === 'string' && /^[+-]?\d+$/.test(siteId) && BigInt(siteId).toString() === recordId.trim()
 }
 
 export function currentSiteRecord(state: WorkflowState): SiteRecord | undefined {
-  const { status, requestedId, result, record } = state.site
+  const { status, requestedId, result, siteClient, record } = state.site
   if (status !== 'loaded' || !requestedId || requestedId !== state.siteIdInput.trim()) {
     return undefined
   }
-  const siteClient = result?.site_client
-  if (!siteClient) return record
+  const client = result?.site_client ?? siteClient
+  if (!client) return record?.id && siteRecordMatches(requestedId, record.id) ? record : undefined
 
-  if (!siteClient.id || !siteRecordMatches(requestedId, siteClient.id)) return undefined
+  if (!client.id || !siteRecordMatches(requestedId, client.id)) return undefined
 
-  return { id: siteClient.id, fullName: siteClient.full_name, birthday: siteClient.birthday }
+  return { id: client.id, fullName: client.full_name, birthday: client.birthday }
 }
 
 export function isPairCurrent(state: WorkflowState): boolean {

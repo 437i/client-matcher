@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SiteCandidateSearch } from '@/api/client'
-import { siteClientB } from '@/test/utils'
+import { automaticSearchError, siteClientB } from '@/test/utils'
 
 import {
   assessmentExpiry,
@@ -91,6 +91,8 @@ const clientA = { id: '1352', fullName: 'Иванов Иван', birthday: '1982
 const clientC = { id: '1354', fullName: 'Королёв Пётр', birthday: '2001-09-09', clinic: 'НИИ' }
 const siteRecord = { id: '3586', shortName: 'Ваня', lastName: 'Иванов', birthday: '1982-04-15' }
 
+const candidateError = 'Не удалось получить кандидатов. Попробуйте ещё раз.'
+
 describe('site-candidates-finished', () => {
   const requestId = 1
   const loading = workflowReducer(
@@ -103,12 +105,7 @@ describe('site-candidates-finished', () => {
     ['partial', 'page_budget_exceeded', 'loaded'],
     ['not_performed', 'no_searchable_name', 'loaded'],
     ['not_performed', 'query_too_short', 'loaded'],
-    ['partial', undefined, 'failed'],
-    ['partial', 'no_searchable_name', 'failed'],
-    ['completed', 'page_budget_exceeded', 'failed'],
-    ['not_performed', undefined, 'failed'],
-    ['not_performed', 'page_budget_exceeded', 'failed'],
-  ] satisfies [SiteCandidateSearch['search_status'], SiteCandidateSearch['search_reason'], 'loaded' | 'failed'][]
+  ] satisfies [SiteCandidateSearch['search_status'], SiteCandidateSearch['search_reason'], 'loaded'][]
 
   it.each(cases)('для статуса %s и причины %s переходит в %s', (status, reason, expected) => {
     const result: SiteCandidateSearch = {
@@ -120,7 +117,39 @@ describe('site-candidates-finished', () => {
     const state = workflowReducer(loading, { type: 'site-candidates-finished', requestId, outcome: { result } })
 
     expect(state.site.status).toBe(expected)
-    expect(state.site.result).toEqual(expected === 'loaded' ? result : undefined)
+    expect(state.site.result).toEqual(result)
+  })
+
+  it.each([
+    { candidates: [], search_status: 'partial' },
+    { candidates: [], search_status: 'partial', search_reason: 'no_searchable_name' },
+    { candidates: [], search_status: 'completed', search_reason: 'page_budget_exceeded' },
+    { candidates: [], search_status: 'not_performed' },
+    { candidates: [], search_status: 'not_performed', search_reason: 'page_budget_exceeded' },
+    { search_status: 'completed' },
+    { candidates: [] },
+  ] satisfies Partial<SiteCandidateSearch>[])('сохраняет только SITE при непригодной выдаче %j', (fields) => {
+    const result = { site_client: siteClientB, ...fields }
+    const state = workflowReducer(loading, { type: 'site-candidates-finished', requestId, outcome: { result } })
+    expect(state.site).toMatchObject({ status: 'loaded', siteClient: siteClientB, candidateError: automaticSearchError })
+    expect(state.site.result).toBeUndefined()
+  })
+
+  it.each([
+    ['проверенная', siteClientB, 'loaded', automaticSearchError],
+    ['нет карточки', undefined, 'failed', candidateError],
+    ['чужая', { ...siteClientB, id: '9999' }, 'failed', candidateError],
+  ] as const)('обрабатывает сбой автопоиска, карточка %s', (_, siteClient, status, message) => {
+    const state = workflowReducer(loading, {
+      type: 'site-candidates-finished', requestId, outcome: { candidateError, ...(siteClient && { siteClient }) },
+    })
+    expect(state.site).toMatchObject({ status, candidateError: message })
+    expect(state.site.result).toBeUndefined()
+    expect(state.site.siteClient).toEqual(status === 'loaded' ? siteClient : undefined)
+    if (status === 'failed') {
+      const withQuery = workflowReducer(state, { type: 'manual-query-changed', query: 'Иванов' })
+      expect(workflowReducer(withQuery, { type: 'manual-search-started', requestId: 2 })).toBe(withQuery)
+    }
   })
 })
 
@@ -180,10 +209,10 @@ describe('актуальность пары', () => {
     expect(canSave(state)).toBe(false)
   })
 
-  it('изменение номера сохраняет CRM и делает прежнюю запись сайта и оценку недействительными', () => {
+  it('изменение номера сбрасывает выбор CRM и делает прежнюю запись сайта и оценку недействительными', () => {
     const state = workflowReducer(stateWithLoadedPair(), { type: 'change-site-id', value: '3587' })
 
-    expect(state.selected).toEqual(clientA)
+    expect(state.selected).toBeUndefined()
     expect(currentSiteRecord(state)).toBeUndefined()
     expect(state.assessment).toBeUndefined()
     expect(isPairCurrent(state)).toBe(false)
@@ -499,6 +528,55 @@ describe('актуальность пары SITE-first', () => {
   })
 })
 
+
+describe('пара после сбоя автопоиска', () => {
+  const loaded: WorkflowState = {
+    ...siteFirstPair, selected: undefined,
+    site: { status: 'loaded', requestedId: '+003586', requestId: 1, siteClient, candidateError: automaticSearchError },
+  }
+
+  it('использует проверенный siteClient и отклоняет record с чужим ID', () => {
+    expect(currentSiteRecord(loaded)).toEqual({ id: siteClient.id, fullName: siteClient.full_name, birthday: siteClient.birthday })
+    const foreignRecord: WorkflowState = {
+      ...loaded, selected: clientA,
+      site: { status: 'loaded', requestedId: '+003586', record: { ...siteRecord, id: '3587' } },
+    }
+    expect(currentSiteRecord(foreignRecord)).toBeUndefined()
+    expect(isPairCurrent(foreignRecord)).toBe(false)
+    expect(currentSiteRecord({ ...loaded, site: { ...foreignRecord.site, record: siteRecord } })).toEqual(siteRecord)
+  })
+
+  it.each([
+    { type: 'change-site-id', value: '3587' },
+    { type: 'site-lookup-started', requestId: 3 },
+    { type: 'manual-query-changed', query: 'Королёв' },
+  ] as const)('инвалидирует выбранную пару при $type и игнорирует старые ответы', (action) => {
+    const typed = workflowReducer(loaded, { type: 'manual-query-changed', query: 'Иванов' })
+    const searching = workflowReducer(typed, { type: 'manual-search-started', requestId: 2 })
+    const found = workflowReducer(searching, { type: 'manual-search-succeeded', requestId: 2, candidates: [] })
+    const selected = workflowReducer(found, { type: 'select-crm', client: clientA })
+    const assessed = withReadyAssessment(selected, 'token')
+    const previous = { ...assessed, confirmed: true, reason: 'Сверено' }
+    expect(canSave(previous)).toBe(true)
+    const reset = workflowReducer(previous, action)
+    expect(reset).toMatchObject({
+      selected: undefined, choosingCrm: false, assessment: undefined,
+      confirmed: false, reason: '', version: previous.version + 1,
+    })
+    expect(canSave(reset)).toBe(false)
+    expect(workflowReducer(reset, { type: 'manual-search-succeeded', requestId: 2, candidates: [] })).toBe(reset)
+    expect(workflowReducer(reset, {
+      type: 'site-candidates-finished', requestId: 1, outcome: { siteClient, candidateError },
+    })).toBe(reset)
+    const reselected = workflowReducer({ ...reset, site: loaded.site, siteIdInput: loaded.siteIdInput }, {
+      type: 'select-crm', client: clientA,
+    })
+    expect(workflowReducer(reselected, {
+      type: 'assessment-finished', version: previous.version, now: 0,
+      assessment: { status: 'ready', result: { status: 'ready', token: 'old', expires_at: '2030-01-01T00:00:00Z' } },
+    })).toBe(reselected)
+  })
+})
 
 describe('ответ сохранения', () => {
   const pair = { crmId: clientA.id, siteId: siteRecord.id }

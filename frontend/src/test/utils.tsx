@@ -125,6 +125,14 @@ export function siteCandidatesPath(siteId: string): string {
   return '/api/v1/site-clients/' + siteId + '/candidates'
 }
 
+export const automaticSearchError = 'Не удалось подобрать карточки автоматически. Найдите ребёнка вручную по ФИО, номеру карточки или ссылке.'
+
+export const failedAutomaticSearch: Route = {
+  method: 'GET',
+  path: siteCandidatesPath(siteClientB.id),
+  handler: () => jsonResponse({ code: 'crm_source_unavailable' }, 503),
+}
+
 export function siteCandidatesResponse(overrides: Partial<SiteCandidateSearch> = {}): Response {
   return jsonResponse({
     site_client: siteClientB,
