@@ -37,6 +37,7 @@ export type Assessment = components['schemas']['handlers.AssessmentResponse']
 export type CreateLinkRequest = components['schemas']['handlers.CreateRequest']
 export type ApiErrorBody = components['schemas']['handlers.ErrorResponse']
 export type ManualSearchRequest = paths['/api/v1/crm-clients/search']['post']['requestBody']['content']['application/json']
+export type ManualSearchResponse = components['schemas']['handlers.ManualSearchResponse']
 
 /**
  * Ответ без JSON (страница шлюза при недоступном backend) не содержит кода
@@ -62,7 +63,12 @@ export function useManualCrmSearch() {
     gcTime: 0,
     mutationFn: async (body: ManualSearchRequest) => {
       const { data, error, response } = await api.POST('/api/v1/crm-clients/search', { body })
-      if (!response.ok || !Array.isArray(data)) {
+      if (!response.ok || !data || !Array.isArray(data.candidates)) {
+        throw toApiError(response.status, error, response)
+      }
+      const completed = data.search_status === 'completed' && !Object.hasOwn(data, 'search_reason')
+      const partial = body.mode === 'name' && data.search_status === 'partial' && data.search_reason === 'page_budget_exceeded'
+      if (!completed && !partial) {
         throw toApiError(response.status, error, response)
       }
       return data

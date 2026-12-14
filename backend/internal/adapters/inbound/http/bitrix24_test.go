@@ -3,11 +3,13 @@ package http_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,7 +38,7 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 		{"manual GET", http.MethodGet, "/api/v1/crm-clients?q=" + url.QueryEscape(query), ""},
 		{"manual POST", http.MethodPost, manualSearchPath, `{"mode":"name","query":"Миша Петров"}`},
 	} {
-		for _, outcome := range []string{"complete", "budget", "source error"} {
+		for _, outcome := range []string{"complete", "budget", "source error", "late invalid response", "late transport error"} {
 			t.Run(route.name+"/"+outcome, func(t *testing.T) {
 				calls := 0
 				transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
@@ -62,10 +64,18 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 							t.Fatal("expected wide filter")
 						}
 						var next *int
-						if outcome == "budget" {
+						if outcome == "budget" || ((outcome == "late invalid response" || outcome == "late transport error") && calls == 3) {
 							next = b24test.Ptr((calls - 2) * 50)
 						}
 						body = b24test.WrappedListResult("items", []any{target}, next, nil)
+						if calls == 4 {
+							switch outcome {
+							case "late invalid response":
+								body = []byte("{broken")
+							case "late transport error":
+								return nil, errors.New("synthetic transport error")
+							}
+						}
 						if outcome == "source error" {
 							body = b24test.ErrorBody("ACCESS_DENIED", "synthetic")
 						}
@@ -80,14 +90,21 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 				if outcome == "budget" {
 					wantCalls = 20
 				}
+				if outcome == "late invalid response" || outcome == "late transport error" {
+					wantCalls = 4
+				}
 				if calls != wantCalls {
 					t.Fatalf("got %d calls, want %d. HTTP %d %s", calls, wantCalls, rec.Code, rec.Body)
 				}
-				if outcome == "source error" {
+				switch outcome {
+				case "source error", "late transport error":
 					assertManualSearchError(t, rec, http.StatusServiceUnavailable, "crm_source_unavailable")
 					return
+				case "late invalid response":
+					assertManualSearchError(t, rec, http.StatusBadGateway, "crm_source_invalid_response")
+					return
 				}
-				if outcome == "budget" && route.name != "SITE-first" {
+				if outcome == "budget" && route.name == "manual GET" {
 					assertManualSearchError(t, rec, http.StatusBadGateway, "crm_search_failed")
 					return
 				}
@@ -105,6 +122,19 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 						t.Fatalf("SITE-first response = %s (%v)", rec.Body, err)
 					}
 					cards = result.Candidates
+				} else if route.name == "manual POST" {
+					status := "completed"
+					if outcome == "budget" {
+						status = "partial"
+					}
+					raw := assertManualSearchSuccess(t, rec, status, 2)
+					for _, item := range raw {
+						var card handlers.CRMClientResponse
+						if err := json.Unmarshal(item, &card); err != nil {
+							t.Fatal(err)
+						}
+						cards = append(cards, card)
+					}
 				} else if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil {
 					t.Fatalf("manual response = %s (%v)", rec.Body, err)
 				}
@@ -114,6 +144,26 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestBitrixManualSearchConditionBudget(t *testing.T) {
+	transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		t.Fatal("condition budget must be enforced before contacting Bitrix")
+		return nil, nil
+	})
+	sdk := b24.NewClient("https://example.invalid/rest/1/synthetic/", b24.WithHTTPClient(&http.Client{Transport: transport}))
+	srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), &siteCandidateSite{})
+	// 33 distinct tokens produce 132 predicates over the four name fields.
+	words := make([]string, 33)
+	for i := range words {
+		words[i] = "Синтетика" + strconv.Itoa(i)
+	}
+	body, err := json.Marshal(map[string]string{"mode": "name", "query": strings.Join(words, " ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertManualSearchError(t, do(t, srv, http.MethodPost, manualSearchPath, string(body)), http.StatusBadGateway, "crm_search_failed")
 }
 
 func TestSiteCandidatesBitrixSecondPageFailure(t *testing.T) {

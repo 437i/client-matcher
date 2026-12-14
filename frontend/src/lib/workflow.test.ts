@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SiteCandidateSearch } from '@/api/client'
-import { automaticSearchError, siteClientB } from '@/test/utils'
+import { automaticSearchError, crmClientA, siteClientB } from '@/test/utils'
 
 import {
   assessmentExpiry,
@@ -16,6 +16,7 @@ import {
   staleNotice,
   workflowReducer,
   type PairAssessment,
+  type WorkflowAction,
   type WorkflowState,
 } from './workflow'
 
@@ -553,7 +554,7 @@ describe('пара после сбоя автопоиска', () => {
   ] as const)('инвалидирует выбранную пару при $type и игнорирует старые ответы', (action) => {
     const typed = workflowReducer(loaded, { type: 'manual-query-changed', query: 'Иванов' })
     const searching = workflowReducer(typed, { type: 'manual-search-started', requestId: 2 })
-    const found = workflowReducer(searching, { type: 'manual-search-succeeded', requestId: 2, candidates: [] })
+    const found = workflowReducer(searching, { type: 'manual-search-succeeded', requestId: 2, candidates: [], searchStatus: 'completed' })
     const selected = workflowReducer(found, { type: 'select-crm', client: clientA })
     const assessed = withReadyAssessment(selected, 'token')
     const previous = { ...assessed, confirmed: true, reason: 'Сверено' }
@@ -564,7 +565,7 @@ describe('пара после сбоя автопоиска', () => {
       confirmed: false, reason: '', version: previous.version + 1,
     })
     expect(canSave(reset)).toBe(false)
-    expect(workflowReducer(reset, { type: 'manual-search-succeeded', requestId: 2, candidates: [] })).toBe(reset)
+    expect(workflowReducer(reset, { type: 'manual-search-succeeded', requestId: 2, candidates: [], searchStatus: 'completed' })).toBe(reset)
     expect(workflowReducer(reset, {
       type: 'site-candidates-finished', requestId: 1, outcome: { siteClient, candidateError },
     })).toBe(reset)
@@ -609,5 +610,39 @@ describe('ответ сохранения', () => {
     expect(workflowReducer(state, failure)).toBe(state)
     expect(workflowReducer(state, { type: 'dismiss-previous-save-failure', ...pair })).toEqual(current)
     expect(workflowReducer(state, { type: 'link-saved', version: 1, ...pair })).toEqual({ ...current, savedPairs: [pair] })
+  })
+})
+
+describe('полнота ручной выдачи', () => {
+  it.each([
+    ['completed', undefined, [crmClientA]],
+    ['partial', 'page_budget_exceeded', [crmClientA]],
+    ['partial', 'page_budget_exceeded', []],
+  ] as const)('хранит %s отдельно от состояния запроса и сбрасывает при смене выдачи', (searchStatus, searchReason, candidates) => {
+    const typed = workflowReducer(siteFirstPair, { type: 'manual-query-changed', query: 'Иванов' })
+    const searching = workflowReducer(typed, { type: 'manual-search-started', requestId: 10 })
+    const success: WorkflowAction = {
+      type: 'manual-search-succeeded', requestId: 10, candidates: [...candidates], searchStatus, searchReason,
+    }
+    const loaded = workflowReducer(searching, success)
+    expect(loaded.manual).toMatchObject({ status: 'loaded', candidates, searchStatus, searchReason })
+
+    for (const action of [
+      { type: 'manual-search-started', requestId: 11 },
+      { type: 'manual-query-changed', query: 'Петров' },
+      { type: 'manual-cleared' },
+    ] as const) {
+      const reset = workflowReducer(loaded, action)
+      expect(reset.manual.candidates).toEqual([])
+      expect(reset.manual.searchStatus).toBeUndefined()
+      expect(reset.manual.searchReason).toBeUndefined()
+      expect(workflowReducer(reset, success)).toBe(reset)
+    }
+
+    const retry = workflowReducer(loaded, { type: 'manual-search-started', requestId: 11 })
+    const failed = workflowReducer(retry, { type: 'manual-search-failed', requestId: 11, message: 'Повторите поиск' })
+    expect(failed.manual).toMatchObject({ status: 'failed', candidates: [] })
+    expect(failed.manual.searchStatus).toBeUndefined()
+    expect(failed.manual.searchReason).toBeUndefined()
   })
 })

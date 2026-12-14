@@ -14,7 +14,7 @@ type CrmCandidatesProps = {
   result: SiteCandidateSearch | undefined
   siteClient: SiteClient | undefined
   candidateError: string | undefined
-  manual?: Pick<ManualSearchState, 'status' | 'candidates' | 'errorMessage'> | undefined
+  manual?: Pick<ManualSearchState, 'status' | 'candidates' | 'errorMessage' | 'searchStatus'> | undefined
   selected: SelectedCrmClient | undefined
   isChoosing: boolean
   siteInputRef: RefObject<HTMLInputElement | null>
@@ -35,10 +35,17 @@ export function CrmCandidates({
 }: CrmCandidatesProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const headingId = useId()
-  const partial = !manual && result?.search_status === 'partial'
-  const partialMessage = partial && (result.candidates?.length
-    ? 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
-    : 'Проверка остановлена: в просмотренной части совпадений нет. Найдите карточку вручную по номеру или ссылке.')
+  const partial = manual ? manual.searchStatus === 'partial' : result?.search_status === 'partial'
+  let partialMessage: string | undefined
+  if (partial) {
+    partialMessage = manual
+      ? (manual.candidates.length > 0
+        ? 'Проверены не все карточки. Если нужной карточки нет в списке, уточните фамилию или имя либо найдите её по номеру или ссылке.'
+        : 'Проверены не все карточки. В просмотренной части совпадений нет. Уточните фамилию или имя либо найдите карточку по номеру или ссылке.')
+      : (result?.candidates?.length
+        ? 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
+        : 'Проверка остановлена: в просмотренной части совпадений нет. Найдите карточку вручную по номеру или ссылке.')
+  }
   const partialNotice = partialMessage && (
     <p className="flex items-start gap-2 rounded-md border border-amber-700/40 bg-amber-50 p-3 text-amber-950">
       <TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />

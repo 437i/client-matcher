@@ -464,6 +464,10 @@ func searchParityScenarios() []parityScenario {
 		{name: "кандидаты SITE: некорректный ID", specKey: candidatesKey, method: http.MethodGet, path: "/api/v1/site-clients/abc/candidates", want: http.StatusBadRequest},
 		{name: "ручной поиск: по ID", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: byID, want: http.StatusOK},
 		{name: "ручной поиск: по имени", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: byName, want: http.StatusOK},
+		{name: "ручной поиск: исчерпан бюджет страниц", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: byName, want: http.StatusOK,
+			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) { crm.searchErr = ports.ErrCRMSearchIncomplete }},
+		{name: "ручной поиск: ошибка поиска", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: byName, want: http.StatusBadGateway, wantCode: "crm_search_failed",
+			setup: func(crm *stubCRM, _ *stubSite, _ *stubLink) { crm.searchErr = ports.ErrCRMSearchFailed }},
 		{name: "ручной поиск: некорректное тело", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: "{", want: http.StatusBadRequest},
 		{name: "ручной поиск: превышен лимит тела", specKey: manualKey, method: http.MethodPost, path: manualSearchPath, body: strings.Repeat(" ", 16*1024+1), want: http.StatusRequestEntityTooLarge},
 	}
@@ -768,17 +772,31 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 		})
 	}
 
-	for _, body := range []string{`{"mode":"name","query":"Иван"}`, `{"mode":"id","id":"1"}`} {
-		rec := do(t, newParityServer(t, &stubCRM{found: validCRM}, &stubSite{found: validSite}, &stubLink{}, nil), http.MethodPost, manualSearchPath, body)
-		if rec.Code != 200 {
-			t.Fatalf("manual search HTTP %d: %s", rec.Code, rec.Body)
+	manualSchema := responseSchema(t, doc, manualSearchPath, http.MethodPost, 200, "application/json")
+	for field, want := range map[string][]any{"search_status": {"completed", "partial"}, "search_reason": {"page_budget_exceeded"}} {
+		property := manualSchema.Properties[field]
+		if property == nil || !slices.Equal(property.Value.Enum, want) {
+			t.Fatalf("unexpected enum for %s: %+v", field, property)
 		}
-		assertJSONMatchesSchema(t, responseSchema(t, doc, manualSearchPath, http.MethodPost, 200, "application/json"), rec.Body.Bytes())
+	}
+	required := slices.Clone(manualSchema.Required)
+	slices.Sort(required)
+	if !slices.Equal(required, []string{"candidates", "search_status"}) {
+		t.Fatalf("manual required properties: %v", required)
+	}
+	for _, tc := range []struct {
+		body, status string
+		err          error
+		count        int
+	}{
+		{`{"mode":"name","query":"Иван"}`, "completed", nil, 1},
+		{`{"mode":"id","id":"1"}`, "completed", nil, 1},
+		{`{"mode":"name","query":"Иван"}`, "partial", ports.ErrCRMSearchIncomplete, 0},
+	} {
+		rec := do(t, newParityServer(t, &stubCRM{found: validCRM, searchErr: tc.err}, &stubSite{found: validSite}, &stubLink{}, nil), http.MethodPost, manualSearchPath, tc.body)
+		assertManualSearchSuccess(t, rec, tc.status, tc.count)
+		assertJSONMatchesSchema(t, manualSchema, rec.Body.Bytes())
 		assertNoExcludedFields(t, rec.Body.Bytes())
-		var cards []json.RawMessage
-		if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || len(cards) != 1 {
-			t.Fatalf("manual search %s: expected one CRM card, got %s (%v)", body, rec.Body, err)
-		}
 	}
 	srv := newParityServer(t, &stubCRM{found: validCRM}, &stubSite{found: validSite}, &stubLink{links: []link.ClientLink{{CRMID: "1", SiteID: 1}}}, nil)
 	rec := do(t, srv, http.MethodGet, linksPath, "")

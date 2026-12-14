@@ -571,3 +571,71 @@ func TestGetCRMClientInternalTimeoutRemainsSourceError(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 }
+
+type manualSearchReader struct {
+	searchCRM
+	search func(context.Context, string, int) ([]client.CRMClient, error)
+}
+
+func (r manualSearchReader) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
+	return r.search(ctx, query, limit)
+}
+
+func TestSearchManualClients(t *testing.T) {
+	cards := []client.CRMClient{{ID: "2"}, {ID: "1"}}
+	incomplete := errors.Join(ports.ErrCRMSearchFailed, ports.ErrCRMSearchIncomplete)
+	for _, tc := range []struct {
+		name               string
+		cards              []client.CRMClient
+		sourceErr, wantErr error
+		status, reason     string
+	}{
+		{"completed", cards, nil, nil, "completed", ""},
+		{"completed empty", nil, nil, nil, "completed", ""},
+		{"joined incomplete", cards, incomplete, nil, "partial", "page_budget_exceeded"},
+		{"incomplete empty", nil, ports.ErrCRMSearchIncomplete, nil, "partial", "page_budget_exceeded"},
+		{"search failed", cards, ports.ErrCRMSearchFailed, ports.ErrCRMSearchFailed, "", ""},
+		{"invalid response", cards, ports.ErrCRMSourceInvalidResponse, ports.ErrCRMSourceInvalidResponse, "", ""},
+		{"unavailable", cards, ports.ErrCRMSourceUnavailable, ports.ErrCRMSourceUnavailable, "", ""},
+		{"canceled", cards, incomplete, context.Canceled, "", ""},
+		{"deadline", cards, incomplete, context.DeadlineExceeded, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.wantErr == context.DeadlineExceeded {
+				var cancelDeadline context.CancelFunc
+				ctx, cancelDeadline = context.WithDeadline(ctx, time.Unix(1, 0))
+				defer cancelDeadline()
+			}
+			calls := 0
+			reader := manualSearchReader{search: func(gotCtx context.Context, query string, limit int) ([]client.CRMClient, error) {
+				calls++
+				if gotCtx != ctx || query != "Иван" || limit != 50 {
+					t.Fatalf("unexpected CRM call: context=%v query=%q limit=%d", gotCtx, query, limit)
+				}
+				if tc.wantErr == context.Canceled {
+					cancel()
+				}
+				return tc.cards, tc.sourceErr
+			}}
+			svc := NewClientSearchService(reader, nil)
+			if result, err := svc.SearchManualClients(ctx, "  "); result != nil || !errors.Is(err, ErrQueryEmpty) || calls != 0 {
+				t.Fatalf("empty query: result=%+v err=%v calls=%d", result, err, calls)
+			}
+			result, err := svc.SearchManualClients(ctx, "  Иван  ")
+			if !errors.Is(err, tc.wantErr) || calls != 1 {
+				t.Fatalf("err=%v want=%v calls=%d", err, tc.wantErr, calls)
+			}
+			if tc.wantErr != nil {
+				if result != nil {
+					t.Fatalf("error returned candidates: %+v", result)
+				}
+				return
+			}
+			if result == nil || result.Candidates == nil || !slices.Equal(result.Candidates, tc.cards) || string(result.SearchStatus) != tc.status || result.SearchReason != tc.reason {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+		})
+	}
+}

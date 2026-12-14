@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
-  manualSearchPath, renderApp, savedLinkA, selectFirstCandidate,
+  manualSearchPath, manualSearchResponse, renderApp, savedLinkA, selectFirstCandidate,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
 
@@ -183,7 +183,7 @@ describe('SITE-first', () => {
 
   it('показывает метки в ручном поиске и сохраняет порядок CRM', async () => {
     installFetchMock(baseRoutes([{ method: 'POST', path: manualSearchPath, handler: () =>
-      jsonResponse([crmClientC, crmClientA]) }]))
+      manualSearchResponse([crmClientC, crmClientA]) }]))
     const user = userEvent.setup()
     renderApp()
     await lookupSiteRecord(user)
@@ -229,7 +229,7 @@ describe('SITE-first', () => {
 
   it('объясняет выдачу из 50 кандидатов после ручного поиска', async () => {
     installFetchMock(baseRoutes([{ method: 'POST', path: manualSearchPath, handler: () =>
-      jsonResponse(fullCandidateList) }]))
+      manualSearchResponse(fullCandidateList) }]))
     const user = userEvent.setup()
     renderApp()
     await lookupSiteRecord(user)
@@ -571,5 +571,73 @@ describe('сохранённые связи и выгрузка', () => {
         'Сначала дождитесь, пока загрузится список связей, — без него файл выгрузить нельзя.',
       ),
     ).toBeInTheDocument()
+  })
+})
+
+describe('частичный ручной поиск', () => {
+  const automaticWarning = /^Проверены не все карточки Основной базы./
+  const manualWarning = 'Проверены не все карточки. Если нужной карточки нет в списке, уточните фамилию или имя либо найдите её по номеру или ссылке.'
+  const emptyWarning = 'Проверены не все карточки. В просмотренной части совпадений нет. Уточните фамилию или имя либо найдите карточку по номеру или ссылке.'
+
+  async function search(user: ReturnType<typeof userEvent.setup>) {
+    await lookupSiteRecord(user)
+    await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
+    const input = screen.getByRole('searchbox')
+    await user.type(input, 'Иванов{Enter}')
+    return input
+  }
+
+  it.each(['completed', 'partial'] as const)('показывает только активное предупреждение при ручном %s и очистке', async (status) => {
+    installFetchMock(baseRoutes([
+      { method: 'GET', path, handler: () => siteCandidatesResponse({ search_status: 'partial', search_reason: 'page_budget_exceeded' }) },
+      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse([crmClientC], status) },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    await search(user)
+    expect(await screen.findByText('Найдено кандидатов: 1')).toBeVisible()
+    expect(screen.queryByText(automaticWarning)).not.toBeInTheDocument()
+    if (status === 'partial') expect(screen.getByText(manualWarning)).toBeVisible()
+    else expect(screen.queryByText(manualWarning)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Очистить поиск' }))
+    expect(screen.getByText(automaticWarning)).toBeVisible()
+    expect(screen.queryByText(manualWarning)).not.toBeInTheDocument()
+    expect(screen.getByText('Найдено кандидатов: 2')).toBeVisible()
+  })
+
+  it('оставляет 50 карточек доступными, сохраняет предупреждение после выбора и позволяет сохранить пару', async () => {
+    const { calls } = installFetchMock(baseRoutes([
+      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse(fullCandidateList, 'partial') },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    await search(user)
+    expect(await screen.findByText(manualWarning)).toBeVisible()
+    expect(screen.getByText('Найдено кандидатов: 50')).toBeVisible()
+    expect(screen.queryByText(truncatedResultsMessage)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^выбрать:/ })).toHaveLength(50)
+    expect(calls.some(({ pathname }) => pathname === assessmentPath)).toBe(false)
+
+    await selectFirstCandidate(user)
+    expect(screen.getByText(manualWarning)).toBeVisible()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Сохранить связь' }))
+    expect(await screen.findByText(/Готово. Связь сохранена/)).toBeVisible()
+  })
+
+  it('отличает пустую частичную выдачу от полного поиска без совпадений и ошибки', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse([], 'partial') },
+    ]))
+    renderApp()
+    const input = await search(userEvent.setup())
+    expect(await screen.findByText(emptyWarning)).toBeVisible()
+    expect(input).toHaveValue('Иванов')
+    expect(screen.queryByText('Подходящие карточки не найдены.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Найдено кандидатов: 0')).not.toBeInTheDocument()
+    const results = within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+    expect(results.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^выбрать:/ })).not.toBeInTheDocument()
   })
 })

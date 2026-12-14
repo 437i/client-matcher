@@ -83,6 +83,12 @@ type SiteClientResponse struct {
 	Birthday *string `json:"birthday" binding:"required" format:"date" extensions:"x-nullable"` // YYYY-MM-DD
 }
 
+type ManualSearchResponse struct {
+	Candidates   []CRMClientResponse `json:"candidates" binding:"required"`
+	SearchStatus string              `json:"search_status" binding:"required" enums:"completed,partial"`
+	SearchReason string              `json:"search_reason,omitempty" enums:"page_budget_exceeded"`
+}
+
 type SiteCandidateSearchResponse struct {
 	SiteClient   SiteClientResponse  `json:"site_client"`
 	Candidates   []CRMClientResponse `json:"candidates"`

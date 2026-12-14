@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
-  deferred, failedAssessment, installFetchMock, lookupSiteRecord, manualSearchPath, readyAssessment, renderApp,
+  deferred, failedAssessment, installFetchMock, lookupSiteRecord, manualSearchPath, manualSearchResponse, readyAssessment, renderApp,
   selectFirstCandidate, siteCandidatesResponse, siteCandidatesPath, siteClientB, siteClientD,
   jsonResponse, savedLinkA, type FetchCall, type Route,
 } from '@/test/utils'
@@ -171,7 +171,7 @@ describe('ручной поиск CRM', () => {
     expect(await candidates().findByText('Ищем в Bitrix…')).toBeVisible()
     expect(candidates().queryByRole('alert')).not.toBeInTheDocument()
     expect(manualCalls(calls)).toMatchObject([{ body }])
-    response.resolve(jsonResponse([crmClientA, crmClientC]))
+    response.resolve(manualSearchResponse([crmClientA, crmClientC]))
     expect(await candidates().findByText('Найдено кандидатов: 2')).toBeVisible()
     expect(candidates().getByText('Дата рождения совпадает')).toBeVisible()
     expect(candidates().getByText('Дата рождения не совпадает')).toBeVisible()
@@ -297,7 +297,7 @@ describe('ручной поиск CRM', () => {
   it('игнорирует позднюю выдачу по имени после отправки ссылки', async () => {
     const slow = deferred<Response>()
     const { user, calls } = await setup([manualRoute(({ body }) =>
-      (body as { mode: string }).mode === 'name' ? slow.promise : jsonResponse([crmClientA]))])
+      (body as { mode: string }).mode === 'name' ? slow.promise : manualSearchResponse([crmClientA]))])
     enterQuery('Королёв')
     await user.click(searchButton())
     await waitFor(() => expect(manualCalls(calls)).toHaveLength(1))
@@ -306,7 +306,7 @@ describe('ручной поиск CRM', () => {
     enterQuery(bitrixCard)
     await user.click(searchButton())
     expect(await candidates().findByRole('heading', { name: crmClientA.full_name })).toBeVisible()
-    await act(async () => slow.resolve(jsonResponse([crmClientC])))
+    await act(async () => slow.resolve(manualSearchResponse([crmClientC])))
     expect(candidates().getByRole('heading', { name: crmClientA.full_name })).toBeVisible()
     expect(candidates().queryByRole('heading', { name: crmClientC.full_name })).not.toBeInTheDocument()
     expect(manualCalls(calls).map(({ body }) => body)).toEqual([
@@ -360,7 +360,7 @@ describe('ручной поиск CRM', () => {
   it('игнорирует поздний ответ по Иванову после более быстрой выдачи по Королёву', async () => {
     const slow = deferred<Response>()
     const { user, calls } = await setup([manualRoute(({ body }) =>
-      (body as { query: string }).query === 'Иванов' ? slow.promise : jsonResponse([crmClientC]))])
+      (body as { query: string }).query === 'Иванов' ? slow.promise : manualSearchResponse([crmClientC]))])
     enterQuery('Иванов')
     await user.click(searchButton())
     await waitFor(() => expect(manualCalls(calls)).toHaveLength(1))
@@ -370,7 +370,7 @@ describe('ручной поиск CRM', () => {
     enterQuery('Королёв')
     await user.click(searchButton())
     expect(await candidates().findByRole('heading', { name: crmClientC.full_name })).toBeVisible()
-    await act(async () => slow.resolve(jsonResponse([crmClientA])))
+    await act(async () => slow.resolve(manualSearchResponse([crmClientA])))
     expect(candidates().getByRole('heading', { name: crmClientC.full_name })).toBeVisible()
     expect(candidates().queryByRole('heading', { name: crmClientA.full_name })).not.toBeInTheDocument()
     expectSitePreserved()
@@ -416,7 +416,7 @@ describe('ручной поиск CRM', () => {
     [500, 'internal_error', 'Не удалось выполнить поиск. Попробуйте ещё раз.'],
     [503, 'crm_source_unavailable', 'Не удалось получить кандидатов. Попробуйте ещё раз.'],
   ])('показывает ошибку %s и выполняет повторный поиск с тем же SITE', async (status, code, message) => {
-    const handler = vi.fn(() => jsonResponse([crmClientC]))
+    const handler = vi.fn(() => manualSearchResponse([crmClientC]))
       .mockImplementationOnce(() => jsonResponse({ code }, status))
     const { user, calls } = await setup([manualRoute(handler)])
     enterQuery('Королёв')
@@ -488,7 +488,7 @@ describe('ручной поиск CRM', () => {
     expect(await screen.findByText(siteClientD.full_name)).toBeVisible()
     await user.click(summary())
     expect(await screen.findByRole('searchbox')).toHaveValue('')
-    await act(async () => pending.resolve(jsonResponse([crmClientC])))
+    await act(async () => pending.resolve(manualSearchResponse([crmClientC])))
     expect(candidates().getByText('Проверьте номер записи и попробуйте ещё раз.')).toBeVisible()
     expect(screen.queryByText(crmClientC.full_name)).not.toBeInTheDocument()
   })

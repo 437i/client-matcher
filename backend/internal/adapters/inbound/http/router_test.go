@@ -793,10 +793,7 @@ func TestManualSearchName(t *testing.T) {
 			if rec.Code != 200 {
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
 			}
-			var cards []json.RawMessage
-			if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || cards == nil || len(cards) != len(tc.ids) {
-				t.Fatalf("cards=%s err=%v", rec.Body, err)
-			}
+			cards := assertManualSearchSuccess(t, rec, "completed", len(tc.ids))
 			for i, raw := range cards {
 				assertJSONKeys(t, raw, []string{"id", "full_name", "birthday", "bitrix_url"})
 				var card handlers.CRMClientResponse
@@ -865,10 +862,7 @@ func TestManualSearchIDAndContext(t *testing.T) {
 			if mode == "name" && (crm.getCalls != 0 || crm.searchCalls != 1 || crm.query != "Иванов Иван" || crm.limit != 50) {
 				t.Fatal("wrong name dispatch")
 			}
-			var cards []json.RawMessage
-			if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil || len(cards) != 1 {
-				t.Fatalf("cards=%s err=%v", rec.Body, err)
-			}
+			cards := assertManualSearchSuccess(t, rec, "completed", 1)
 			assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
 			var card handlers.CRMClientResponse
 			if err := json.Unmarshal(cards[0], &card); err != nil {
@@ -882,6 +876,29 @@ func TestManualSearchIDAndContext(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assertManualSearchSuccess(t *testing.T, rec *httptest.ResponseRecorder, status string, count int) []json.RawMessage {
+	t.Helper()
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("HTTP %d %s (%v)", rec.Code, rec.Body, rec.Header())
+	}
+	keys := []string{"candidates", "search_status"}
+	reason := ""
+	if status == "partial" {
+		reason = "page_budget_exceeded"
+		keys = append(keys, "search_reason")
+	}
+	assertJSONKeys(t, rec.Body.Bytes(), keys)
+	var result struct {
+		Candidates   []json.RawMessage `json:"candidates"`
+		SearchStatus string            `json:"search_status"`
+		SearchReason string            `json:"search_reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Candidates == nil || len(result.Candidates) != count || result.SearchStatus != status || result.SearchReason != reason {
+		t.Fatalf("expected %s with %d candidates, got %s (%v)", status, count, rec.Body, err)
+	}
+	return result.Candidates
 }
 
 func assertManualSearchError(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) {
@@ -959,7 +976,15 @@ func TestManualSearchNameBoundariesAndExhaustion(t *testing.T) {
 			t.Fatalf("query %q: %d %s, calls=%d", query, rec.Code, rec.Body, crm.searchCalls)
 		}
 		crm.err = ports.ErrCRMSearchIncomplete
-		assertManualSearchError(t, do(t, srv, http.MethodPost, manualSearchPath, body), 502, "crm_search_failed")
+		cards := assertManualSearchSuccess(t, do(t, srv, http.MethodPost, manualSearchPath, body), "partial", 1)
+		assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
+		var card handlers.CRMClientResponse
+		if err := json.Unmarshal(cards[0], &card); err != nil || card.ID != "1" {
+			t.Fatalf("unexpected partial card %s (%v)", cards[0], err)
+		}
+		assertManualSearchError(t, do(t, srv, http.MethodGet, "/api/v1/crm-clients?q="+url.QueryEscape(query), ""), 502, "crm_search_failed")
+		crm.results = nil
+		assertManualSearchSuccess(t, do(t, srv, http.MethodPost, manualSearchPath, body), "partial", 0)
 		crm.err = nil
 		if rec := do(t, srv, http.MethodGet, "/api/v1/crm-clients?q=%D0%98", ""); rec.Code != 200 || crm.query != "И" {
 			t.Fatalf("legacy GET: %d %s, query=%q", rec.Code, rec.Body, crm.query)
@@ -970,28 +995,36 @@ func TestManualSearchNameBoundariesAndExhaustion(t *testing.T) {
 func TestManualSearchIncomingContext(t *testing.T) {
 	for _, mode := range []string{"name", "id"} {
 		for _, deadline := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/deadline=%t", mode, deadline), func(t *testing.T) {
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				status, code := 499, "request_canceled"
-				if deadline {
-					ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+			for _, incomplete := range []bool{false, true} {
+				if incomplete && mode == "id" {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/deadline=%t/incomplete=%t", mode, deadline, incomplete), func(t *testing.T) {
+					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
-					status, code = 504, "timeout"
-				}
-				crm := &manualSearchCRM{record: client.CRMClient{ID: "1"}, results: []client.CRMClient{{ID: "1"}}, after: cancel}
-				body := `{"mode":"id","id":"1"}`
-				if mode == "name" {
-					body = `{"mode":"name","query":"Иван"}`
-				}
-				req := httptest.NewRequest(http.MethodPost, manualSearchPath, strings.NewReader(body)).WithContext(ctx)
-				rec := httptest.NewRecorder()
-				newSiteCandidateTestServer(t, crm, &siteCandidateSite{}).ServeHTTP(rec, req)
-				assertManualSearchError(t, rec, status, code)
-				if crm.ctx != ctx {
-					t.Fatal("context lost")
-				}
-			})
+					status, code := 499, "request_canceled"
+					if deadline {
+						ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+						defer cancel()
+						status, code = 504, "timeout"
+					}
+					crm := &manualSearchCRM{record: client.CRMClient{ID: "1"}, results: []client.CRMClient{{ID: "1"}}, after: cancel}
+					if incomplete {
+						crm.err = errors.Join(ports.ErrCRMSearchFailed, ports.ErrCRMSearchIncomplete)
+					}
+					body := `{"mode":"id","id":"1"}`
+					if mode == "name" {
+						body = `{"mode":"name","query":"Иван"}`
+					}
+					req := httptest.NewRequest(http.MethodPost, manualSearchPath, strings.NewReader(body)).WithContext(ctx)
+					rec := httptest.NewRecorder()
+					newSiteCandidateTestServer(t, crm, &siteCandidateSite{}).ServeHTTP(rec, req)
+					assertManualSearchError(t, rec, status, code)
+					if crm.ctx != ctx {
+						t.Fatal("context lost")
+					}
+				})
+			}
 		}
 	}
 }

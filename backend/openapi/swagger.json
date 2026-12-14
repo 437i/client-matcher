@@ -255,6 +255,35 @@
                 ],
                 "type": "object"
             },
+            "handlers.ManualSearchResponse": {
+                "properties": {
+                    "candidates": {
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.CRMClientResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "search_reason": {
+                        "enum": [
+                            "page_budget_exceeded"
+                        ],
+                        "type": "string"
+                    },
+                    "search_status": {
+                        "enum": [
+                            "completed",
+                            "partial"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "candidates",
+                    "search_status"
+                ],
+                "type": "object"
+            },
             "handlers.SiteCandidateSearchResponse": {
                 "properties": {
                     "candidates": {
@@ -419,7 +448,7 @@
         },
         "/api/v1/crm-clients/search": {
             "post": {
-                "description": "Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.",
+                "description": "Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц search_status=partial и search_reason=page_budget_exceeded. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -447,10 +476,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "items": {
-                                        "$ref": "#/components/schemas/handlers.CRMClientResponse"
-                                    },
-                                    "type": "array"
+                                    "$ref": "#/components/schemas/handlers.ManualSearchResponse"
                                 }
                             }
                         },

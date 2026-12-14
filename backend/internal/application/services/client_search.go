@@ -64,6 +64,29 @@ func (s *ClientSearchService) SearchClients(ctx context.Context, query string) (
 	return clients, err
 }
 
+type ManualSearchResult struct {
+	Candidates   []client.CRMClient
+	SearchStatus SiteCandidateSearchStatus
+	SearchReason string
+}
+
+func (s *ClientSearchService) SearchManualClients(ctx context.Context, query string) (*ManualSearchResult, error) {
+	candidates, err := s.SearchClients(ctx, query)
+	status, reason := SiteCandidateSearchCompleted, ""
+	if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchPageBudget
+	} else if err != nil {
+		return nil, err
+	}
+	if candidates == nil {
+		candidates = []client.CRMClient{}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return &ManualSearchResult{Candidates: candidates, SearchStatus: status, SearchReason: reason}, nil
+}
+
 func (s *ClientSearchService) GetCRMClient(ctx context.Context, id string) (client.CRMClient, error) {
 	record, err := s.crmRepo.GetByID(ctx, id)
 	if ctxErr := ctx.Err(); ctxErr != nil {

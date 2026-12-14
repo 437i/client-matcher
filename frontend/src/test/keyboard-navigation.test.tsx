@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { baseRoutes, crmClientA, failedAutomaticSearch, installFetchMock, jsonResponse, renderApp, savedLinkA } from '@/test/utils'
+import { baseRoutes, crmClientA, failedAutomaticSearch, installFetchMock, jsonResponse, manualSearchPath, manualSearchResponse, renderApp, savedLinkA } from '@/test/utils'
 
 describe('SITE-first с клавиатуры', () => {
   it('даёт перейти по Tab к таблице связей и скачиванию файла', async () => {
@@ -110,4 +110,39 @@ describe('SITE-first с клавиатуры', () => {
     expect(await screen.findByText(/Готово\. Связь сохранена/)).toBeVisible()
     expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
   })
+  it('оставляет фокус в ручном поиске после появления предупреждения и даёт выбрать карточку', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse([crmClientA], 'partial') },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    await user.tab()
+    await user.keyboard('3586{Enter}')
+    const summary = await screen.findByText('Поиск вручную', { selector: 'summary' })
+    await user.tab()
+    await user.tab()
+    expect(summary).toHaveFocus()
+    summary.click()
+    await user.tab()
+    const search = screen.getByRole('searchbox')
+    expect(search).toHaveFocus()
+    await user.keyboard('Иванов{Enter}')
+    const warning = await screen.findByText(/^Проверены не все карточки\./)
+    expect(warning.closest('[role="status"]')).toBeVisible()
+    expect(search).toHaveFocus()
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'искать' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Очистить поиск' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('region', { name: 'Найденные дети' })).toHaveFocus()
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('button', { name: /^выбрать:/ })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Сохранить связь' })).toBeEnabled()
+    expect(screen.getByText(/^Проверены не все карточки\./)).toBeVisible()
+  })
+
 })

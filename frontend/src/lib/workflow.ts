@@ -1,4 +1,4 @@
-import type { Assessment, CreateLinkRequest, CrmClient, SiteCandidateSearch, SiteClient } from '@/api/client'
+import type { Assessment, CreateLinkRequest, CrmClient, ManualSearchResponse, SiteCandidateSearch, SiteClient } from '@/api/client'
 
 export type SelectedCrmClient = {
   id: string
@@ -42,6 +42,8 @@ export type ManualSearchState = {
   query: string
   status: 'idle' | 'loading' | 'loaded' | 'failed'
   candidates: CrmClient[]
+  searchStatus?: ManualSearchResponse['search_status']
+  searchReason?: ManualSearchResponse['search_reason'] | undefined
   requestId?: number
   errorMessage?: string
   validationError?: string
@@ -118,7 +120,7 @@ export type WorkflowAction =
   | { type: 'manual-query-changed'; query: string }
   | { type: 'manual-query-invalid'; message: string }
   | { type: 'manual-search-started'; requestId: number }
-  | { type: 'manual-search-succeeded'; requestId: number; candidates: CrmClient[] }
+  | { type: 'manual-search-succeeded'; requestId: number; candidates: CrmClient[]; searchStatus: ManualSearchResponse['search_status']; searchReason?: ManualSearchResponse['search_reason'] | undefined }
   | { type: 'manual-search-failed'; requestId: number; message: string }
   | { type: 'manual-cleared' }
   | { type: 'start-changing-crm' }
@@ -191,7 +193,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       return {
         ...state,
         manual: action.type === 'manual-search-succeeded'
-          ? { ...state.manual, status: 'loaded', candidates: action.candidates }
+          ? { ...state.manual, status: 'loaded', candidates: action.candidates, searchStatus: action.searchStatus, searchReason: action.searchReason }
           : { ...state.manual, status: 'failed', errorMessage: action.message },
       }
 

@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
 import App from '@/App'
-import { setFetchImplementation, type Assessment, type CreateLinkRequest, type Link, type ManualSearchRequest, type SiteCandidateSearch } from '@/api/client'
+import { setFetchImplementation, type Assessment, type CreateLinkRequest, type CrmClient, type Link, type ManualSearchRequest, type SiteCandidateSearch } from '@/api/client'
 
 export type FetchCall = {
   method: string
@@ -145,6 +145,12 @@ export function siteCandidatesResponse(overrides: Partial<SiteCandidateSearch> =
 export const assessmentPath = '/api/v1/link-assessments'
 export const manualSearchPath = '/api/v1/crm-clients/search'
 
+export function manualSearchResponse(candidates: CrmClient[], searchStatus: 'completed' | 'partial' = 'completed'): Response {
+  return jsonResponse(searchStatus === 'partial'
+    ? { candidates, search_status: 'partial', search_reason: 'page_budget_exceeded' }
+    : { candidates, search_status: 'completed' })
+}
+
 export function readyAssessment(overrides: Partial<Assessment> = {}): Response {
   return jsonResponse({
     status: 'ready',
@@ -213,13 +219,13 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
       handler: ({ body }) => {
         const request = body as ManualSearchRequest
         if (request.mode === 'id') {
-          if (request.id === crmClientA.id) return jsonResponse([crmClientA])
-          if (request.id === crmClientC.id) return jsonResponse([crmClientC])
+          if (request.id === crmClientA.id) return manualSearchResponse([crmClientA])
+          if (request.id === crmClientC.id) return manualSearchResponse([crmClientC])
         } else if (request.mode === 'name') {
-          if (request.query === 'Королёв') return jsonResponse([crmClientC])
-          if (request.query === 'Иванов') return jsonResponse([crmClientA])
+          if (request.query === 'Королёв') return manualSearchResponse([crmClientC])
+          if (request.query === 'Иванов') return manualSearchResponse([crmClientA])
         }
-        return jsonResponse([])
+        return manualSearchResponse([])
       },
     },
     {

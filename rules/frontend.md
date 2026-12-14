@@ -27,7 +27,7 @@ Frontend — небольшое русскоязычное SPA для сотру
 ## Existing API (verify before implementation)
 
 - `GET /api/v1/crm-clients?q=...` — CRM search; query param `q` is required; returns an array of CRM client DTOs.
-- `POST /api/v1/crm-clients/search` — manual search; JSON body `{ mode: "name", query }` or `{ mode: "id", id }`; returns an array of CRM client DTOs.
+- `POST /api/v1/crm-clients/search` — manual search; JSON body `{ mode: "name", query }` or `{ mode: "id", id }`; returns { candidates, search_status, search_reason? }. The candidates field is always an array of CRM client DTOs. A completed search omits search_reason. Name search can return partial with search_reason=page_budget_exceeded. ID search returns completed with one card.
 - `GET /api/v1/site-clients/{id}` — loads a site record by known ID.
 - `GET /api/v1/site-clients/{id}/candidates` — loads the site record and up to 50 automatic CRM candidates. Returns `site_client`, `candidates` and `search_status` (`completed` | `partial` | `not_performed`). Includes `search_reason` for `partial` (`page_budget_exceeded`) and `not_performed` (`no_searchable_name` | `query_too_short`).
 - `POST /api/v1/link-assessments` — JSON body `{ crm_id, site_id }`; returns status, checks, conflicts, optional token/expiry and minimal site/CRM cards.

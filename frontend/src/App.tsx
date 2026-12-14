@@ -69,10 +69,10 @@ export default function App() {
     const requestId = ++nextRequestId.current
     dispatch({ type: 'manual-search-started', requestId })
     try {
-      const candidates = await searchManually(parsed.kind === 'name'
+      const { candidates, search_status: searchStatus, search_reason: searchReason } = await searchManually(parsed.kind === 'name'
         ? { mode: 'name', query: parsed.query }
         : { mode: 'id', id: parsed.id })
-      dispatch({ type: 'manual-search-succeeded', requestId, candidates })
+      dispatch({ type: 'manual-search-succeeded', requestId, candidates, searchStatus, searchReason })
     } catch (error) {
       const candidateError = error instanceof ApiError && (error.status === 502 || error.status === 503)
         ? messageForCandidateSearchError(error)

@@ -4,8 +4,8 @@ import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, automaticSearchError, baseRoutes, blockedAssessment, confirmationAssessment, failedAssessment, failedAutomaticSearch,
-  installFetchMock, jsonResponse, lookupSiteRecord, readyAssessment, renderApp, savedLinkA, selectFirstCandidate,
+  assessmentPath, automaticSearchError, baseRoutes, blockedAssessment, confirmationAssessment, crmClientA, failedAssessment, failedAutomaticSearch,
+  installFetchMock, jsonResponse, lookupSiteRecord, manualSearchPath, manualSearchResponse, readyAssessment, renderApp, savedLinkA, selectFirstCandidate,
 } from '@/test/utils'
 
 /** jsdom не позволяет axe проверить контраст, размеры и визуальный фокус. */
@@ -79,6 +79,23 @@ describe('доступность рабочего экрана', () => {
     expect(screen.getAllByText('Найдено кандидатов: 1')).toHaveLength(1)
     expect(screen.queryByText(automaticSearchError)).not.toBeInTheDocument()
     expect(region.queryByRole('alert')).not.toBeInTheDocument()
+    await expectNoSeriousViolations(container)
+  })
+
+  it('объявляет неполную ручную выдачу в одной области статуса', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse([crmClientA], 'partial') },
+    ]))
+    const { container } = renderApp()
+    const user = userEvent.setup()
+    await lookupSiteRecord(user)
+    await user.click(screen.getByText('Поиск вручную', { selector: 'summary' }))
+    const query = screen.getByRole('searchbox')
+    await user.type(query, 'Иванов{Enter}')
+    const warning = await screen.findByText(/^Проверены не все карточки\./)
+    expect(screen.getAllByRole('status').filter((region) => region.contains(warning))).toHaveLength(1)
+    expect(screen.getAllByText(/^Проверены не все карточки\./)).toHaveLength(1)
+    expect(query).toHaveFocus()
     await expectNoSeriousViolations(container)
   })
 

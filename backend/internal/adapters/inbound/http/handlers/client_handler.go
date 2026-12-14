@@ -122,13 +122,13 @@ func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
 // SearchManual выполняет ручной поиск по имени или ID CRM.
 //
 // @Summary Ручной поиск в CRM
-// @Description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+// @Description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц search_status=partial и search_reason=page_budget_exceeded. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
 // @Tags crm
 // @Accept json
 // @Produce json
 // @Param byName body handlers.ManualSearchByNameRequest true "Поиск по имени"
 // @Param byID body handlers.ManualSearchByIDRequest true "Поиск по ID"
-// @Success 200 {array} handlers.CRMClientResponse
+// @Success 200 {object} handlers.ManualSearchResponse
 // @Failure 400 {object} handlers.ErrorResponse "invalid_body или query_too_short при имени короче двух Unicode-кодовых точек"
 // @Failure 404 {object} handlers.ErrorResponse "crm_client_not_found при достоверном отсутствии карточки"
 // @Failure 413 {object} handlers.ErrorResponse "request_too_large для тела больше 16 КиБ"
@@ -145,13 +145,19 @@ func (h *ClientHandler) SearchManual(c *gin.Context) {
 	}
 
 	var clients []client.CRMClient
+	status, reason := services.SiteCandidateSearchCompleted, ""
 	switch req.Mode {
 	case "name":
 		if utf8.RuneCountInString(strings.TrimSpace(req.Query)) < 2 {
 			respondBadRequest(c, "query_too_short", "Введите не менее двух символов имени или фамилии")
 			return
 		}
-		clients, err = h.clientService.SearchClients(c.Request.Context(), req.Query)
+		result, searchErr := h.clientService.SearchManualClients(c.Request.Context(), req.Query)
+		if searchErr != nil {
+			respondError(c, searchErr)
+			return
+		}
+		clients, status, reason = result.Candidates, result.SearchStatus, result.SearchReason
 	case "id":
 		var record client.CRMClient
 		record, err = h.clientService.GetCRMClient(c.Request.Context(), req.ID)
@@ -166,5 +172,5 @@ func (h *ClientHandler) SearchManual(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, responses)
+	c.JSON(http.StatusOK, ManualSearchResponse{Candidates: responses, SearchStatus: string(status), SearchReason: reason})
 }

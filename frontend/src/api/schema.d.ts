@@ -114,7 +114,7 @@ export interface paths {
         put?: never;
         /**
          * Ручной поиск в CRM
-         * @description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+         * @description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц search_status=partial и search_reason=page_budget_exceeded. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
          */
         post: {
             parameters: {
@@ -136,7 +136,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["handlers.CRMClientResponse"][];
+                        "application/json": components["schemas"]["handlers.ManualSearchResponse"];
                     };
                 };
                 /** @description invalid_body или query_too_short при имени короче двух Unicode-кодовых точек */
@@ -943,6 +943,13 @@ export interface components {
             /** @enum {string} */
             mode: "name";
             query: string;
+        };
+        "handlers.ManualSearchResponse": {
+            candidates: components["schemas"]["handlers.CRMClientResponse"][];
+            /** @enum {string} */
+            search_reason?: "page_budget_exceeded";
+            /** @enum {string} */
+            search_status: "completed" | "partial";
         };
         "handlers.SiteCandidateSearchResponse": {
             candidates?: components["schemas"]["handlers.CRMClientResponse"][];
