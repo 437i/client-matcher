@@ -2,6 +2,16 @@
 
 Дата обновления 2026-12-14. [Дорожная карта](roadmap.md)
 
+## Пакет 6 — change `allow-manual-search-after-autosearch-failure` (№5, 2026-12-14)
+
+**Проблема.** При технической ошибке автопоиска CRM после получения записи SITE reducer ставит `site.status = 'failed'`, а форма ручного поиска, запуск поиска, оценка и сохранение требуют `loaded`. Сотрудник видит карточку SITE, но не может продолжить работу; ручной поиск по ФИО/ID/ссылке доступен, но заблокирован состоянием.
+
+**Решение (архитектор + владелец).** Владелец подтвердил правило: если актуальная запись SITE получена и проверена, технический сбой автопоиска не блокирует ручной поиск, выбор, оценку и сохранение; без пригодной записи SITE работа с CRM недоступна. Выбран вариант A1: `site.status = 'loaded'` + `candidateError` (без `result`) при проверенном `siteClient`; при полном сбое SITE — `failed`. Frontend-only; backend, OpenAPI, `schema.d.ts`, matching, оценка пары, подтверждение и сохранение не меняются. Change создан: `openspec/changes/allow-manual-search-after-autosearch-failure` (proposal, design, delta `frontend-app` — 4 MODIFIED требования, tasks). `openspec validate --all --strict` — 18/18.
+
+**Plan Review (GLM 5.4).** READY WITH NOTES; findings разобраны и внесены в артефакты: Medium-1 (текст сбоя для ветки без проверенной записи SITE и лишняя вторая подсказка — текст выбирается по ветке, для `failed` прежний текст и подсказка про «загрузить запись»), Low-2 (`record` в `currentSiteRecord()` проверять через `siteRecordMatches`), Low-3 (уточнён сценарий «Сбой источника» — без проверенной записи SITE), Low-5 (дополнены tasks: повтор загрузки с тем же ID, ветка `failed` с `candidateError`, редьюсер-тесты `manual-search-started`/`manual-query-changed`/`invalidateAssessment`, `invalid_source_client_data` без карточки → `failed`). Info-4/7/8 — приняты/учтены в эвристическом проходе.
+
+**Статус.** Артефакты change готовы и закоммичены; production-код №5 ещё НЕ реализован. Следующий шаг — prompt для Codex (Apply) и запуск владельцем вручную; затем проверки координатора (`typecheck`, `lint`, `test`, `build`, `openspec validate --all --strict`, `git diff --check`), независимый frontend review GLM 5.4, разбор findings. Change №4 (`return-partial-manual-search-results`, ручной partial) — отдельный следующий change после приёмки №5.
+
 ## Пакет 5 — change `improve-bitrix-fallback-on-weak-selective` и синхронизация спек (2026-12-14)
 
 **Синхронизация.** По решению владельца delta change `improve-bitrix-candidate-retrieval` слита в основную спеку `openspec/specs/site-first-candidate-search/spec.md`: 3 MODIFIED (Получение SITE и кандидатов одним запросом; Порядок кандидатов с учётом даты рождения; Границы tie-break по дате рождения) и 9 ADDED требований (избирательный серверный фильтр, область поиска слова, стратегия для одного/нестандартного имени, безопасный откат, условия отката, ошибка после чтения страниц, резерв по пустому результату, безопасная диагностика отката, общий бюджет и дедупликация). Сам change `improve-bitrix-candidate-retrieval` остаётся в `openspec/changes/` и не архивирован — архивация отдельным решением владельца.
