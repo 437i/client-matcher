@@ -2,6 +2,18 @@
 
 Дата обновления 2026-12-14. [Дорожная карта](roadmap.md)
 
+## Пакет 7 — change `return-partial-manual-search-results` (№4, 2026-12-14)
+
+**Проблема.** При исчерпании бюджета страниц Bitrix24 SITE-first возвращает `partial` + `page_budget_exceeded` с накопленными кандидатами, а ручной `POST /api/v1/crm-clients/search` (`mode=name`) теряет накопленных кандидатов и отвечает `502 crm_search_failed` (`ClientSearchService.SearchClients` возвращает ошибку, handler передаёт её в `respondError`).
+
+**Решение (архитектор + владелец).** Вариант A: успешный ответ `POST /api/v1/crm-clients/search` меняется с массива на объект `{candidates, search_status, search_reason?}` для обоих режимов (**BREAKING**). Для `mode=name`: `completed` или `partial` + `page_budget_exceeded` с накопленными кандидатами (включая пустой список); пустой partial — `200 partial []`. Для `mode=id`: `completed` с одной карточкой без `search_reason`. Legacy `GET /api/v1/crm-clients` остаётся массивом и при исчерпании бюджета даёт `502 crm_search_failed` без кандидатов. Остальные ошибки (502/503/504/499/400/413/404) не меняются; `mapError`/`response.go`, порт `CRMReader`, Bitrix-адаптер, бюджет, резерв, matching, оценка, подтверждение и сохранение не меняются. Frontend: типы из OpenAPI, валидация объекта POST, `searchStatus`/`searchReason` отдельно от `status`, предупреждения ручного partial (непустой/пустой, приоритет над «первые 50», сохраняется после выбора, привязка к активной выдаче). Документация: `rules/frontend.md`, `docs/bitrix24-adapter.md`.
+
+**Артефакты.** Создан `openspec/changes/return-partial-manual-search-results` (proposal, design, delta `site-first-candidate-search` — 4 MODIFIED требования, delta `frontend-app` — 1 ADDED требование, tasks 18 задач). `openspec validate --all --strict` — 19/19.
+
+**Plan Review (GLM 5.4).** READY WITH NOTES; findings разобраны и внесены: Low-1 (в «Два режима ручного поиска» уточнено: `partial` только для `mode=name`, добавлен сценарий «Ручной поиск по ID не даёт partial»); Low-2 (убрано дублирование сценария ручного exhaustion из требования «Статусы…»); Low-3 (уточнено: сервис передаёт `limit=50`, защитная обрезка не требуется); Medium-4 (добавлены тесты: `ErrCRMSearchIncomplete` при отменённом/просроченном ctx → 499/504, не partial; `ErrCRMSearchFailed` без Incomplete → 502); Low-5 (добавлены случаи: ошибка источника/транспорта после прочитанных страниц → POST 502/503 без кандидатов; исчерпание бюджета условий → ошибка); Low-6 (обязательная проверка enum нового DTO и сырого JSON `candidates: []` не `null`); Low-7 (назван новый `frontend/src/api/client.test.ts` на 5 непригодных комбинаций); Low-8 (добавлены сценарии: ровно один `role="status"`, фокус не уводится; цепочка авто partial → ручной partial → очистка); Low-9 (тексты ручного partial дополнены «уточните запрос»); Info-11/12 учтены в Impact (`docs/PROJECT_STATUS.md`, `h.clientService` — конкретный тип).
+
+**Статус.** Артефакты change готовы; production-код №4 ещё НЕ реализован. Следующий шаг — prompt для Codex (Apply) и запуск владельцем вручную; затем проверки координатора (`go test`, `go vet`, `go build`, `go generate ./openapi`, frontend `typecheck`/`lint`/`test`/`build`, `openspec validate --all --strict` 19/19, `git diff --check`), независимые backend/API и frontend review GLM 5.4, разбор findings.
+
 ## Пакет 6 — change `allow-manual-search-after-autosearch-failure` (№5, 2026-12-14)
 
 **Проблема.** При технической ошибке автопоиска CRM после получения записи SITE reducer ставит `site.status = 'failed'`, а форма ручного поиска, запуск поиска, оценка и сохранение требуют `loaded`. Сотрудник видит карточку SITE, но не может продолжить работу; ручной поиск по ФИО/ID/ссылке доступен, но заблокирован состоянием.
