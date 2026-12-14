@@ -373,6 +373,28 @@ func TestSearchSiteCandidatesBirthdayBeforeLimit(t *testing.T) {
 	}
 }
 
+func TestSearchSiteCandidatesLowerNameScoreCanFallOutsideVisibleWindow(t *testing.T) {
+	const query = "Миша Петров"
+	birth := &client.Date{Year: 2012, Month: 2, Day: 29}
+	target := client.CRMClient{ID: "100", LastName: "Петроов", FirstName: "Михаил", Birthday: birth}
+	candidates := []client.CRMClient{target}
+	for i := range 51 {
+		candidates = append(candidates, client.CRMClient{ID: strconv.Itoa(i + 1), LastName: "Петров", FirstName: "Михаилов"})
+	}
+	var order []string
+	crm := &orderedSearchCRM{order: &order, clients: candidates}
+	svc := NewClientSearchService(crm, searchSite{record: client.SiteClient{ID: 73, FullName: query, Birthday: birth}})
+	got, err := svc.SearchSiteCandidates(t.Context(), 73)
+	if err != nil || got.SearchStatus != SiteCandidateSearchCompleted || crm.limit != 200 || len(got.Candidates) != 50 {
+		t.Fatalf("search = %+v, %v, limit = %d", got, err, crm.limit)
+	}
+	for _, candidate := range got.Candidates {
+		if candidate.ID == target.ID {
+			t.Fatal("birthday match displaced a candidate with a higher name score")
+		}
+	}
+}
+
 func TestSearchSiteCandidatesPropagatesErrorsWithoutPartialResult(t *testing.T) {
 	cause := &wrappedSourceCause{label: "site cause"}
 	for _, tc := range []struct {

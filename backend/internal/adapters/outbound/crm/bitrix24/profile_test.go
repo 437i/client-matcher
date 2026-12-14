@@ -43,6 +43,12 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	rows[population-5] = map[string]any{"id": population - 4, titleField: "", lastField: "Александр", firstField: "Зайцев", patronymicField: ""}
 	rows[population-6] = map[string]any{"id": population - 5, titleField: "", lastField: "Белова", firstField: "Анна-Мария", patronymicField: ""}
 	rows[population-7] = map[string]any{"id": population - 6, titleField: "Орлова Ирина", lastField: "Орлова", firstField: "Ирина", patronymicField: ""}
+	rows[population-8] = maps.Clone(weakRow)
+	rows[population-8]["id"] = population - 7
+	rows[population-8][patronymicField] = ""
+	rows[population-9] = maps.Clone(targetRow)
+	rows[population-9]["id"] = population - 8
+	rows[population-9][patronymicField] = ""
 	normalized := make(map[string][]string, len(nameFields))
 	for _, field := range nameFields {
 		values := make([]string, len(rows))
@@ -51,7 +57,7 @@ func TestSyntheticSearchProfile(t *testing.T) {
 		}
 		normalized[field] = values
 	}
-	var calls, matched atomic.Int32
+	var calls, matched, selectiveMatched atomic.Int32
 	var serverTime atomic.Int64
 	var matchesByTerm sync.Map
 	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +125,9 @@ func TestSyntheticSearchProfile(t *testing.T) {
 			matches = append(matches, rows[i])
 		}
 		matched.Store(int32(len(matches)))
+		if len(req.Filter) == 2 {
+			selectiveMatched.Store(int32(len(matches)))
+		}
 		end := min(req.Start+b24.DefaultPageSize, len(matches))
 		var next *int
 		if end < len(matches) {
@@ -204,8 +213,15 @@ func TestSyntheticSearchProfile(t *testing.T) {
 			t.Fatalf("%q: got %v, err %v, %d pages, %d portal matches", tc.query, got, err, calls.Load(), matched.Load())
 		}
 	}
+	calls.Store(0)
+	selectiveMatched.Store(0)
+	got, err := repo.Search(t.Context(), weakQuery, 50)
+	if err != nil || calls.Load() != 2 || selectiveMatched.Load() != 1 || matched.Load() != 2 || len(got) != 2 ||
+		got[0].ID != fmt.Sprint(population-7) || got[1].ID != fmt.Sprint(population-8) {
+		t.Fatalf("weak profile: %v, %v, %d calls, %d selective matches, %d final matches", got, err, calls.Load(), selectiveMatched.Load(), matched.Load())
+	}
 	// Both name parts are present, but the three-word query has an extra patronymic.
-	got, err := repo.Search(t.Context(), "Орлова Ирина Сергеевна", 50)
+	got, err = repo.Search(t.Context(), "Орлова Ирина Сергеевна", 50)
 	if err != nil || len(got) != 1 || got[0].ID != fmt.Sprint(population-6) {
 		t.Fatalf("wide filter: %v, %v", got, err)
 	}

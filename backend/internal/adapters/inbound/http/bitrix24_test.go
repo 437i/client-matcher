@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,97 @@ type bitrixTestTransport func(*http.Request) (*http.Response, error)
 
 func (f bitrixTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestBitrixWeakReserveSearchResponses(t *testing.T) {
+	const query = "Миша Петров"
+	weak := map[string]any{"id": 1, "title": "Петров Михаилов", "ufCrm7_1656048402": "Михаилов"}
+	target := map[string]any{"id": 2, "title": "Петроов Михаил", "ufCrm7_1656048402": "Михаил"}
+	for _, route := range []struct {
+		name, method, path, body string
+	}{
+		{"SITE-first", http.MethodGet, "/api/v1/site-clients/73/candidates", ""},
+		{"manual GET", http.MethodGet, "/api/v1/crm-clients?q=" + url.QueryEscape(query), ""},
+		{"manual POST", http.MethodPost, manualSearchPath, `{"mode":"name","query":"Миша Петров"}`},
+	} {
+		for _, outcome := range []string{"complete", "budget", "source error"} {
+			t.Run(route.name+"/"+outcome, func(t *testing.T) {
+				calls := 0
+				transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					var params struct{ Filter map[string]json.RawMessage }
+					if err := json.NewDecoder(req.Body).Decode(&params); err != nil {
+						return nil, err
+					}
+					calls++
+					var body []byte
+					switch {
+					case calls <= 2:
+						if len(params.Filter) != 2 {
+							t.Fatal("expected selective filter")
+						}
+						var next *int
+						if calls == 1 {
+							next = b24test.Ptr(50)
+						}
+						body = b24test.WrappedListResult("items", []any{weak}, next, nil)
+					default:
+						if len(params.Filter) != 1 {
+							t.Fatal("expected wide filter")
+						}
+						var next *int
+						if outcome == "budget" {
+							next = b24test.Ptr((calls - 2) * 50)
+						}
+						body = b24test.WrappedListResult("items", []any{target}, next, nil)
+						if outcome == "source error" {
+							body = b24test.ErrorBody("ACCESS_DENIED", "synthetic")
+						}
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
+				})
+				sdk := b24.NewClient("https://example.invalid/rest/1/synthetic/", b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
+				site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: query}}
+				srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), site)
+				rec := do(t, srv, route.method, route.path, route.body)
+				wantCalls := 3
+				if outcome == "budget" {
+					wantCalls = 20
+				}
+				if calls != wantCalls {
+					t.Fatalf("got %d calls, want %d. HTTP %d %s", calls, wantCalls, rec.Code, rec.Body)
+				}
+				if outcome == "source error" {
+					assertManualSearchError(t, rec, http.StatusServiceUnavailable, "crm_source_unavailable")
+					return
+				}
+				if outcome == "budget" && route.name != "SITE-first" {
+					assertManualSearchError(t, rec, http.StatusBadGateway, "crm_search_failed")
+					return
+				}
+				if rec.Code != http.StatusOK {
+					t.Fatalf("HTTP %d %s", rec.Code, rec.Body)
+				}
+				var cards []handlers.CRMClientResponse
+				if route.name == "SITE-first" {
+					var result handlers.SiteCandidateSearchResponse
+					status, reason := "completed", ""
+					if outcome == "budget" {
+						status, reason = "partial", "page_budget_exceeded"
+					}
+					if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.SearchStatus != status || result.SearchReason != reason {
+						t.Fatalf("SITE-first response = %s (%v)", rec.Body, err)
+					}
+					cards = result.Candidates
+				} else if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil {
+					t.Fatalf("manual response = %s (%v)", rec.Body, err)
+				}
+				if len(cards) != 2 || cards[0].ID != "1" || cards[1].ID != "2" {
+					t.Fatalf("expected both ranked candidates, got %s", rec.Body)
+				}
+			})
+		}
+	}
 }
 
 func TestSiteCandidatesBitrixSecondPageFailure(t *testing.T) {

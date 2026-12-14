@@ -229,6 +229,42 @@ func MatchNameTokens(query, candidate []SearchToken) int {
 	return maxAssignmentScore(scores)
 }
 
+// StrongMatchNameTokens проверяет, можно ли сопоставить каждое слово запроса
+// отдельному слову карточки по точной форме, допустимому алиасу или гомоглифу.
+func StrongMatchNameTokens(query, candidate []SearchToken) bool {
+	if len(query) == 0 || len(query) > len(candidate) || len(candidate) > 63 {
+		return false
+	}
+
+	scores := make([][]int, len(query))
+	for i, q := range query {
+		scores[i] = make([]int, len(candidate))
+		for j, c := range candidate {
+			if strongTokenMatch(q, c) {
+				scores[i][j] = 1
+			}
+		}
+	}
+	return maxAssignmentScore(scores) == len(query)
+}
+
+func strongTokenMatch(query, candidate SearchToken) bool {
+	for _, q := range query.Forms {
+		if q.Kind == SearchFormAlias && !candidate.IsGivenName {
+			continue
+		}
+		for _, c := range candidate.Forms {
+			if q.Kind == SearchFormAlias && c.Kind == SearchFormAlias {
+				continue
+			}
+			if q.Value == c.Value {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func maxAssignmentScore(scores [][]int) int {
 	n, m := len(scores), len(scores[0])
 	// Прямоугольный алгоритм Венгера минимизирует отрицательные оценки.

@@ -108,8 +108,16 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if selective && !wideDone && collectErr == nil && len(ranked) == 0 && remaining > 0 {
-		slog.WarnContext(ctx, "bitrix24: selective search empty rank reserve", "category", safeCategory(collectErr))
+	canReserve := selective && !wideDone && collectErr == nil && remaining > 0
+	hasStrong := canReserve && slices.ContainsFunc(ranked, func(entry rankedRecord) bool {
+		return client.StrongMatchNameTokens(tokens, client.TokenizeCRMName(entry.record))
+	})
+	if canReserve && !hasStrong {
+		if len(ranked) == 0 {
+			slog.WarnContext(ctx, "bitrix24: selective search empty rank reserve", "category", safeCategory(collectErr))
+		} else {
+			slog.WarnContext(ctx, "bitrix24: selective search weak rank reserve", "category", safeCategory(collectErr))
+		}
 		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
 		if err := ctx.Err(); err != nil {
 			return nil, err

@@ -786,7 +786,7 @@ func TestSearchSelectiveEmptyRankReserve(t *testing.T) {
 		wantErr error
 	}{
 		{"empty rank", 3, [][]byte{listPage(nil, map[string]any{"id": 3, "title": "Александр"}), listPage(nil, typo)}, "2", nil},
-		{"nonempty rank", 3, [][]byte{listPage(nil, exact)}, "1", nil},
+		{"strong exact rank", 3, [][]byte{listPage(nil, exact)}, "1", nil},
 		{"shared budget exhausted", 2, [][]byte{listPage(nil), listPage(b24test.Ptr(50), typo)}, "2", ports.ErrCRMSearchIncomplete},
 		{"no budget for reserve", 1, [][]byte{listPage(nil)}, "", nil},
 		{"reserve fails", 3, [][]byte{listPage(nil), b24test.ErrorBody("ACCESS_DENIED", "synthetic")}, "", ports.ErrCRMSourceUnavailable},
