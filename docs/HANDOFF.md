@@ -5,12 +5,13 @@
 ## 1. Снимок репозитория
 
 - Корень: `/Users/alexfisher/Desktop/github/client-matcher-public`.
-- Ветка: `main`; HEAD `30dce08`; `origin/main` и `organization/main` указывают на тот же коммит.
+- Ветка: `main`; HEAD — вершина `main`, совпадает с `origin/main` и `organization/main`.
 - Рабочее дерево: **чисто** (0 modified, 0 staged, 0 untracked).
-- Последние коммиты:
-  - `30dce08` `docs(openspec): record selective Bitrix retrieval change and adapter notes`
+- Содержательные коммиты пакета:
   - `a997aa5` `feat(search): selective Bitrix filter and birthday-aware candidate window`
+  - `30dce08` `docs(openspec): record selective Bitrix retrieval change and adapter notes`
   - `9ef949b` `docs(readme): add local development and test instructions`
+- Передача оформлена docs-коммитом поверх `30dce08`; его точный hash — `git log -1 --format=%h`. Сверяй инвариант (чистое дерево, `HEAD == origin/main`, ahead/behind `0 0`), а не конкретный hash.
 
 Проверить снимок:
 
@@ -95,7 +96,7 @@ git rev-list --left-right --count origin/main...HEAD   # ожидается 0	0
 
 1. Прочитать `AGENTS.md`, `docs/PROJECT_STATUS.md`, `docs/roadmap.md`, этот файл.
 2. Выполнить `git status --short --untracked-files=all`, `git log --oneline -5`, `git diff --stat`, `git diff --check`.
-3. Убедиться, что дерево чистое, а HEAD совпадает с `origin/main` (`30dce08`).
+3. Убедиться, что дерево чистое, а `HEAD` совпадает с `origin/main` и `organization/main` (ahead/behind `0 0`).
 4. Не начинать с изменений кода: сначала подтвердить с владельцем следующий пакет (рекомендация — проблема №1).
 
 ## 9. Готовый prompt для новой сессии координатора
@@ -105,7 +106,7 @@ git rev-list --left-right --count origin/main...HEAD   # ожидается 0	0
 
 Сначала прочитай AGENTS.md, docs/PROJECT_STATUS.md, docs/roadmap.md и docs/HANDOFF.md. Выполни preflight: git status --short --untracked-files=all, git log --oneline -5, git diff --stat, git diff --check, git rev-list --left-right --count origin/main...HEAD. Не перезаписывай незакоммиченные изменения и не делай reset/clean/stash/checkout без разрешения владельца.
 
-Текущее состояние: ветка main, HEAD 30dce08, origin/main и organization/main на том же коммите, рабочее дерево чистое. Пакет improve-bitrix-candidate-retrieval закоммичен и запушен (a997aa5 + 30dce08): избирательный фильтр «AND из двух OR-групп» для двухсловных имён, безопасный откат, резерв по пустому rank, окно candidateWindow=200 с учётом даты до обрезки до 50, безопасная диагностика. Gate 5.1 на реальном Bitrix пройден. Проверки: go test ./... 1161 passed; go vet/build 0; openspec validate --all --strict 15/15; Stage 0 не изменён. Change НЕ синхронизирован и НЕ заархивирован — это отдельное решение владельца.
+Текущее состояние: ветка main, рабочее дерево чистое, HEAD совпадает с origin/main и organization/main (ahead/behind 0 0). Пакет improve-bitrix-candidate-retrieval закоммичен и запушен (a997aa5 + 30dce08): избирательный фильтр «AND из двух OR-групп» для двухсловных имён, безопасный откат, резерв по пустому rank, окно candidateWindow=200 с учётом даты до обрезки до 50, безопасная диагностика. Gate 5.1 на реальном Bitrix пройден. Проверки: go test ./... 1161 passed; go vet/build 0; openspec validate --all --strict 15/15; Stage 0 не изменён. Change НЕ синхронизирован и НЕ заархивирован — это отдельное решение владельца.
 
 Твоя ближайшая задача — не кодить, а согласовать следующий пакет. По исходным 5 проблемам остались: №1 краткие имена вне словаря (Миша/Катя/Дима/Женя/Аня → 0), №5 форма ручного поиска пропадает при ошибке автопоиска, №4 контракт частичной выдачи ручного поиска. Рекомендация — взять №1 следующим (наибольший прирост полноты). Подготовь OpenSpec change (proposal, design, delta spec, tasks) и самодостаточный prompt для Codex, дождись запуска владельцем.
 
