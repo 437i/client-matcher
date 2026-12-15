@@ -92,11 +92,23 @@ SITE DTO SHALL содержать ровно id, full_name и birthday. CRM DTO 
 - **THEN** bitrix_url равен https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/26176/. Для каждого ID применяется точный шаблон https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/{id}/ с проверенным положительным десятичным ID, завершающим слешем и без query или fragment. Адрес собирает отдельный серверный helper из фиксированного шаблона без данных webhook.
 
 ### Requirement: Исходное имя SITE сохраняется для поиска и fingerprint
-Адаптер SITE PostgreSQL SHALL записывать public.children.title дословно в SiteClient.FullName до вызова существующего parser. SQL NULL даёт пустую строку. Поиск и fingerprint SHALL использовать исходный FullName. Fingerprint SHALL сериализовать его без trim и нормализации. HTTP full_name MAY применять TrimSpace для отображения. Parser сохраняет прежнее поведение.
+Адаптер SITE CSV SHALL читать поля без trim и записывать исходное поле title дословно в SiteClient.FullName до parser; PostgreSQL-адаптер SHALL так же записывать public.children.title. SQL NULL даёт пустую строку. Поиск и fingerprint SHALL использовать исходный FullName без trim и нормализации. Строка только из пробелов означает отсутствие имени для parser и поиска, но сохраняется в FullName. HTTP full_name и CSV export site_full_name MAY применять TrimSpace. Parser сохраняет прежнее поведение.
 
 #### Scenario: Исходное имя SITE и отображение
 - **WHEN** public.children.title содержит начальные, конечные или повторяющиеся пробелы
 - **THEN** SiteClient.FullName сохраняет все пробелы. При пригодном имени поиск получает исходную строку целиком. Если изменились только пробелы, fingerprint меняется даже при одинаковом результате parser и одинаковом отображении.
+
+#### Scenario: Исходное имя SITE из CSV
+- **WHEN** CSV-запись содержит title с начальными, конечными или повторяющимися пробелами
+- **THEN** SiteClient.FullName сохраняет исходную строку без изменений, parser возвращает прежние компоненты, а fingerprint включает исходный title без trim и нормализации.
+
+#### Scenario: Пустой и пробельный CSV title
+- **WHEN** CSV-поле title пустое либо состоит только из пробелов
+- **THEN** пустое поле даёт FullName="", строка из пробелов сохраняется в FullName, parser-компоненты пусты, HTTP full_name после TrimSpace пуст, а поиск возвращает not_performed/no_searchable_name без вызова CRM.
+
+#### Scenario: Автоматический поиск в CSV-режиме
+- **WHEN** запись SITE и карточки CRM читаются настоящими CSV-адаптерами, а исходный title SITE пригоден для поиска
+- **THEN** SITE-first SearchSiteCandidates получает исходный FullName из CSV и возвращает search_status=completed с подходящими кандидатами, а не not_performed/no_searchable_name.
 
 ### Requirement: Два режима ручного поиска
 POST /api/v1/crm-clients/search SHALL принимать mode=name со строковым непустым после trim query длиной не менее двух Unicode-символов либо mode=id со строковым каноническим положительным десятичным id. Режим id SHALL использовать CRMReader.GetByID. Оба режима SHALL возвращать массив того же DTO. Режим имени SHALL поддерживать части ФИО и несколько компонентов в любом порядке.

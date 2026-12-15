@@ -92,6 +92,41 @@ func TestSiteRepo(t *testing.T) {
 	}
 }
 
+func TestSiteRepoPreservesFullName(t *testing.T) {
+	const title = "  Иван   Иванов  "
+	repo, err := NewCSVSiteRepo(writeCSV(t, "id,title,birthday\n"+
+		" 1 ,"+title+", 2010-01-01 \n2,,\n3,   ,\n4,Одиночка,\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		want client.SiteClient
+	}{
+		{"structured", client.SiteClient{
+			ID: 1, FullName: title, ShortName: "Иван", LastName: "Иванов",
+			Birthday: &client.Date{Year: 2010, Month: 1, Day: 1},
+		}},
+		{"empty", client.SiteClient{ID: 2}},
+		{"spaces", client.SiteClient{ID: 3, FullName: "   "}},
+		{"unstructured", client.SiteClient{ID: 4, FullName: "Одиночка", UnstructuredName: "Одиночка"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := repo.GetByID(t.Context(), tc.want.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.FullName != tc.want.FullName {
+				t.Errorf("FullName = %q, want %q", got.FullName, tc.want.FullName)
+			}
+			if got.ID != tc.want.ID || got.ShortName != tc.want.ShortName || got.LastName != tc.want.LastName ||
+				got.UnstructuredName != tc.want.UnstructuredName || !reflect.DeepEqual(got.Birthday, tc.want.Birthday) {
+				t.Errorf("parsed record = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSiteRepoDuplicateID(t *testing.T) {
 	_, err := NewCSVSiteRepo(writeCSV(t, "id,title,birthday\n1,Ваня Иванов,1982-04-15\n+01,Петя Петров,1982-04-15\n"))
 	if !errors.Is(err, ErrDuplicateID) {

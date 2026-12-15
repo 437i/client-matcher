@@ -23,6 +23,15 @@ type Row struct {
 // Строки с неверным числом колонок и восстанавливаемой ErrBareQuote пропускаются.
 // ErrQuote фатальна: парсер мог поглотить следующие записи, и продолжать небезопасно.
 func ReadFile(path string, header []string) ([]Row, error) {
+	return readFile(path, header, true)
+}
+
+// ReadFileRaw читает поля данных CSV с сохранением пробелов.
+func ReadFileRaw(path string, header []string) ([]Row, error) {
+	return readFile(path, header, false)
+}
+
+func readFile(path string, header []string, trimFields bool) ([]Row, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -40,6 +49,7 @@ func ReadFile(path string, header []string) ([]Row, error) {
 	if err := checkHeader(first, header); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	r.TrimLeadingSpace = trimFields
 
 	var rows []Row
 	for {
@@ -64,8 +74,10 @@ func ReadFile(path string, header []string) ([]Row, error) {
 				"file", path, "line", line, "got", len(rec), "want", len(header))
 			continue
 		}
-		for i := range rec {
-			rec[i] = strings.TrimSpace(rec[i])
+		if trimFields {
+			for i := range rec {
+				rec[i] = strings.TrimSpace(rec[i])
+			}
 		}
 		rows = append(rows, Row{Line: line, Fields: rec})
 	}

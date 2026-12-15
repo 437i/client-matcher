@@ -92,6 +92,11 @@ func (m *memLinkRepo) Delete(context.Context, uuid.UUID) error { return link.Err
 
 func newTestServer(t *testing.T, linkRepo *memLinkRepo) *gin.Engine {
 	t.Helper()
+	return newTestServerWithSiteCSV(t, linkRepo, siteData)
+}
+
+func newTestServerWithSiteCSV(t *testing.T, linkRepo *memLinkRepo, siteCSVData string) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	dir := t.TempDir()
@@ -99,7 +104,7 @@ func newTestServer(t *testing.T, linkRepo *memLinkRepo) *gin.Engine {
 	if err := os.WriteFile(crmPath, []byte(crmData), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(sitePath, []byte(siteData), 0o600); err != nil {
+	if err := os.WriteFile(sitePath, []byte(siteCSVData), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound/csvutil"
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound/site/shared"
@@ -25,7 +26,7 @@ var _ ports.SiteReader = (*CSVSiteRepo)(nil)
 var _ ports.SiteReaderBatch = (*CSVSiteRepo)(nil)
 
 func NewCSVSiteRepo(path string) (*CSVSiteRepo, error) {
-	rows, err := csvutil.ReadFile(path, siteHeader)
+	rows, err := csvutil.ReadFileRaw(path, siteHeader)
 	if err != nil {
 		return nil, fmt.Errorf("load site csv: %w", err)
 	}
@@ -47,16 +48,17 @@ func NewCSVSiteRepo(path string) (*CSVSiteRepo, error) {
 }
 
 func parseRow(f []string) (client.SiteClient, error) {
-	id, err := strconv.ParseInt(f[0], 10, 64)
+	id, err := strconv.ParseInt(strings.TrimSpace(f[0]), 10, 64)
 	if err != nil {
 		return client.SiteClient{}, errors.New("invalid site id")
 	}
-	birthday, err := client.ParseOptionalDate(f[2])
+	birthday, err := client.ParseOptionalDate(strings.TrimSpace(f[2]))
 	if err != nil {
 		return client.SiteClient{}, err
 	}
-	unstructured, first, last := shared.ParseTitle(f[1])
-	return client.SiteClient{ID: id, Birthday: birthday, UnstructuredName: unstructured, ShortName: first, LastName: last}, nil
+	result := client.SiteClient{ID: id, Birthday: birthday, FullName: f[1]}
+	result.UnstructuredName, result.ShortName, result.LastName = shared.ParseTitle(f[1])
+	return result, nil
 }
 
 func (r *CSVSiteRepo) GetByID(ctx context.Context, id int64) (client.SiteClient, error) {
