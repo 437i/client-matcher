@@ -7,7 +7,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
-const RuleVersion = 3
+const RuleVersion = 4
 
 type Status string
 
@@ -20,6 +20,7 @@ const (
 type Field string
 
 const (
+	FieldFullName   Field = "full_name"
 	FieldLastName   Field = "last_name"
 	FieldFirstName  Field = "first_name"
 	FieldPatronymic Field = "patronymic"
@@ -77,7 +78,15 @@ func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 	}
 	var fullNameMismatch *FullNameMismatch
 	if strings.TrimSpace(crm.SourceFullName) != "" {
-		checks[0], checks[1], fullNameMismatch = assessTitle(crm, site)
+		checks[0], checks[1], fullNameMismatch = assessTitle(crm, site, crmNameConflicts)
+	}
+	if swapped, remainder := swappedSiteRoles(crm, site, crmNameConflicts); swapped {
+		checks = []FieldCheck{{Field: FieldFullName, Code: CodeProbableMatch}, checks[2]}
+		fullNameMismatch = remainder
+	}
+	if fullNameMismatch != nil {
+		birthday := checks[len(checks)-1]
+		checks = append(checks[:len(checks)-1], FieldCheck{Field: FieldFullName, Code: CodeMismatch}, birthday)
 	}
 	status := StatusReady
 	if fullNameMismatch != nil || len(crmNameConflicts) > 0 {

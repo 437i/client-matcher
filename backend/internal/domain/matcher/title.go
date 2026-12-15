@@ -110,12 +110,12 @@ type titleRole struct {
 	direct bool
 }
 
-func assessTitle(crm client.CRMClient, site client.SiteClient) (FieldCheck, FieldCheck, *FullNameMismatch) {
+func assessTitle(crm client.CRMClient, site client.SiteClient, conflicts []CRMNameConflict) (FieldCheck, FieldCheck, *FullNameMismatch) {
 	raw := crm.SourceFullName
 	words := client.TitleWords(raw)
 	ufLast, ufFirst, ufPatronymic := client.ConfirmedTitleRoles(words, crm)
-	last := resolveTitleRole(words, site.LastName, ufLast)
-	first := resolveTitleRole(words, site.ShortName, ufFirst)
+	last := resolveTitleRole(words, site.LastName, ufLast, reliableTitleRole(ufLast, FieldLastName, conflicts))
+	first := resolveTitleRole(words, site.ShortName, ufFirst, reliableTitleRole(ufFirst, FieldFirstName, conflicts))
 	hadFirst := first.Present()
 	if last.Overlaps(first.NameSpan) {
 		switch {
@@ -138,8 +138,14 @@ func assessTitle(crm client.CRMClient, site client.SiteClient) (FieldCheck, Fiel
 	return lastCheck, firstCheck, nil
 }
 
-func resolveTitleRole(words []client.NameWord, site string, uf client.NameSpan) titleRole {
+func resolveTitleRole(words []client.NameWord, site string, uf client.NameSpan, preferUF bool) titleRole {
 	direct := client.UniqueNameSpan(words, site)
+	if preferUF && uf.Present() && direct != uf {
+		if client.NormalizeName(site) == "" {
+			return titleRole{}
+		}
+		return titleRole{NameSpan: uf}
+	}
 	if direct.Present() {
 		return titleRole{NameSpan: direct, direct: true}
 	}
@@ -214,4 +220,32 @@ func explainedRemainder(raw string, words []client.NameWord, last, first, patron
 		}
 	}
 	return false
+}
+
+func reliableTitleRole(span client.NameSpan, field Field, conflicts []CRMNameConflict) bool {
+	if !span.Present() {
+		return false
+	}
+	for _, conflict := range conflicts {
+		if conflict.Field == field {
+			return false
+		}
+	}
+	return true
+}
+
+func swappedSiteRoles(crm client.CRMClient, site client.SiteClient, conflicts []CRMNameConflict) (bool, *FullNameMismatch) {
+	raw := crm.SourceFullName
+	words := client.TitleWords(raw)
+	last, first, patronymic := client.ConfirmedTitleRoles(words, crm)
+	if !reliableTitleRole(last, FieldLastName, conflicts) || !reliableTitleRole(first, FieldFirstName, conflicts) || last.Start != 0 || last.End > first.Start {
+		return false, nil
+	}
+	if !agrees(titleCheck(raw, words, titleRole{NameSpan: first}, site.LastName, FieldFirstName).Code) || !agrees(titleCheck(raw, words, titleRole{NameSpan: last}, site.ShortName, FieldLastName).Code) {
+		return false, nil
+	}
+	if !explainedRemainder(raw, words, last, first, patronymic) {
+		return true, &FullNameMismatch{CRMValue: raw, SiteValue: strings.TrimSpace(site.ShortName + " " + site.LastName)}
+	}
+	return true, nil
 }

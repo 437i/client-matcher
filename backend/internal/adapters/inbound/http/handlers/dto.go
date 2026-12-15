@@ -49,7 +49,7 @@ type AssessmentRequest struct {
 	SiteID string `json:"site_id" binding:"required"`
 }
 type AssessmentCheckResponse struct {
-	Field string `json:"field" enums:"last_name,first_name,birthday"`
+	Field string `json:"field" enums:"last_name,first_name,full_name,birthday"`
 	Code  string `json:"code" enums:"exact,normalized_match,alias_match,probable_match,mismatch,missing"`
 }
 

@@ -12,7 +12,7 @@ const headings = {
 }
 
 const fieldLabels = {
-  first_name: 'имя', last_name: 'фамилия', patronymic: 'отчество', birthday: 'дата рождения',
+  first_name: 'имя', last_name: 'фамилия', full_name: 'полное имя', patronymic: 'отчество', birthday: 'дата рождения',
 }
 
 const checkMessages = {
@@ -79,6 +79,15 @@ export function LinkReviewStep({
   const differences: string[] = []
   for (const { field, code } of result?.checks ?? []) {
     if (!field || !code || !Object.hasOwn(fieldLabels, field) || !Object.hasOwn(checkMessages, code)) continue
+    if (field === 'full_name' && code === 'probable_match') {
+      differences.push('полное имя — похоже, имя и фамилия записаны в другом порядке. Сверьте записи.')
+      continue
+    }
+    if (field === 'full_name' && code === 'mismatch') {
+      differences.push('полное имя — в карточке Bitrix есть слова, которых нет в записи сайта. Сверьте записи.')
+      continue
+    }
+    if (field === 'full_name') continue
     const messages = code === 'exact' || code === 'normalized_match' ? matches : differences
     messages.push(fieldLabels[field] + ' — ' + checkMessages[code])
   }

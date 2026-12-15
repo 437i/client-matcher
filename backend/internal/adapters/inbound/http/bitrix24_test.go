@@ -292,12 +292,15 @@ func TestBitrixWorkflow(t *testing.T) {
 		t.Fatal("missing token reached CRM or wrote a link")
 	}
 	extra := assess()
-	if extra.Status != "requires_confirmation" || len(extra.Checks) != 3 {
+	if extra.Status != "requires_confirmation" || len(extra.Checks) != 4 {
 		t.Fatalf("confirmation: %+v", extra)
 	}
 	last := extra.Checks[0]
-	if last.Field != "last_name" || last.Code != "mismatch" {
+	if last.Field != "last_name" || last.Code != "exact" {
 		t.Fatalf("compatible check: %+v", last)
+	}
+	if extra.Checks[2].Field != "full_name" || extra.Checks[2].Code != "mismatch" {
+		t.Fatalf("full name remainder check: %+v", extra.Checks[2])
 	}
 	create(extra.Token, true, 201, "")
 	if len(links.decisions) != 1 || links.decisions[0].Confirmation == nil || !slices.Equal(links.decisions[0].Confirmation.Codes, []string{"name:mismatch"}) {

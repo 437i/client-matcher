@@ -585,6 +585,26 @@ describe('автоматическая проверка пары', () => {
     expect(review().getByRole('textbox')).toHaveValue('')
   })
 
+  it('объясняет перестановку и остаток полного имени без ложного расхождения фамилии', async () => {
+    const user = setup(() => confirmationAssessment({
+      checks: [
+        { field: 'full_name', code: 'probable_match' },
+        { field: 'full_name', code: 'mismatch' },
+        { field: 'birthday', code: 'exact' },
+        { field: 'future_field', code: 'future_code' },
+      ] as never,
+      crm_name_conflicts: [],
+    }))
+    await choosePair(user)
+    expect(await screen.findByRole('heading', { name: 'Требуется подтверждение' })).toBeVisible()
+    expect(review().getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'дата рождения — совпадает.',
+      'полное имя — похоже, имя и фамилия записаны в другом порядке. Сверьте записи.',
+      'полное имя — в карточке Bitrix есть слова, которых нет в записи сайта. Сверьте записи.',
+    ])
+    expect(review().queryByText(/фамилия — значения различаются/)).not.toBeInTheDocument()
+  })
+
   it('показывает отдельную блокировку и оставляет исходные карточки', async () => {
     const user = setup(() => blockedAssessment(['crm_not_found', 'site_not_found', 'crm_already_linked', 'site_already_linked', 'future_reason']))
     await choosePair(user)

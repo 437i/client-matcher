@@ -217,3 +217,140 @@ func TestAssessAuthoritativeTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestAssessSwappedSiteRoles(t *testing.T) {
+	date := &client.Date{Year: 2000, Month: 1, Day: 1}
+	for _, tc := range []struct {
+		title, last, first, siteLast, siteFirst string
+		mismatch                                bool
+	}{
+		{"Егорова Дарья", "Егорова", "Дарья", "Дарья", "Егорова", false},
+		{"Роман Лев", "Роман", "Лев", "Лев", "Роман", false},
+		{"Егорова Дарья", "Егорова", "Дарья", "Даша", "Егорова", false},
+		{"Егорова Дарья Лишнее", "Егорова", "Дарья", "Дарья", "Егорова", true},
+	} {
+		t.Run(tc.title+tc.siteLast, func(t *testing.T) {
+			got := Assess(client.CRMClient{SourceFullName: tc.title, LastName: tc.last, FirstName: tc.first, Birthday: date}, client.SiteClient{LastName: tc.siteLast, ShortName: tc.siteFirst, Birthday: date})
+			want := []string{"name:probable_match"}
+			if tc.mismatch {
+				want = []string{"name:mismatch", "name:probable_match"}
+			}
+			if got.Status != StatusRequiresConfirmation || got.Checks[0].Field != Field("full_name") || got.Checks[0].Code != CodeProbableMatch || !slices.Equal(got.ConfirmationCodes(), want) {
+				t.Fatalf("assessment %+v, codes %v", got, got.ConfirmationCodes())
+			}
+			if got.Checks[len(got.Checks)-1].Field != FieldBirthday || len(got.Checks) != 2+btoi(tc.mismatch) {
+				t.Fatalf("checks: %+v", got.Checks)
+			}
+		})
+	}
+}
+
+func TestAssessFullNameRemainderPreservesNameChecks(t *testing.T) {
+	date := &client.Date{Year: 2000, Month: 1, Day: 1}
+	got := Assess(
+		client.CRMClient{SourceFullName: "Иванов Иван Лишнее", Birthday: date},
+		client.SiteClient{LastName: "Иванов", ShortName: "Иван", Birthday: date},
+	)
+	wantFields := []Field{FieldLastName, FieldFirstName, FieldFullName, FieldBirthday}
+	if got.Status != StatusRequiresConfirmation || len(got.Checks) != len(wantFields) || !slices.Equal(got.ConfirmationCodes(), []string{"name:mismatch"}) {
+		t.Fatalf("assessment = %+v, codes = %v", got, got.ConfirmationCodes())
+	}
+	for i, field := range wantFields {
+		if got.Checks[i].Field != field {
+			t.Fatalf("check %d = %+v, want field %s", i, got.Checks[i], field)
+		}
+	}
+	if got.Checks[0].Code != CodeExact || got.Checks[1].Code != CodeExact || got.Checks[2].Code != CodeMismatch {
+		t.Fatalf("checks = %+v", got.Checks)
+	}
+}
+
+func TestAssessPreferUFAndBoundaries(t *testing.T) {
+	date := &client.Date{Year: 2000, Month: 1, Day: 1}
+	nextDate := &client.Date{Year: 2000, Month: 1, Day: 2}
+	for _, tc := range []struct {
+		name       string
+		crm        client.CRMClient
+		site       client.SiteClient
+		status     Status
+		fields     []Field
+		codes      []Code
+		conflicts  []CRMNameConflict
+		auditCodes []string
+	}{
+		{
+			name:   "SITE surname matching CRM given name does not steal UF role",
+			crm:    client.CRMClient{SourceFullName: "Егорова Дарья", LastName: "Егорова", FirstName: "Дарья", Birthday: date},
+			site:   client.SiteClient{ShortName: "Мария", LastName: "Дарья", Birthday: date},
+			status: StatusRequiresConfirmation,
+			fields: []Field{FieldLastName, FieldFirstName, FieldBirthday},
+			codes:  []Code{CodeMismatch, CodeMismatch, CodeExact},
+		},
+		{
+			name:   "one confirmed role does not report a full name swap",
+			crm:    client.CRMClient{SourceFullName: "Егорова Дарья", LastName: "Егорова", Birthday: date},
+			site:   client.SiteClient{ShortName: "Егорова", LastName: "Дарья", Birthday: date},
+			status: StatusRequiresConfirmation,
+			fields: []Field{FieldLastName, FieldFirstName, FieldBirthday},
+			codes:  []Code{CodeMissing, CodeExact, CodeExact},
+		},
+		{
+			name:   "swapped title words without UF retain direct first behavior",
+			crm:    client.CRMClient{SourceFullName: "Егорова Дарья", Birthday: date},
+			site:   client.SiteClient{ShortName: "Егорова", LastName: "Дарья", Birthday: date},
+			status: StatusReady,
+			fields: []Field{FieldLastName, FieldFirstName, FieldBirthday},
+			codes:  []Code{CodeExact, CodeExact, CodeExact},
+		},
+		{
+			name:   "conflicting swapped UF retains direct first behavior",
+			crm:    client.CRMClient{SourceFullName: "Иванов Иван", LastName: "Иван", FirstName: "Иванов", Birthday: date},
+			site:   client.SiteClient{ShortName: "Иван", LastName: "Иванов", Birthday: date},
+			status: StatusRequiresConfirmation,
+			fields: []Field{FieldLastName, FieldFirstName, FieldBirthday},
+			codes:  []Code{CodeExact, CodeExact, CodeExact},
+			conflicts: []CRMNameConflict{
+				{Field: FieldLastName, Code: CodeCRMTitleUFRoleUncertain},
+				{Field: FieldFirstName, Code: CodeCRMTitleUFRoleUncertain},
+			},
+			auditCodes: []string{"name:crm_title_uf_role_uncertain"},
+		},
+		{
+			name:       "swapped roles preserve birthday mismatch",
+			crm:        client.CRMClient{SourceFullName: "Егорова Дарья", LastName: "Егорова", FirstName: "Дарья", Birthday: date},
+			site:       client.SiteClient{ShortName: "Егорова", LastName: "Дарья", Birthday: nextDate},
+			status:     StatusRequiresConfirmation,
+			fields:     []Field{FieldFullName, FieldBirthday},
+			codes:      []Code{CodeProbableMatch, CodeMismatch},
+			auditCodes: []string{"birthday:mismatch", "name:probable_match"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Assess(tc.crm, tc.site)
+			if got.Status != tc.status || got.ConfirmationRequired != (tc.status == StatusRequiresConfirmation) {
+				t.Fatalf("status=%s confirmation=%t, want %s", got.Status, got.ConfirmationRequired, tc.status)
+			}
+			if len(got.Checks) != len(tc.fields) || len(got.Checks) != len(tc.codes) {
+				t.Fatalf("checks=%+v, want fields=%v codes=%v", got.Checks, tc.fields, tc.codes)
+			}
+			for i, check := range got.Checks {
+				if check.Field != tc.fields[i] || check.Code != tc.codes[i] {
+					t.Errorf("check %d=%+v, want field=%s code=%s", i, check, tc.fields[i], tc.codes[i])
+				}
+			}
+			if !slices.Equal(got.CRMNameConflicts, tc.conflicts) {
+				t.Errorf("CRM name conflicts=%v, want %v", got.CRMNameConflicts, tc.conflicts)
+			}
+			if tc.auditCodes != nil && !slices.Equal(got.ConfirmationCodes(), tc.auditCodes) {
+				t.Errorf("confirmation codes=%v, want %v", got.ConfirmationCodes(), tc.auditCodes)
+			}
+		})
+	}
+}
+
+func btoi(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}

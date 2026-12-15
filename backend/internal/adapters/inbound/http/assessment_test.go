@@ -361,7 +361,7 @@ func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
 				t.Fatalf("writes: %d", len(links.decisions))
 			}
 			decision := links.decisions[0]
-			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 3 {
+			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 4 {
 				t.Fatalf("decision: %+v", decision)
 			}
 			audit := decision.Confirmation

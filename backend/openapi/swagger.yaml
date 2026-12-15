@@ -15,6 +15,7 @@ components:
                     enum:
                         - last_name
                         - first_name
+                        - full_name
                         - birthday
                     type: string
             type: object

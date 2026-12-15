@@ -168,7 +168,6 @@ func TestKnownGivenNameAliases(t *testing.T) {
 		{"катя", "екатерина"},
 		{"женя", "евгений"},
 		{"женя", "евгения"},
-		{"александр", "александра"},
 		{"софья", "софия"},
 		{"даниил", "данил"},
 		{"наталья", "наталия"},
@@ -182,6 +181,61 @@ func TestKnownGivenNameAliases(t *testing.T) {
 				t.Fatalf("query %q vs given name %q: score %d, want at least 820", pair[0], pair[1], score)
 			}
 		})
+	}
+}
+
+func TestOfficialAlexanderNamesAreNotDirectAliases(t *testing.T) {
+	for _, pair := range [][2]string{{"александр", "александра"}, {"александра", "александр"}} {
+		t.Run(pair[0], func(t *testing.T) {
+			if GivenNameAliases(pair[0], pair[1]) {
+				t.Fatal("different official names are direct assessment aliases")
+			}
+			if containsNameAlias(pair[0], pair[1]) || containsNameAlias(pair[1], pair[0]) {
+				t.Fatal("different official names are direct search aliases")
+			}
+			query := TokenizeSearchQuery(pair[0])
+			for _, form := range query[0].Forms {
+				if form.Value == pair[1] {
+					t.Fatal("query contains the other official name")
+				}
+			}
+			candidate := TokenizeCRMName(CRMClient{FirstName: pair[1]})
+			if score := MatchNameTokens(query, candidate); score >= 820 || StrongMatchNameTokens(query, candidate) {
+				t.Fatalf("different official names have a strong match: score %d", score)
+			}
+		})
+	}
+}
+
+func containsNameAlias(name, alias string) bool {
+	for _, candidate := range nameAliases[name] {
+		if candidate == alias {
+			return true
+		}
+	}
+	for _, candidate := range searchAliases[name] {
+		if candidate == alias {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNameAliasGroupsDoNotJoinDifferentOfficialNames(t *testing.T) {
+	for _, group := range nameAliasGroups {
+		for _, pair := range [][2]string{{"георгий", "егор"}, {"даниил", "данил"}, {"савва", "савелий"}, {"наталия", "наталья"}, {"софия", "софья"}, {"александр", "александра"}} {
+			contains := func(want string) bool {
+				for _, name := range group {
+					if NormalizeName(name) == want {
+						return true
+					}
+				}
+				return false
+			}
+			if contains(pair[0]) && contains(pair[1]) {
+				t.Errorf("alias group %v joins distinct official names %q and %q", group, pair[0], pair[1])
+			}
+		}
 	}
 }
 

@@ -60,3 +60,20 @@ func TestExpandedAliasSelectiveFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestAlexanderAlexandraCandidateUsesWeakReserve(t *testing.T) {
+	portal := b24test.NewPortal(t).On(itemList, listPage(nil), listPage(nil, map[string]any{
+		"id": 1, titleField: "Ким Александр", lastField: "Ким", firstField: "Александр",
+	}))
+	got, err := fakeRepo(portal).Search(t.Context(), "Александра Ким", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "1" || len(portal.CallsTo(itemList)) < 2 {
+		t.Fatalf("automatic search returned %v; expected the candidate from the weak rank reserve", got)
+	}
+	query := client.TokenizeSearchQuery("Александра Ким")
+	if score := client.MatchNameTokens(query, client.TokenizeCRMName(got[0])); score >= 1820 || client.StrongMatchNameTokens(query, client.TokenizeCRMName(got[0])) {
+		t.Fatalf("direct official-name pair scored %d or strong", score)
+	}
+}

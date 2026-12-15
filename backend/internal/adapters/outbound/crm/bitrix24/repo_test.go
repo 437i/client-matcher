@@ -775,7 +775,7 @@ func TestSearchSelectiveEmptyRankReserve(t *testing.T) {
 	exact := map[string]any{"id": 1, "title": "Иванов Александр"}
 	typo := map[string]any{"id": 2, "title": "Иваннов Александр"}
 	surname := wantNameLeaves("иванов")
-	givenName := wantGivenNameLeaves("александр", "александра", "алик", "саня", "саша", "сашенька", "сашуля", "шура")
+	givenName := wantGivenNameLeaves("александр", "алик", "саня", "саша", "сашенька", "сашуля", "шура")
 	selective := wantSearchFilter(surname, givenName)
 	wide := wantSearchFilter(append(surname, givenName...))
 	for _, tc := range []struct {

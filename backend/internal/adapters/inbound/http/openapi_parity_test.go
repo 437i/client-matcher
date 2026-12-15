@@ -665,6 +665,20 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 			crm.found.LastName = "Иванов"
 			crm.found.FirstName = "Пётр"
 		}},
+		{"swapped_roles", func(crm *stubCRM, site *stubSite, _ *stubLink) {
+			crm.found.SourceFullName = "Егорова Дарья"
+			crm.found.LastName = "Егорова"
+			crm.found.FirstName = "Дарья"
+			site.found.LastName = "Дарья"
+			site.found.ShortName = "Егорова"
+		}},
+		{"full_name_remainder", func(crm *stubCRM, site *stubSite, _ *stubLink) {
+			crm.found.SourceFullName = "Егорова Дарья Лишнее"
+			crm.found.LastName = "Егорова"
+			crm.found.FirstName = "Дарья"
+			site.found.LastName = "Дарья"
+			site.found.ShortName = "Егорова"
+		}},
 	} {
 		t.Run("assessment "+tc.name, func(t *testing.T) {
 			crm, site, links := &stubCRM{found: validCRM}, &stubSite{found: validSite}, &stubLink{}
@@ -684,7 +698,7 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 			}
 			assertKeys(t, response, []string{"status", "checks", "confirmation_required", "blocked_reasons", "token", "expires_at", "site_client", "crm_client", "crm_name_conflicts"})
 			wantStatus := tc.name
-			if tc.name == "conflict" {
+			if tc.name == "conflict" || tc.name == "swapped_roles" || tc.name == "full_name_remainder" {
 				wantStatus = "requires_confirmation"
 			}
 			if string(response["status"]) != strconv.Quote(wantStatus) {
@@ -696,6 +710,23 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 			}
 			if err := json.Unmarshal(response["crm_name_conflicts"], &conflicts); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "swapped_roles" || tc.name == "full_name_remainder" {
+				wantFields := []string{"full_name", "birthday"}
+				if tc.name == "full_name_remainder" {
+					wantFields = []string{"full_name", "full_name", "birthday"}
+				}
+				if len(checks) != len(wantFields) {
+					t.Fatalf("checks = %v, want fields %v", checks, wantFields)
+				}
+				for i, field := range wantFields {
+					if checks[i]["field"] != field {
+						t.Fatalf("check %d = %v, want field %s", i, checks[i], field)
+					}
+				}
+				if checks[0]["code"] != "probable_match" || tc.name == "full_name_remainder" && checks[1]["code"] != "mismatch" {
+					t.Fatalf("unexpected checks: %v", checks)
+				}
 			}
 			if tc.name != "blocked" && len(checks) == 0 {
 				t.Fatal("active assessment has no checks")

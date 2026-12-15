@@ -51,9 +51,6 @@ func (h *AssessmentHandler) Assess(c *gin.Context) {
 	}
 	checks := make([]AssessmentCheckResponse, 0, len(a.Checks))
 	for _, check := range a.Checks {
-		if check.Field == matcher.FieldLastName && a.FullNameMismatch != nil {
-			check.Code = matcher.CodeMismatch
-		}
 		checks = append(checks, AssessmentCheckResponse{Field: string(check.Field), Code: string(check.Code)})
 	}
 	conflicts := make([]AssessmentConflictResponse, 0, len(a.CRMNameConflicts))
