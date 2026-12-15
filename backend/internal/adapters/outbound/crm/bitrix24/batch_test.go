@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
+	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
 func TestGetByIDsWire(t *testing.T) {
@@ -23,6 +25,7 @@ func TestGetByIDsWire(t *testing.T) {
 	}{
 		{"invalid IDs only", 0, false},
 		{"one chunk", 50, false},
+		{"two chunks", 51, false},
 		{"multiple chunks", 101, false},
 		{"late failure", 51, true},
 	} {
@@ -144,5 +147,40 @@ func TestGetByIDsRejectsIncompleteOrRejectedList(t *testing.T) {
 				t.Fatalf("records = %v, err = %v, calls = %d", got, err, calls)
 			}
 		})
+	}
+}
+
+func TestGetByIDsDecodeErrorInvalidBirthdayAbortsBatch(t *testing.T) {
+	calls := 0
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		calls++
+		body := fmt.Sprintf(`{"result":{"items":[{"id":42,"title":"Карточка","%s":"2024-02-30"}]}}`, birthdayField)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	repo, err := newWebhookRepo("https://example.invalid/rest/1/synthetic/", &http.Client{Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetByIDs(t.Context(), []string{"42"})
+	if got != nil || !errors.Is(err, client.ErrInvalidSourceData) || calls != 1 {
+		t.Fatalf("records = %v, err = %v, calls = %d", got, err, calls)
+	}
+}
+
+func TestGetByIDsTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
+	repo, err := newWebhookRepo("https://example.invalid/rest/1/synthetic/", &http.Client{Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetByIDs(ctx, []string{"42"})
+	if got != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("records = %v, err = %v", got, err)
 	}
 }

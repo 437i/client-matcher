@@ -10,13 +10,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatLinkDateTime, fieldText } from '@/lib/format'
+import { formatLinkDateTime, formatCalendarDate, fieldText } from '@/lib/format'
 import type { Link } from '@/api/client'
 
 type SavedLinksSectionProps = {
   links: Link[] | undefined
   isLoading: boolean
   errorMessage?: string | undefined
+  canRetry?: boolean | undefined
   onRetry: () => void
 }
 
@@ -26,7 +27,7 @@ export const exportCsvUrl = '/api/v1/links/export.csv'
 /**
  * Раздел сохранённых связей и выгрузка CSV.
  */
-export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: SavedLinksSectionProps) {
+export function SavedLinksSection({ links, isLoading, errorMessage, canRetry = true, onRetry }: SavedLinksSectionProps) {
   const isEmpty = links !== undefined && links.length === 0
   const canExport = links !== undefined && !isLoading && !errorMessage
 
@@ -35,11 +36,11 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
       <CardContent className="flex flex-col gap-4 py-6">
         <div className="flex flex-col gap-1">
           <h2 className="text-lg font-semibold text-foreground">Сохранённые связи</h2>
-          {links && links.length > 0 ? null : (
+          {links === undefined && !errorMessage ? (
             <p className="text-base text-muted-foreground">
               Здесь появятся сохранённые связи. После первого сохранения они будут видны в этом списке.
             </p>
-          )}
+          ) : null}
         </div>
 
         {isLoading ? (
@@ -50,11 +51,14 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
 
         {errorMessage ? (
           <Alert variant="destructive" className="border-destructive text-base">
-            <AlertDescription className="text-base">{errorMessage}</AlertDescription>
+            <AlertDescription className="text-base">
+              {links && links.length > 0 ? 'Не удалось обновить сведения. Сохранённые связи остаются в списке. ' : ''}
+              {errorMessage}
+            </AlertDescription>
           </Alert>
         ) : null}
 
-        {isEmpty ? (
+        {isEmpty && !errorMessage ? (
           <p className="text-base text-muted-foreground">
             Пока ни одной связи нет. Когда вы сохраните первую, она появится в этом списке.
           </p>
@@ -77,6 +81,8 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
               </TableCaption>
               <TableHeader>
                 <TableRow>
+                  <TableHead scope="col">ФИО в основной базе</TableHead>
+                  <TableHead scope="col">Дата рождения в основной базе</TableHead>
                   <TableHead scope="col">Номер в основной базе</TableHead>
                   <TableHead scope="col">Номер записи на сайте</TableHead>
                   <TableHead scope="col">Сохранено</TableHead>
@@ -85,6 +91,8 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
               <TableBody>
                 {links.map((link) => (
                   <TableRow key={link.id ?? `${link.crm_id ?? ''}-${link.site_id ?? ''}`}>
+                    <TableCell>{fieldText(link.crm_title)}</TableCell>
+                    <TableCell>{formatCalendarDate(link.crm_birthday)}</TableCell>
                     <TableCell>{fieldText(link.crm_id)}</TableCell>
                     <TableCell>{fieldText(link.site_id)}</TableCell>
                     <TableCell>{formatLinkDateTime(link.created_at)}</TableCell>
@@ -120,7 +128,7 @@ export function SavedLinksSection({ links, isLoading, errorMessage, onRetry }: S
             В файле будут номера, имена и даты рождения обеих записей — из основной базы и с сайта.
             Если данных нет, ячейка останется пустой. Если файл не скачался, попробуйте ещё раз.
           </p>
-          {errorMessage ? (
+          {errorMessage && canRetry ? (
             <div>
               <Button type="button" variant="outline" className="min-h-11 min-w-11 text-base" onClick={onRetry}>
                 Повторить

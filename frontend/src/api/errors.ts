@@ -98,6 +98,20 @@ export function messageForCandidateSearchError(error: unknown): string | undefin
   }
 }
 
+export function messageForLinksError(error: unknown): { message: string; retry: boolean } {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 'crm_source_unavailable':
+      case 'crm_source_invalid_response':
+        return { message: 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', retry: true }
+      case 'invalid_source_client_data':
+        return { message: messagesByCode.invalid_source_client_data ?? unknownMessage, retry: false }
+    }
+  }
+
+  return { message: 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', retry: true }
+}
+
 export const expiredAssessmentNotice = 'Срок проверки истёк. Проверяем пару ещё раз.'
 
 export function noticeForReassessment(error: unknown): string | undefined {

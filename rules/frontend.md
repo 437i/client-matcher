@@ -32,14 +32,14 @@ Frontend — небольшое русскоязычное SPA для сотру
 - `GET /api/v1/site-clients/{id}/candidates` — loads the site record and up to 50 automatic CRM candidates. Returns `site_client`, `candidates` and `search_status` (`completed` | `partial` | `not_performed`). Includes `search_reason` for `partial` (`page_budget_exceeded`) and `not_performed` (`no_searchable_name` | `query_too_short`).
 - `POST /api/v1/link-assessments` — JSON body `{ crm_id, site_id }`; returns status, checks, conflicts, optional token/expiry and minimal site/CRM cards.
 - `POST /api/v1/links` — JSON body `{ crm_id, site_id, assessment_token }`, plus `confirmed` and optional `reason` for `requires_confirmation`; creates a link after backend validation.
-- `GET /api/v1/links` — returns saved ID pairs and creation timestamps.
+- `GET /api/v1/links` — returns saved ID pairs, creation timestamps and CRM details. This response contains PII and uses `Cache-Control: no-store`.
 - `GET /api/v1/links/export.csv` — downloads a six-column CSV (`site_id, site_full_name, site_birthday, crm_id, crm_full_name, crm_birthday`). Use normal browser download/navigation, not JSON parsing.
 - `GET /healthz` — operational endpoint, not a user workflow requirement.
 
 Actual DTO fields are defined by OpenAPI. In the checked-in contract:
 - CRM: `id`, `full_name`, `birthday` (nullable), `bitrix_url`.
 - Site: `id`, `full_name`, `birthday` (nullable).
-- Link: `id`, `crm_id`, `site_id`, `created_at`.
+- Link: `id`, `crm_id`, `site_id`, `created_at`, mandatory `crm_title` and `crm_birthday` (nullable calendar date `YYYY-MM-DD`). GET and POST 201 `/api/v1/links` use the same fields. `crm_title` comes only from Bitrix `title`, without trim, UF fields or fallback, unlike CSV `crm_full_name`. The local CSV reader does not populate `SourceFullName`; this limitation must not be compensated with an HTTP/frontend fallback.
 - Error: `code`, `message`.
 
 ## Recommended stack
@@ -63,7 +63,7 @@ Avoid: Next.js/SSR, React Router for this one-screen app, Redux, Zustand, Axios,
 - `openapi-fetch` client should use the current origin as base URL. Confirm generated paths and avoid duplicating `/api/v1`.
 - Keep API calls in a small central API module; do not scatter raw fetch calls through components.
 - Handle all error responses using the actual `{ code, message }` payload. Show understandable Russian feedback; do not swallow errors or display raw stack/SQL details.
-- Use query/mutation hooks; after successful link creation invalidate/refetch `GET /api/v1/links`.
+- Use query/mutation hooks; after successful link creation keep the background invalidation/refetch of `GET /api/v1/links`. Show the 201 row immediately; prefer server details only for the same link ID. A GET started before 201 must not remove a recent row missing from its response. Set `useLinks` retry to false; explicit «Повторить» retries only the list GET.
 - Disable duplicate submissions while a mutation is pending.
 - The CSV export should use an ordinary link/button to `/api/v1/links/export.csv`, allowing the browser to download the attachment.
 
@@ -73,6 +73,7 @@ Avoid: Next.js/SSR, React Router for this one-screen app, Redux, Zustand, Axios,
 - Follow `rules/non-technical-ux.md` for Russian plain-language copy, guided workflow, visual hierarchy, safe actions, recovery states, accessibility and novice walkthrough.
 - Keep one focused screen and a clearly visible path to reviewing both records and explicitly saving the link. Evaluate the order of search and lookup steps against the product principles when proposing workflow changes.
 - Show a separate saved-links section with a clear empty state and CSV export.
+- The saved-links table shows «ФИО в основной базе», «Дата рождения в основной базе», «Номер в основной базе», «Номер записи на сайте», «Сохранено». Use `crm_title` and format `crm_birthday` as дд.мм.гггг without a timezone shift. Missing, empty or invalid values show «—». Preserve the accessible scroll region, semantic headers and full names without truncation. Distinguish initial loading, successful empty list, initial error and refresh error with retained rows and save confirmation.
 - Do not use unexplained technical vocabulary, icon-only controls, dense dashboards, unnecessary tabs, nested navigation or decorative metrics.
 - Make the selected CRM record and loaded site record unmistakable. Never auto-select a candidate or save a relationship without explicit action.
 - Before save, show the two records and both IDs in a review area. The save button must communicate exactly what it does.

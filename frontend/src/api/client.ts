@@ -115,6 +115,7 @@ export function useSiteCandidates() {
 export function useLinks() {
   return useQuery({
     queryKey: ['links'],
+    retry: false,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET('/api/v1/links', { signal })
       if (error !== undefined) {

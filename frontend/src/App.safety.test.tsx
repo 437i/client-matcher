@@ -66,7 +66,7 @@ describe('выгрузка CSV', () => {
     renderApp()
 
     expect(
-      await screen.findByText('Не удалось получить список сохранённых связей. Попробуйте ещё раз.'),
+      await screen.findByText('Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.'),
     ).toBeInTheDocument()
 
     expect(screen.queryByRole('link', { name: 'Скачать CSV' })).not.toBeInTheDocument()
@@ -809,13 +809,13 @@ describe('явное сохранение пары', () => {
       await refresh.promise
     })
     if (status === 500) {
-      await screen.findByText('Не удалось получить список сохранённых связей. Попробуйте ещё раз.')
+      await screen.findByText(/Не удалось обновить сведения\. Сохранённые связи остаются в списке\./)
       expect(screen.getByRole('button', { name: 'Скачать CSV' })).toBeDisabled()
       expect(within(screen.getByRole('table')).getByText(siteClientB.id)).toBeVisible()
       retried = true
       await user.click(screen.getByRole('button', { name: 'Повторить' }))
       await screen.findByRole('link', { name: 'Скачать CSV' })
-      expect(screen.queryByText('Не удалось получить список сохранённых связей. Попробуйте ещё раз.')).not.toBeInTheDocument()
+      expect(screen.queryByText(/Не удалось обновить сведения\. Сохранённые связи остаются в списке\./)).not.toBeInTheDocument()
     } else {
       await screen.findByRole('link', { name: 'Скачать CSV' })
     }

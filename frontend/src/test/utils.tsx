@@ -67,11 +67,12 @@ export function renderApp() {
     },
   })
 
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <StrictMode><App /></StrictMode>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 /* ------------------------------------------------------------------ */
@@ -119,6 +120,8 @@ export const savedLinkA = {
   crm_id: crmClientA.id,
   site_id: siteClientB.id,
   created_at: '2026-11-12T16:50:46Z',
+  crm_title: 'Иванова Мария Сергеевна',
+  crm_birthday: '2015-03-07',
 } satisfies Link
 
 export function siteCandidatesPath(siteId: string): string {

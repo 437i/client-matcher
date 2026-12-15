@@ -488,11 +488,37 @@ describe('сохранённые связи и выгрузка', () => {
     renderApp()
 
     const table = await screen.findByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'ФИО в основной базе' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Дата рождения в основной базе' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Номер в основной базе' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Номер записи на сайте' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Сохранено' })).toBeInTheDocument()
     expect(within(table).getByText('1352')).toBeInTheDocument()
     expect(within(table).getByText('3586')).toBeInTheDocument()
+    expect(within(table).getByText('Иванова Мария Сергеевна')).toBeInTheDocument()
+    expect(within(table).getByText('07.03.2015')).toBeInTheDocument()
+  })
+
+  it('показывает тире для пустых и неверных сведений CRM и не сдвигает календарную дату', async () => {
+    installFetchMock(baseRoutes([{
+      method: 'GET',
+      path: '/api/v1/links',
+      handler: () => jsonResponse([{
+        ...savedLinkA,
+        crm_title: '   ',
+        crm_birthday: '2024-02-30',
+      }, {
+        ...savedLinkA,
+        id: 'second',
+        site_id: '3587',
+        crm_title: '',
+        crm_birthday: null,
+      }]),
+    }]))
+    renderApp()
+    const table = await screen.findByRole('table')
+    expect(within(table).getAllByText('—')).toHaveLength(4)
+    expect(within(table).queryByText('30.02.2024')).not.toBeInTheDocument()
   })
 
   it('скрывает вводную подсказку, когда в списке уже есть связи', async () => {
@@ -563,7 +589,7 @@ describe('сохранённые связи и выгрузка', () => {
     renderApp()
 
     expect(
-      await screen.findByText('Не удалось получить список сохранённых связей. Попробуйте ещё раз.'),
+      await screen.findByText('Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.'),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
     expect(
@@ -571,6 +597,101 @@ describe('сохранённые связи и выгрузка', () => {
         'Сначала дождитесь, пока загрузится список связей, — без него файл выгрузить нельзя.',
       ),
     ).toBeInTheDocument()
+  })
+
+  it('сразу показывает связь из ответа 201 и сохраняет её после устаревшего GET', async () => {
+    const oldGet = deferred<Response>()
+    let getCalls = 0
+    const { calls } = installFetchMock(baseRoutes([
+      {
+        method: 'GET',
+        path: '/api/v1/links',
+        handler: () => {
+          getCalls += 1
+          return getCalls === 1 ? oldGet.promise : jsonResponse([])
+        },
+      },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    await selectFirstCandidate(user)
+    await user.click(await screen.findByRole('button', { name: 'Сохранить связь' }))
+
+    expect(await screen.findByText('Иванова Мария Сергеевна')).toBeVisible()
+    expect(screen.getByText('07.03.2015')).toBeVisible()
+    await act(async () => {
+      oldGet.resolve(jsonResponse([]))
+      await oldGet.promise
+    })
+    expect(await screen.findByText('Иванова Мария Сергеевна')).toBeVisible()
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(1)
+  })
+
+  it.each([
+    ['crm_source_unavailable', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
+    ['crm_source_invalid_response', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
+    ['invalid_source_client_data', 'В основной базе или на сайте некорректные данные ребёнка. Сообщите об этом администратору.', false],
+    ['timeout', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
+    ['request_canceled', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
+    ['internal_error', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
+  ] as const)(
+    'объясняет %s без ложного пустого списка', async (code, message, canRetry) => {
+      const { calls } = installFetchMock(baseRoutes([{
+        method: 'GET', path: '/api/v1/links',
+        handler: () => jsonResponse({ code, message: 'private diagnostics' }, 503),
+      }]))
+      const { queryClient } = renderApp()
+      expect(await screen.findByText(message)).toBeVisible()
+      expect(queryClient.getQueryCache().find({ queryKey: ['links'] })?.options.retry).toBe(false)
+      expect(screen.queryByText(/Здесь появятся сохранённые связи/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Пока ни одной связи нет/)).not.toBeInTheDocument()
+      expect(calls).toHaveLength(1)
+      const retryButton = screen.queryByRole('button', { name: 'Повторить' })
+      if (canRetry) {
+        expect(retryButton).toBeVisible()
+        await userEvent.setup().click(retryButton!)
+        expect(calls).toHaveLength(2)
+      } else {
+        expect(retryButton).not.toBeInTheDocument()
+      }
+      expect(calls.every((call) => call.method === 'GET' && call.pathname === '/api/v1/links')).toBe(true)
+    },
+  )
+
+  it('обновляет сведения той же связи и не возвращает старые после сбоя', async () => {
+    const refresh = deferred<Response>()
+    let phase = 'empty'
+    const { calls } = installFetchMock(baseRoutes([{
+      method: 'GET', path: '/api/v1/links',
+      handler: () => phase === 'empty' ? jsonResponse([]) : phase === 'refresh' ? refresh.promise
+        : jsonResponse({ code: 'crm_source_unavailable' }, 503),
+    }]))
+    const { queryClient } = renderApp()
+    await screen.findByText(/Пока ни одной связи нет/)
+    const user = userEvent.setup()
+    await lookupSiteRecord(user)
+    await selectFirstCandidate(user)
+    phase = 'refresh'
+    await user.click(await screen.findByRole('button', { name: 'Сохранить связь' }))
+    expect(await screen.findByText('Иванова Мария Сергеевна')).toBeVisible()
+    expect(screen.getByText(/Готово. Связь сохранена/)).toBeVisible()
+    await act(async () => {
+      refresh.resolve(jsonResponse([{ ...savedLinkA, crm_title: 'Актуальное имя Bitrix', crm_birthday: '2016-02-29' }]))
+      await refresh.promise
+    })
+    expect(await screen.findByText('Актуальное имя Bitrix')).toBeVisible()
+    expect(screen.getByText('29.02.2016')).toBeVisible()
+    expect(screen.queryByText('Иванова Мария Сергеевна')).not.toBeInTheDocument()
+    phase = 'error'
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['links'] }) })
+    expect(await screen.findByText(/Сохранённые связи остаются в списке/)).toBeVisible()
+    expect(screen.getByText('Актуальное имя Bitrix')).toBeVisible()
+    expect(screen.getByText('29.02.2016')).toBeVisible()
+    expect(screen.getByText(/Готово. Связь сохранена/)).toBeVisible()
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toHaveLength(1)
   })
 })
 

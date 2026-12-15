@@ -34,6 +34,16 @@ export function formatCalendarDate(value: string | null | undefined): string {
     return missingValue
   }
 
+  const yearNumber = Number(year)
+  const monthNumber = Number(month)
+  const dayNumber = Number(day)
+  const leapYear = yearNumber % 4 === 0 && (yearNumber % 100 !== 0 || yearNumber % 400 === 0)
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  if (yearNumber < 1 || monthNumber < 1 || monthNumber > 12
+    || dayNumber < 1 || dayNumber > (daysInMonth[monthNumber - 1] ?? 0)) {
+    return missingValue
+  }
+
   return `${day}.${month}.${year}`
 }
 

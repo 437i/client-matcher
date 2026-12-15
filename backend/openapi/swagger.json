@@ -206,7 +206,19 @@
                         "description": "RFC 3339, например 2026-11-11T21:00:00Z",
                         "type": "string"
                     },
+                    "crm_birthday": {
+                        "description": "YYYY-MM-DD или null",
+                        "format": "date",
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
                     "crm_id": {
+                        "type": "string"
+                    },
+                    "crm_title": {
+                        "description": "Только title карточки Bitrix, без UF и без fallback, в отличие от CSV crm_full_name.",
                         "type": "string"
                     },
                     "id": {
@@ -217,6 +229,10 @@
                         "type": "string"
                     }
                 },
+                "required": [
+                    "crm_birthday",
+                    "crm_title"
+                ],
                 "type": "object"
             },
             "handlers.ManualSearchByIDRequest": {
@@ -709,6 +725,26 @@
                             }
                         },
                         "description": "Internal Server Error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_source_client_data или crm_source_invalid_response"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "crm_source_unavailable"
                     },
                     "504": {
                         "content": {

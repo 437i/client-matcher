@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/437i/client-matcher/backend/internal/application/services"
 )
+
+const linkListTimeout = 15 * time.Second
 
 type LinkHandler struct {
 	linkService *services.ClientLinkService
@@ -69,13 +72,13 @@ func (h *LinkHandler) CreateLink(c *gin.Context) {
 		return
 	}
 	confirmed := req.Confirmed != nil && *req.Confirmed
-	result, err := h.linkService.CreateLink(c.Request.Context(), req.CRMID, siteID, req.AssessmentToken, confirmed, req.Reason)
+	details, err := h.linkService.CreateLinkDetails(c.Request.Context(), req.CRMID, siteID, req.AssessmentToken, confirmed, req.Reason)
 	if err != nil {
 		respondError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusCreated, newLinkResponse(result))
+	c.JSON(http.StatusCreated, newLinkResponse(details.Link, details.CRM))
 }
 
 // GetList возвращает все сохранённые связи: GET /api/v1/links
@@ -87,10 +90,16 @@ func (h *LinkHandler) CreateLink(c *gin.Context) {
 //	@Success		200	{array}	handlers.LinkResponse
 //	@Failure		499	{object}	handlers.ErrorResponse	"Запрос отменён клиентом (нестандартный код 499)"
 //	@Failure		500	{object}	handlers.ErrorResponse
+//	@Failure		502	{object}	handlers.ErrorResponse	"invalid_source_client_data или crm_source_invalid_response"
+//	@Failure		503	{object}	handlers.ErrorResponse	"crm_source_unavailable"
 //	@Failure		504	{object}	handlers.ErrorResponse	"Превышено время ожидания"
 //	@Router			/api/v1/links [get]
 func (h *LinkHandler) GetList(c *gin.Context) {
-	result, err := h.linkService.GetList(c.Request.Context())
+	ctx, cancel := context.WithTimeout(c.Request.Context(), linkListTimeout)
+	defer cancel()
+
+	c.Header("Cache-Control", "no-store")
+	result, err := h.linkService.ListLinkDetails(ctx)
 	if err != nil {
 		respondError(c, err)
 		return

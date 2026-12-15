@@ -373,6 +373,24 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.ErrorResponse"];
                     };
                 };
+                /** @description invalid_source_client_data или crm_source_invalid_response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description crm_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
                 /** @description Превышено время ожидания */
                 504: {
                     headers: {
@@ -929,7 +947,14 @@ export interface components {
         "handlers.LinkResponse": {
             /** @description RFC 3339, например 2026-11-11T21:00:00Z */
             created_at?: string;
+            /**
+             * Format: date
+             * @description YYYY-MM-DD или null
+             */
+            crm_birthday: string | null;
             crm_id?: string;
+            /** @description Только title карточки Bitrix, без UF и без fallback, в отличие от CSV crm_full_name. */
+            crm_title: string;
             /** @description UUID связи */
             id?: string;
             site_id?: string;

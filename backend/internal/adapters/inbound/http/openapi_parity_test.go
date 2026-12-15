@@ -78,6 +78,7 @@ type stubCRM struct {
 	searchErr error
 	getErr    error
 	found     client.CRMClient
+	getCalls  int
 }
 
 func (s *stubCRM) Search(context.Context, string, int) ([]client.CRMClient, error) {
@@ -88,6 +89,7 @@ func (s *stubCRM) Search(context.Context, string, int) ([]client.CRMClient, erro
 }
 
 func (s *stubCRM) GetByID(context.Context, string) (client.CRMClient, error) {
+	s.getCalls++
 	if s.getErr != nil {
 		return client.CRMClient{}, s.getErr
 	}
@@ -386,6 +388,24 @@ func parityScenarios() []parityScenario {
 			method: http.MethodGet, path: "/api/v1/links", want: 504,
 			setup: func(_ *stubCRM, _ *stubSite, links *stubLink) {
 				links.listErr = context.DeadlineExceeded
+			},
+		},
+		{
+			name: "список связей: некорректные данные CRM", specKey: "GET /api/v1/links",
+			method: http.MethodGet, path: "/api/v1/links", want: http.StatusBadGateway,
+			wantCode: "invalid_source_client_data",
+			setup: func(crm *stubCRM, _ *stubSite, links *stubLink) {
+				links.links = []link.ClientLink{{CRMID: validCRM.ID, SiteID: validSite.ID}}
+				crm.getErr = client.ErrInvalidSourceData
+			},
+		},
+		{
+			name: "список связей: CRM недоступна", specKey: "GET /api/v1/links",
+			method: http.MethodGet, path: "/api/v1/links", want: http.StatusServiceUnavailable,
+			wantCode: "crm_source_unavailable",
+			setup: func(crm *stubCRM, _ *stubSite, links *stubLink) {
+				links.links = []link.ClientLink{{CRMID: validCRM.ID, SiteID: validSite.ID}}
+				crm.getErr = ports.ErrCRMSourceUnavailable
 			},
 		},
 		{
@@ -808,7 +828,7 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &links); err != nil || len(links) != 1 {
 		t.Fatalf("expected one saved link, got %s (%v)", rec.Body, err)
 	}
-	assertJSONKeys(t, links[0], []string{"id", "crm_id", "site_id", "created_at"})
+	assertJSONKeys(t, links[0], []string{"id", "crm_id", "site_id", "created_at", "crm_title", "crm_birthday"})
 }
 
 func TestSuccessfulResponsesMatchOpenAPISchemas(t *testing.T) {
@@ -863,7 +883,7 @@ func TestSuccessfulResponsesMatchOpenAPISchemas(t *testing.T) {
 			t.Fatalf("HTTP %d, want %d: %s", rec.Code, http.StatusCreated, rec.Body)
 		}
 		assertJSONMatchesSchema(t, responseSchema(t, doc, linksPath, http.MethodPost, http.StatusCreated, "application/json"), rec.Body.Bytes())
-		assertJSONKeys(t, rec.Body.Bytes(), []string{"id", "crm_id", "site_id", "created_at"})
+		assertJSONKeys(t, rec.Body.Bytes(), []string{"id", "crm_id", "site_id", "created_at", "crm_title", "crm_birthday"})
 	})
 }
 

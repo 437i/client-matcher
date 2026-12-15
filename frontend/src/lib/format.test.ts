@@ -3,10 +3,19 @@ import { describe, expect, it } from 'vitest'
 import { fieldText, formatCalendarDate, formatLinkDateTime, missingValue } from './format'
 
 describe('formatCalendarDate', () => {
-  it('преобразует календарную дату в привычный формат', () => {
-    expect(formatCalendarDate('1982-04-15')).toBe('15.04.1982')
-    expect(formatCalendarDate('1990-01-02')).toBe('02.01.1990')
-  })
+	 it.each([
+	    ['2024-02-29', '29.02.2024'],
+	    ['2000-02-29', '29.02.2000'],
+	  ])('форматирует валидную дату %s', (value, expected) => {
+	    expect(formatCalendarDate(value)).toBe(expected)
+	  })
+
+	 it.each([
+	    '1900-02-29', '2024-04-31', '2024-13-01', '2024-00-10', '2024-01-00', '0000-01-01',
+	    null, undefined, '', 'не дата', '1982-4-5',
+	 ])('возвращает тире для отсутствующей или некорректной даты %s', (value) => {
+	    expect(formatCalendarDate(value)).toBe('—')
+	 })
 
   it('не смещает дату в часовом поясе, отличном от UTC', () => {
     const original = process.env['TZ']

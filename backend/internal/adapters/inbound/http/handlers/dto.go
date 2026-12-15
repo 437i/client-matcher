@@ -97,10 +97,12 @@ type SiteCandidateSearchResponse struct {
 }
 
 type LinkResponse struct {
-	ID        uuid.UUID `json:"id"` // UUID связи
-	CRMID     string    `json:"crm_id"`
-	SiteID    string    `json:"site_id"`
-	CreatedAt time.Time `json:"created_at"` // RFC 3339, например 2026-11-11T21:00:00Z
+	ID          uuid.UUID `json:"id"` // UUID связи
+	CRMID       string    `json:"crm_id"`
+	SiteID      string    `json:"site_id"`
+	CreatedAt   time.Time `json:"created_at"`                                                            // RFC 3339, например 2026-11-11T21:00:00Z
+	CRMTitle    string    `json:"crm_title" binding:"required"`                                          // Только title карточки Bitrix, без UF и без fallback, в отличие от CSV crm_full_name.
+	CRMBirthday *string   `json:"crm_birthday" binding:"required" format:"date" extensions:"x-nullable"` // YYYY-MM-DD или null
 }
 
 func newCRMClientResponse(c client.CRMClient) (CRMClientResponse, error) {
@@ -147,8 +149,30 @@ func newSiteCandidateSearchResponse(result *services.SiteCandidateSearchResult) 
 	}, nil
 }
 
-func newLinkResponse(l link.ClientLink) LinkResponse {
-	return LinkResponse{ID: l.ID, CRMID: l.CRMID, SiteID: strconv.FormatInt(l.SiteID, 10), CreatedAt: l.CreatedAt}
+func newLinkResponse(l link.ClientLink, crm *client.CRMClient) LinkResponse {
+	crmTitle := ""
+	if crm != nil {
+		crmTitle = crm.SourceFullName
+	}
+	return LinkResponse{
+		ID:          l.ID,
+		CRMID:       l.CRMID,
+		SiteID:      strconv.FormatInt(l.SiteID, 10),
+		CreatedAt:   l.CreatedAt,
+		CRMTitle:    crmTitle,
+		CRMBirthday: crmBirthdayString(crm),
+	}
+}
+
+func crmBirthdayString(crm *client.CRMClient) *string {
+	if crm == nil || crm.Birthday == nil {
+		return nil
+	}
+	if !crm.Birthday.IsValid() {
+		return nil
+	}
+	s := crm.Birthday.String()
+	return &s
 }
 
 // make(..., 0, n): пустой список должен сериализоваться как [], а не null.
@@ -164,10 +188,10 @@ func newCRMClientResponses(list []client.CRMClient) ([]CRMClientResponse, error)
 	return out, nil
 }
 
-func newLinkResponses(list []link.ClientLink) []LinkResponse {
+func newLinkResponses(list []services.LinkDetails) []LinkResponse {
 	out := make([]LinkResponse, 0, len(list))
-	for _, l := range list {
-		out = append(out, newLinkResponse(l))
+	for _, details := range list {
+		out = append(out, newLinkResponse(details.Link, details.CRM))
 	}
 	return out
 }

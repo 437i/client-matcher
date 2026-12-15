@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ApiError, messageForError } from './errors'
+import { ApiError, messageForError, messageForLinksError } from './errors'
 
 const forbiddenWords = [
   'endpoint',
@@ -114,5 +114,18 @@ describe('messageForError', () => {
     expect(messageForError(new ApiError('invalid_query', 400))).toContain(
       'Введите имя или фамилию ребёнка',
     )
+  })
+})
+
+describe('messageForLinksError', () => {
+  it.each([
+    ['crm_source_unavailable', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
+    ['crm_source_invalid_response', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
+    ['invalid_source_client_data', 'В основной базе или на сайте некорректные данные ребёнка. Сообщите об этом администратору.', false],
+    ['timeout', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
+    ['request_canceled', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
+    ['internal_error', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
+  ] as const)('разбирает ошибку списка %s', (code, message, retry) => {
+    expect(messageForLinksError(new ApiError(code, 500))).toEqual({ message, retry })
   })
 })
