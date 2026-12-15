@@ -94,7 +94,7 @@ describe('ручной поиск CRM', () => {
   const input = () => screen.getByRole('searchbox', { name: queryLabel })
   const searchButton = () => screen.getByRole('button', { name: 'искать' })
   const clearButton = () => screen.getByRole('button', { name: 'Очистить поиск' })
-  const candidates = () => within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+  const candidates = () => within(screen.getByRole('region', { name: 'Кандидаты из Bitrix' }))
   const manualCalls = (calls: FetchCall[]) => calls.filter(({ pathname }) => pathname === manualSearchPath)
   const manualRoute = (handler: Route['handler']): Route => ({ method: 'POST', path: manualSearchPath, handler })
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
@@ -316,7 +316,7 @@ describe('ручной поиск CRM', () => {
   })
 
   it.each([
-    [404, 'crm_client_not_found', 'Карточка с таким номером не найдена в основной базе. Проверьте номер или ссылку.'],
+    [404, 'crm_client_not_found', 'Карточка с таким номером не найдена в Bitrix. Проверьте номер или ссылку.'],
     [404, 'internal_error', 'Не удалось выполнить поиск. Попробуйте ещё раз.'],
     [502, 'crm_search_failed', 'Не удалось получить кандидатов. Попробуйте ещё раз.'],
     [503, 'crm_source_unavailable', 'Не удалось получить кандидатов. Попробуйте ещё раз.'],
@@ -592,10 +592,10 @@ describe('автоматическая проверка пары', () => {
     const list = review().getByRole('list', { name: 'Почему эту пару нельзя сохранить' })
     expect(list.parentElement).toHaveClass('border-destructive')
     expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'Карточки ребёнка больше нет в основной базе. Выберите другого ребёнка.',
+      'Карточки ребёнка больше нет в Bitrix. Выберите другого ребёнка.',
       'Запись на сайте не найдена. Проверьте номер записи.',
       'Карточка этого ребёнка уже связана с другой записью на сайте. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
-      'Эта запись на сайте уже связана с другим ребёнком из основной базы. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
+      'Эта запись на сайте уже связана с другим ребёнком из Bitrix. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
       'Проверьте выбранные записи или сообщите администратору.',
     ])
     expect(screen.getByText(crmClientA.full_name)).toBeVisible()
@@ -731,11 +731,11 @@ async function expectStartAfterSave() {
   const message = await screen.findByText(/Готово\. Связь сохранена/)
   expect(message).toHaveAttribute('role', 'status')
   expect(message).toHaveClass('bg-success-surface', 'text-success')
-  expect(message).toHaveTextContent('карточка ребёнка № 1352 в основной базе и запись на сайте № 3586')
+  expect(message).toHaveTextContent('карточка ребёнка № 1352 в Bitrix и запись на сайте № 3586')
   expect(siteInput()).toHaveValue('')
   expect(siteInput()).toHaveFocus()
   expect(screen.queryByRole('heading', { name: 'База сайта' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Bitrix (CRM)' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: reviewName })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Найденные дети' })).not.toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
@@ -870,7 +870,7 @@ describe('явное сохранение пары', () => {
   it('объясняет блокировку и не отправляет POST', async () => {
     const { user, calls } = await setupSave([assessmentRoute(() => blockedAssessment())], 'Связь сохранить нельзя')
     expect(saveButton()).toBeDisabled()
-    expect(review().getByText(/уже связана с другим ребёнком из основной базы/)).toBeVisible()
+    expect(review().getByText(/уже связана с другим ребёнком из Bitrix/)).toBeVisible()
     await user.click(saveButton())
     expect(saveBodies(calls)).toEqual([])
   })
@@ -1156,7 +1156,7 @@ describe('поздний ответ сохранения', () => {
         expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
       } else {
         const alert = (await screen.findByText(previousFailure)).closest('[role="alert"]') as HTMLElement
-        expect(alert).toHaveTextContent('Карточка ребёнка № 1352 в основной базе и запись на сайте № 3586')
+        expect(alert).toHaveTextContent('Карточка ребёнка № 1352 в Bitrix и запись на сайте № 3586')
         await user.click(within(alert).getByRole('button', { name: 'Скрыть сообщение' }))
         expect(screen.queryByText(previousFailure)).not.toBeInTheDocument()
         expect(siteInput()).toHaveFocus()

@@ -27,10 +27,10 @@ describe('доступность рабочего экрана', () => {
     const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
     expect(region).toHaveAttribute('tabindex', '0')
     const table = within(region).getByRole('table', {
-      name: 'Сохранённые связи между детьми основной базы и записями сайта',
+      name: 'Сохранённые связи между детьми из Bitrix и записями сайта',
     })
     expect(table.querySelector('caption')).toHaveTextContent(
-      'Сохранённые связи между детьми основной базы и записями сайта',
+      'Сохранённые связи между детьми из Bitrix и записями сайта',
     )
     for (const header of within(table).getAllByRole('columnheader')) {
       expect(header).toHaveAttribute('scope', 'col')
@@ -73,7 +73,7 @@ describe('доступность рабочего экрана', () => {
     await expectNoSeriousViolations(container)
 
     await user.type(query, '1352{Enter}')
-    const region = within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+    const region = within(screen.getByRole('region', { name: 'Кандидаты из Bitrix' }))
     const count = await region.findByText('Найдено кандидатов: 1')
     expect(count.closest('[role="status"]')).toBeVisible()
     expect(screen.getAllByText('Найдено кандидатов: 1')).toHaveLength(1)

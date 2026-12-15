@@ -14,7 +14,7 @@ describe('SITE-first с клавиатуры', () => {
     const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
     expect(region).toHaveAttribute('tabindex', '0')
     expect(within(region).getByRole('table', {
-      name: 'Сохранённые связи между детьми основной базы и записями сайта',
+      name: 'Сохранённые связи между детьми из Bitrix и записями сайта',
     })).toBeVisible()
     await user.tab()
     expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()

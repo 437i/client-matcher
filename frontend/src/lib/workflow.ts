@@ -482,7 +482,7 @@ export function savedPairMessage(state: WorkflowState): string | undefined {
   if (!pair) {
     return undefined
   }
-  return `Готово. Связь сохранена: карточка ребёнка № ${pair.crmId} в основной базе и запись на сайте № ${pair.siteId}.`
+  return `Готово. Связь сохранена: карточка ребёнка № ${pair.crmId} в Bitrix и запись на сайте № ${pair.siteId}.`
 }
 
 export function staleNotice(state: WorkflowState): string | undefined {

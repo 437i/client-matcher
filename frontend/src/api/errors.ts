@@ -43,7 +43,7 @@ const messagesByCode: Record<string, string> = {
   invalid_confirmation: 'Не удалось сохранить связь с указанным подтверждением.',
   invalid_id: 'Введите номер записи цифрами.',
   crm_client_not_found:
-    'Ребёнок с таким номером не найден в основной базе. Повторите поиск и выберите карточку заново.',
+    'Ребёнок с таким номером не найден в Bitrix. Повторите поиск и выберите карточку заново.',
   site_client_not_found:
     'Запись с таким номером не найдена. Проверьте номер и попробуйте ещё раз.',
   site_source_unavailable:
@@ -54,9 +54,9 @@ const messagesByCode: Record<string, string> = {
   crm_already_linked:
     'Карточка этого ребёнка уже связана с другой записью на сайте. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
   site_already_linked:
-    'Эта запись на сайте уже связана с другим ребёнком из основной базы. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
+    'Эта запись на сайте уже связана с другим ребёнком из Bitrix. Посмотрите список сохранённых связей — нужная связь, возможно, уже есть.',
   invalid_source_client_data:
-    'В основной базе или на сайте некорректные данные ребёнка. Сообщите об этом администратору.',
+    'В Bitrix или на сайте некорректные данные ребёнка. Сообщите об этом администратору.',
   internal_error:
     'Что-то пошло не так. Попробуйте чуть позже или сообщите администратору.',
   request_canceled: 'Действие было прервано. Попробуйте ещё раз.',
@@ -103,7 +103,7 @@ export function messageForLinksError(error: unknown): { message: string; retry: 
     switch (error.code) {
       case 'crm_source_unavailable':
       case 'crm_source_invalid_response':
-        return { message: 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', retry: true }
+        return { message: 'Не удалось получить сведения из Bitrix. Попробуйте повторить загрузку.', retry: true }
       case 'invalid_source_client_data':
         return { message: messagesByCode.invalid_source_client_data ?? unknownMessage, retry: false }
     }

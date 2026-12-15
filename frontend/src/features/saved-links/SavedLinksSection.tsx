@@ -77,13 +77,13 @@ export function SavedLinksSection({ links, isLoading, errorMessage, canRetry = t
               }}
             >
               <TableCaption className="sr-only">
-                Сохранённые связи между детьми основной базы и записями сайта
+                Сохранённые связи между детьми из Bitrix и записями сайта
               </TableCaption>
               <TableHeader>
                 <TableRow>
-                  <TableHead scope="col">ФИО в основной базе</TableHead>
-                  <TableHead scope="col">Дата рождения в основной базе</TableHead>
-                  <TableHead scope="col">Номер в основной базе</TableHead>
+                  <TableHead scope="col">ФИО в Bitrix</TableHead>
+                  <TableHead scope="col">Дата рождения в Bitrix</TableHead>
+                  <TableHead scope="col">Номер в Bitrix</TableHead>
                   <TableHead scope="col">Номер записи на сайте</TableHead>
                   <TableHead scope="col">Сохранено</TableHead>
                 </TableRow>
@@ -125,7 +125,7 @@ export function SavedLinksSection({ links, isLoading, errorMessage, canRetry = t
             ) : null}
           </div>
           <p className="text-base text-muted-foreground">
-            В файле будут номера, имена и даты рождения обеих записей — из основной базы и с сайта.
+            В файле будут номера, имена и даты рождения обеих записей — из Bitrix и с сайта.
             Если данных нет, ячейка останется пустой. Если файл не скачался, попробуйте ещё раз.
           </p>
           {errorMessage && canRetry ? (

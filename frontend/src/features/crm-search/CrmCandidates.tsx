@@ -43,7 +43,7 @@ export function CrmCandidates({
         ? 'Проверены не все карточки. Если нужной карточки нет в списке, уточните фамилию или имя либо найдите её по номеру или ссылке.'
         : 'Проверены не все карточки. В просмотренной части совпадений нет. Уточните фамилию или имя либо найдите карточку по номеру или ссылке.')
       : (result?.candidates?.length
-        ? 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
+        ? 'Проверены не все карточки Bitrix. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
         : 'Проверка остановлена: в просмотренной части совпадений нет. Найдите карточку вручную по номеру или ссылке.')
   }
   const partialNotice = partialMessage && (
@@ -78,7 +78,7 @@ export function CrmCandidates({
   return (
     <section aria-labelledby={showHeading ? headingId : undefined} className="min-w-0">
       {showHeading && (
-        <h2 id={headingId} className="mb-2 text-lg font-semibold">Кандидаты из основной базы</h2>
+        <h2 id={headingId} className="mb-2 text-lg font-semibold">Кандидаты из Bitrix</h2>
       )}
       <div role="status" className="flex flex-col gap-2 empty:sr-only">
         {partialNotice}
@@ -204,7 +204,7 @@ function SelectedCrmCard({ selected, onStartChanging }: {
   return (
     <Card className="gap-0 border-primary/40 py-0">
       <CardContent className="flex flex-col gap-3 py-4">
-        <h2 className="text-lg font-semibold">Основная база (CRM)</h2>
+        <h2 className="text-lg font-semibold">Bitrix (CRM)</h2>
         <p ref={nameRef} tabIndex={-1} className="rounded-sm text-lg font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
           {selected.fullName?.trim() || 'Имя не указано'}
         </p>
@@ -227,7 +227,7 @@ function CrmDetails({ birthday, id }: { birthday: string; id: string }) {
         <dd>{birthday}</dd>
       </div>
       <div className="flex flex-wrap gap-x-2">
-        <dt className="text-muted-foreground">Номер в основной базе:</dt>
+        <dt className="text-muted-foreground">Номер в Bitrix:</dt>
         <dd className="min-w-0 wrap-anywhere">{fieldText(id)}</dd>
       </div>
     </dl>

@@ -8,7 +8,7 @@ Apply the [product principles](product-principles.md) to the order of steps, the
 A first-time user should be able to complete the task without reading technical documentation, knowing what an API is, or asking a colleague which button to press. The current interface follows these steps:
 
 1. Enter the record number received after adding the child to the site and load the site record.
-2. Get automatic candidates from the main database. If needed, search manually by full name, Bitrix ID or a link to a Bitrix record.
+2. Get automatic candidates from Bitrix. If needed, search manually by full name, Bitrix ID or a link to a Bitrix record.
 3. Choose the correct child's record using the full name, date of birth and record number.
 4. Review both records together.
 5. Save the relationship and understand that it was saved.
@@ -19,8 +19,8 @@ Do not claim that real users tested the interface unless actual sessions with su
 ## Language and copy
 
 - The entire interface is in clear, natural Russian. Use short sentences and familiar verbs.
-- Write for a colleague, not for a developer. Prefer “Основная база”, “База сайта”, “Номер записи на сайте”, “Проверка выбранной пары”, “Сохранить связь”.
-- If the acronym CRM is useful, introduce it as “Основная база (CRM)”; do not use unexplained technical abbreviations.
+- Write for a colleague, not for a developer. Prefer “Bitrix”, “База сайта”, “Номер записи на сайте”, “Проверка выбранной пары”, “Сохранить связь”.
+- If the acronym CRM is useful, introduce it as “Bitrix (CRM)”; do not use unexplained technical abbreviations.
 - Avoid technical words in user-facing copy: endpoint, API, JSON, HTTP, запрос, payload, сервер, mutation, cache, UUID, status code, backend, frontend.
 - Explain the site ID beside the field, e.g. “Вы получили номер при добавлении ребёнка на сайт. Кандидаты появятся автоматически.” Do not assume the user knows what an ID means.
 - Labels must remain visible above inputs. Placeholder text is an example, never the only label.
@@ -44,7 +44,7 @@ Do not claim that real users tested the interface unless actual sessions with su
 - Search results must be easy to distinguish. Show full name prominently, then date of birth. Keep the record ID visible but secondary. Never select a candidate automatically.
 - Make the selected CRM record unmistakable and provide a simple “Изменить выбор” action.
 - In the current interface, a click or Enter starts site lookup. When proposing lookup changes, evaluate the need for that action against the product principles. Show the returned record before saving.
-- Before saving, show a compact review with both records and both IDs. Use clear labels (“Основная база” and “База сайта”) so the user can see exactly which records will be linked.
+- Before saving, show a compact review with both records and both IDs. Use clear labels (“Bitrix” and “База сайта”) so the user can see exactly which records will be linked.
 - Never create a relationship automatically, based only on a search result, or on a frontend-side guess. The user explicitly saves; the backend remains the authority for validation.
 - Prevent duplicate submissions while saving. Show progress text such as “Сохраняем связь…” and disable the save action until the request completes.
 - Do not clear inputs or selections when a request fails. Preserve the user's work so they can correct a value and retry.

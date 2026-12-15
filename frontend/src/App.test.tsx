@@ -84,8 +84,8 @@ describe('SITE-first', () => {
     await lookupSiteRecord(user)
 
     const list = await screen.findByRole('region', { name: 'Найденные дети' })
-    expect(screen.getByRole('heading', { name: 'Кандидаты из основной базы' })).toBeVisible()
-    expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Кандидаты из Bitrix' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Bitrix (CRM)' })).not.toBeInTheDocument()
     const candidates = within(list).getAllByRole('listitem')
     const first = within(candidates[0]!)
     const second = within(candidates[1]!)
@@ -98,7 +98,7 @@ describe('SITE-first', () => {
     expect(bitrixLink).toHaveAttribute('rel', 'noopener noreferrer')
 
     await user.click(second.getByRole('button', { name: 'выбрать: Иванов Иван Бек кызы, 15.04.1982, № 1352' }))
-    expect(screen.getByRole('heading', { name: 'Основная база (CRM)' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Bitrix (CRM)' })).toBeVisible()
     expect(screen.getByText('1352')).toBeVisible()
     expect(screen.queryByText('1359')).not.toBeInTheDocument()
     expect(list).not.toBeInTheDocument()
@@ -138,12 +138,12 @@ describe('SITE-first', () => {
     renderApp()
     await lookupSiteRecord(user)
     await user.click(await screen.findByRole('button', { name: /выбрать: Иванов/ }))
-    expect(screen.getByRole('heading', { name: 'Основная база (CRM)' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Bitrix (CRM)' })).toBeVisible()
 
     await lookupSiteRecord(user, '3587')
     expect(await screen.findByText('Подходящие карточки не найдены.')).toBeVisible()
     expect(screen.getByText('Маша Иванова')).toBeVisible()
-    expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Bitrix (CRM)' })).not.toBeInTheDocument()
   })
 
   it('показывает обе метки даты в строках автоматической выдачи', async () => {
@@ -155,7 +155,7 @@ describe('SITE-first', () => {
     const [matching, different] = list.getAllByRole('listitem')
     expect(matching).toHaveTextContent(birthdayMatches)
     expect(different).toHaveTextContent(birthdayDiffers)
-    expect(screen.queryByRole('heading', { name: 'Основная база (CRM)' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Bitrix (CRM)' })).not.toBeInTheDocument()
     expect(calls.some(({ method }) => method === 'POST')).toBe(false)
   })
 
@@ -206,14 +206,14 @@ describe('SITE-first', () => {
     renderApp()
     await lookupSiteRecord(user)
 
-    const results = within(await screen.findByRole('region', { name: 'Кандидаты из основной базы' }))
+    const results = within(await screen.findByRole('region', { name: 'Кандидаты из Bitrix' }))
     const status = within(results.getByRole('status'))
     expect(status.getByText('Найдено кандидатов: 50')).toBeVisible()
     expect(status.getByText('Показаны первые 50 совпадений. Если нужного ребёнка нет, найдите его вручную по номеру карточки или ссылке ниже.')).toBeVisible()
     expect(results.getByText(birthdayDiffers)).toBeVisible()
 
     await selectFirstCandidate(user)
-    expect(screen.getByRole('heading', { name: 'Основная база (CRM)' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Bitrix (CRM)' })).toBeVisible()
     expect(screen.queryByText(truncatedResultsMessage)).not.toBeInTheDocument()
   })
 
@@ -237,7 +237,7 @@ describe('SITE-first', () => {
     await user.type(await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' }), 'Иванов{Enter}')
 
     expect(await screen.findByText('Найдено кандидатов: 50')).toBeVisible()
-    const results = within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+    const results = within(screen.getByRole('region', { name: 'Кандидаты из Bitrix' }))
     expect(within(results.getByRole('status')).getByText('Показаны первые 50 совпадений. Если нужного ребёнка нет, уточните фамилию или имя.')).toBeVisible()
   })
 
@@ -257,8 +257,8 @@ describe('SITE-first', () => {
       candidates: fullCandidateList, search_status: 'partial', search_reason: 'page_budget_exceeded',
     }) }]))
     const user = userEvent.setup()
-    const warning = 'Проверены не все карточки Основной базы. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
-    const selectedCard = () => screen.queryByRole('heading', { name: 'Основная база (CRM)' })
+    const warning = 'Проверены не все карточки Bitrix. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
+    const selectedCard = () => screen.queryByRole('heading', { name: 'Bitrix (CRM)' })
     renderApp()
     await lookupSiteRecord(user)
 
@@ -488,9 +488,9 @@ describe('сохранённые связи и выгрузка', () => {
     renderApp()
 
     const table = await screen.findByRole('table')
-    expect(within(table).getByRole('columnheader', { name: 'ФИО в основной базе' })).toBeInTheDocument()
-    expect(within(table).getByRole('columnheader', { name: 'Дата рождения в основной базе' })).toBeInTheDocument()
-    expect(within(table).getByRole('columnheader', { name: 'Номер в основной базе' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'ФИО в Bitrix' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Дата рождения в Bitrix' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Номер в Bitrix' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Номер записи на сайте' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Сохранено' })).toBeInTheDocument()
     expect(within(table).getByText('1352')).toBeInTheDocument()
@@ -629,9 +629,9 @@ describe('сохранённые связи и выгрузка', () => {
   })
 
   it.each([
-    ['crm_source_unavailable', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
-    ['crm_source_invalid_response', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
-    ['invalid_source_client_data', 'В основной базе или на сайте некорректные данные ребёнка. Сообщите об этом администратору.', false],
+    ['crm_source_unavailable', 'Не удалось получить сведения из Bitrix. Попробуйте повторить загрузку.', true],
+    ['crm_source_invalid_response', 'Не удалось получить сведения из Bitrix. Попробуйте повторить загрузку.', true],
+    ['invalid_source_client_data', 'В Bitrix или на сайте некорректные данные ребёнка. Сообщите об этом администратору.', false],
     ['timeout', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
     ['request_canceled', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
     ['internal_error', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
@@ -696,7 +696,7 @@ describe('сохранённые связи и выгрузка', () => {
 })
 
 describe('частичный ручной поиск', () => {
-  const automaticWarning = /^Проверены не все карточки Основной базы./
+  const automaticWarning = /^Проверены не все карточки Bitrix./
   const manualWarning = 'Проверены не все карточки. Если нужной карточки нет в списке, уточните фамилию или имя либо найдите её по номеру или ссылке.'
   const emptyWarning = 'Проверены не все карточки. В просмотренной части совпадений нет. Уточните фамилию или имя либо найдите карточку по номеру или ссылке.'
 
@@ -757,7 +757,7 @@ describe('частичный ручной поиск', () => {
     expect(input).toHaveValue('Иванов')
     expect(screen.queryByText('Подходящие карточки не найдены.')).not.toBeInTheDocument()
     expect(screen.queryByText('Найдено кандидатов: 0')).not.toBeInTheDocument()
-    const results = within(screen.getByRole('region', { name: 'Кандидаты из основной базы' }))
+    const results = within(screen.getByRole('region', { name: 'Кандидаты из Bitrix' }))
     expect(results.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^выбрать:/ })).not.toBeInTheDocument()
   })

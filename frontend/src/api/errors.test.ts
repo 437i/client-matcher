@@ -19,13 +19,13 @@ const forbiddenWords = [
 ]
 
 describe('messageForError', () => {
-  it('различает конфликт по клиенту основной базы и конфликт по записи сайта', () => {
+  it('различает конфликт по клиенту Bitrix и конфликт по записи сайта', () => {
     const crmConflict = messageForError(new ApiError('crm_already_linked', 409))
     const siteConflict = messageForError(new ApiError('site_already_linked', 409))
 
     expect(crmConflict).not.toBe(siteConflict)
     expect(crmConflict).toContain('Карточка этого ребёнка уже связана с другой записью на сайте')
-    expect(siteConflict).toContain('Эта запись на сайте уже связана с другим ребёнком из основной базы')
+    expect(siteConflict).toContain('Эта запись на сайте уже связана с другим ребёнком из Bitrix')
   })
 
   it('не утверждает, что текущая пара уже сохранена', () => {
@@ -103,7 +103,7 @@ describe('messageForError', () => {
     expect(message).toContain('Данные временно недоступны')
   })
 
-  it('предлагает перевыбрать клиента, когда клиента в основной базе нет', () => {
+  it('предлагает перевыбрать клиента, когда клиента в Bitrix нет', () => {
     const message = messageForError(new ApiError('crm_client_not_found', 404))
 
     expect(message).toContain('Повторите поиск и выберите карточку заново')
@@ -119,9 +119,9 @@ describe('messageForError', () => {
 
 describe('messageForLinksError', () => {
   it.each([
-    ['crm_source_unavailable', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
-    ['crm_source_invalid_response', 'Не удалось получить сведения из основной базы. Попробуйте повторить загрузку.', true],
-    ['invalid_source_client_data', 'В основной базе или на сайте некорректные данные ребёнка. Сообщите об этом администратору.', false],
+    ['crm_source_unavailable', 'Не удалось получить сведения из Bitrix. Попробуйте повторить загрузку.', true],
+    ['crm_source_invalid_response', 'Не удалось получить сведения из Bitrix. Попробуйте повторить загрузку.', true],
+    ['invalid_source_client_data', 'В Bitrix или на сайте некорректные данные ребёнка. Сообщите об этом администратору.', false],
     ['timeout', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
     ['request_canceled', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
     ['internal_error', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],

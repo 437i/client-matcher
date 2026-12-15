@@ -386,7 +386,7 @@ describe('повторное сохранение той же пары', () => {
     state = workflowReducer(state, { type: 'link-saved', version: state.version, crmId: '1352', siteId: '3586' })
 
     expect(savedPairMessage(state)).toBe(
-      'Готово. Связь сохранена: карточка ребёнка № 1352 в основной базе и запись на сайте № 3586.',
+      'Готово. Связь сохранена: карточка ребёнка № 1352 в Bitrix и запись на сайте № 3586.',
     )
   })
 

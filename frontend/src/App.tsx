@@ -89,7 +89,7 @@ export default function App() {
       dispatch({
         type: 'manual-search-failed', requestId,
         message: idNotFound
-          ? 'Карточка с таким номером не найдена в основной базе. Проверьте номер или ссылку.'
+          ? 'Карточка с таким номером не найдена в Bitrix. Проверьте номер или ссылку.'
           : candidateError ?? 'Не удалось выполнить поиск. Попробуйте ещё раз.',
       })
     }
@@ -266,7 +266,7 @@ export default function App() {
         {state.previousSaveFailures.map((pair) => (
           <Alert key={pair.crmId + ':' + pair.siteId} variant="destructive" className="gap-2 border-destructive text-base">
             <p className="font-semibold">Не удалось сохранить ранее отправленную пару</p>
-            <p>Карточка ребёнка № {pair.crmId} в основной базе и запись на сайте № {pair.siteId}.</p>
+            <p>Карточка ребёнка № {pair.crmId} в Bitrix и запись на сайте № {pair.siteId}.</p>
             <Button type="button" variant="outline" className="w-fit max-w-full whitespace-normal text-base" onClick={() => {
               dispatch({ type: 'dismiss-previous-save-failure', ...pair })
               siteInputRef.current?.focus()
