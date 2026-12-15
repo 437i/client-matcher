@@ -1,0 +1,20 @@
+# Project-scoped Codex settings for client-matcher-public.
+# Loaded only when this project is trusted in the user-level ~/.codex/config.toml.
+# Provider, auth, notification and telemetry keys stay in user-level config.
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+
+[agents]
+enabled = true
+default_subagent_model = "gpt-6-luna"
+default_subagent_reasoning_effort = "high"
+max_concurrent_threads_per_session = 2
+
+[sandbox_workspace_write]
+network_access = false
+
+[skills.bundled]
+enabled = false

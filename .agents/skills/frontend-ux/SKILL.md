@@ -14,7 +14,7 @@ Use this skill before designing screens, writing interface copy, reviewing user 
 - `rules/frontend.md`
 - `backend/openapi/swagger.yaml` for facts about available data and operations
 
-В режиме «по переданному diff» (subagent frontend-reviewer с запретом чтения) эти материалы приходят в задании автоматически в системном контексте или фрагментами; отдельно открывать файлы и запускать команды нельзя. Если чего-то нет в задании — не ищи, укажи ограничение анализа.
+В режиме «по переданному diff» (subagent frontend-reviewer с запретом чтения) необходимые материалы и фрагменты передаются координатором в задании; отдельно открывать файлы и запускать команды нельзя. Если чего-то нет в задании — не ищи, укажи ограничение анализа.
 
 ## Design method
 
@@ -23,7 +23,7 @@ Use this skill before designing screens, writing interface copy, reviewing user 
 3. Write the user journey in everyday Russian before designing components.
 4. For every screen/state, answer: what does the user see, what should they do next, what happens after the action, and how can they recover from a mistake?
 5. Keep a single obvious primary action. Use progressive disclosure for secondary explanations, not for essential identity or status information.
-6. Show source context. A person selected from “Основная база” and a record loaded from “База сайта” must never look interchangeable.
+6. Show source context. A person selected from “Bitrix (CRM)” and a record loaded from “База сайта” must never look interchangeable.
 7. Add a final review of the pair before the explicit save action. Do not auto-match or auto-save.
 8. Preserve user work during errors and make retry/correction clear.
 9. Design empty, loading, no-result, invalid, conflict, success and network-failure states before declaring the flow complete.

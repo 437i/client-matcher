@@ -1,23 +1,37 @@
 # independent-agent-review Specification
 
 ## Purpose
-Определяет правила делегирования и независимого Claude review, а также требования к точному сбору и проверке истории использования Wellflow с сохранением конфиденциальности ключей.
+Определяет роли и модели AI-команды, правила независимого review и требования к точному сбору и проверке истории использования Wellflow с сохранением конфиденциальности ключей.
 
 ## Requirements
 
-### Requirement: Модели и делегирование
-Основной Codex SHALL использовать gpt-6.1-sol/medium; субагенты SHALL использовать gpt-6-luna/high, максимум 2 без вложенности. Родитель SHALL отвечать за архитектуру, задачи, интеграцию, проверки и результат. Предположения SHALL отличаться от требований.
+### Requirement: Модели и роли AI-команды
+Инфраструктура SHALL использовать роли: координатор DeepSeek V4.1 Flash 1017 (OpenCode), исполнитель GPT-6.2 Sol (Codex CLI, reasoning medium, ручной запуск), reviewer GLM 5.4 (`reviewer`/`frontend-reviewer`, reasoning medium, read-only), архитектор GPT-6.3 Astra (`architect`). Динамический маршрутизатор моделей и автоматический мост OpenCode↔Codex NOT вводятся.
+
+#### Scenario: Роли закреплены
+- **WHEN** выполняется планирование, реализация или независимая проверка
+- **THEN** используется закреплённая роль и модель; владелец передаёт задание Codex вручную
+
+### Requirement: Делегирование исполнителя
+Субагенты исполнителя SHALL использовать `gpt-6-luna` с reasoning high: максимум два одновременно, без вложенного делегирования. Родитель SHALL отвечать за архитектуру, задачи, интеграцию, проверки и результат; предположения SHALL отличаться от требований.
 
 #### Scenario: Полный контракт
 - **WHEN** разрешено делегирование
 - **THEN** субагент получает цель, типы, инварианты, ограничения, граничные значения, scope и критерии результата; родитель проверяет результат
 
-### Requirement: Независимый Claude review
-Claude SHALL выполнять Plan review без записи/shell/MCP и dangerously-skip-permissions; Haiku 5.5 для обычных и Sonnet 5.5 для критичных изменений SHALL использоваться после проверки точного ID. Review SHALL быть обязательным для архитектуры, business logic, API, DB, безопасности, matching и этой инфраструктуры; тривиальные локальные/documentation изменения допускают проверки Codex. Auto Memory SHALL сохраняться без Claude-Mem.
+### Requirement: Независимый review
+Plan Review и Code Review SHALL выполнять независимые read-only reviewers: `reviewer` для backend/API/domain и `frontend-reviewer` для frontend. Они SHALL работать только по переданному самодостаточному материалу, без чтения репозитория, запуска git/команд, загрузки skills, редактирования и вложенного делегирования; число шагов ограничивается.
+
+#### Scenario: Изоляция reviewer
+- **WHEN** запускается независимый review
+- **THEN** reviewer не читает репозиторий, не запускает команды и не загружает skills; отсутствие материала отмечается как ограничение анализа
+
+### Requirement: Обязательность и границы review
+Review SHALL быть обязательным для архитектуры, business logic, API, DB, безопасности, matching и AI-инфраструктуры; тривиальные локальные/documentation изменения допускают проверки координатора и исполнителя. Материал готовится детерминированно, в том числе через `make review-pack`; Sync, Archive, commit и push остаются отдельными действиями по решению владельца.
 
 #### Scenario: Отчёт или недоступность
 - **WHEN** запускается review
-- **THEN** отчёт содержит findings, severity, файл/строку, сценарий, влияние, минимальное исправление, выполненные/пропущенные проверки и ограничения; недоступность CLI/model сообщается без имитации review и остановки остальных задач
+- **THEN** отчёт содержит findings, severity, файл/строку, сценарий, влияние, минимальное исправление, выполненные/пропущенные проверки и ограничения; недоступность reviewer сообщается без имитации review и с открытым gate
 
 ### Requirement: Полная точная история Wellflow
 Collector SHALL использовать Python standard library, GET https://api.wellflow.dev/v1/usage?limit=20 с cursor до null, Decimal для cost_cents, валидацию структуры, timeout, ограниченные retries 429/5xx/timeout и ошибки 401/403/JSON/schema/cursor. Ключ SHALL получаться из WELLFLOW_API_KEY, иначе OPENAI_API_KEY в CODEX_HOME/auth.json или ~/.codex/auth.json и SHALL NOT попадать в вывод, логи или snapshots.

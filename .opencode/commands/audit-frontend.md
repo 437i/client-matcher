@@ -1,11 +1,11 @@
 ---
-description: Адаптер проектного skill frontend-review (ревью по переданному diff)
+description: Адаптер проектного skill frontend-review (ревью по переданному diff; запускается владельцем)
 agent: frontend-reviewer
 ---
 
-Загрузи skill frontend-review и работай в режиме «по переданному diff»; используй также frontend-ux.
+Ревьюер не читает репозиторий и не запускает git: весь материал должен быть в этом задании. Подготовь его через `make review-pack` или вставь вручную готовый `git diff` (включая новые/разрешённые untracked frontend-файлы), нужные фрагменты `AGENTS.md`, `rules/frontend.md`, `rules/non-technical-ux.md`, `frontend/AGENTS.md`, OpenAPI, требований и результатов проверок. Если чего-то нет — не ищи и отметь это как ограничение анализа.
 
-Ревьюер не читает репозиторий и не запускает git: весь материал должен быть в этом задании. Пользователь обязан вставить сюда готовый `git diff` (включая новые/untracked frontend-файлы), нужные фрагменты `AGENTS.md`, `rules/frontend.md`, `rules/non-technical-ux.md`, `frontend/AGENTS.md`, OpenAPI и результаты проверок. Если чего-то нет — не ищи и отметь это как ограничение анализа.
+Команда запускается владельцем (или в отдельной сессии с агентом `frontend-reviewer`): task-доступ координатора к `frontend-reviewer` намеренно закрыт сохранёнными permissions.
 
 Отчёт: findings по severity, выполненные/пропущенные проверки и ограничения.
 

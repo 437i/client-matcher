@@ -1,0 +1,117 @@
+# Project-local Codex command rules (experimental).
+# Loaded only when this project's .codex layer is trusted.
+# Test with: codex execpolicy check --pretty --rules .codex/rules/default.rules -- <command>
+
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "forbidden",
+    justification = "Commit/push выполняет только владелец после отдельного решения.",
+)
+
+prefix_rule(
+    pattern = ["git", "commit"],
+    decision = "forbidden",
+    justification = "Commit выполняет только владелец после отдельного решения.",
+)
+
+prefix_rule(
+    pattern = ["git", "restore"],
+    decision = "forbidden",
+    justification = "Откат файлов без разрешения владельца запрещён.",
+)
+
+prefix_rule(
+    pattern = ["git", "checkout"],
+    decision = "forbidden",
+    justification = "Переключение/перезапись файлов без разрешения владельца запрещены.",
+)
+
+prefix_rule(
+    pattern = ["git", "switch"],
+    decision = "forbidden",
+    justification = "Смена ветки без разрешения владельца запрещена.",
+)
+
+prefix_rule(
+    pattern = ["git", "stash"],
+    decision = "forbidden",
+    justification = "Скрытие изменений без разрешения владельца запрещено.",
+)
+
+prefix_rule(
+    pattern = ["git", "rebase"],
+    decision = "forbidden",
+    justification = "Переписывание истории без разрешения владельца запрещено.",
+)
+
+prefix_rule(
+    pattern = ["git", "merge"],
+    decision = "forbidden",
+    justification = "Слияние веток без разрешения владельца запрещено.",
+)
+
+prefix_rule(
+    pattern = ["git", "cherry-pick"],
+    decision = "forbidden",
+    justification = "Перенос коммитов без разрешения владельца запрещён.",
+)
+
+prefix_rule(
+    pattern = ["git", "branch", ["-D", "-d", "-f", "-m", "-M", "-c"]],
+    decision = "forbidden",
+    justification = "Изменение/удаление веток без разрешения владельца запрещено.",
+)
+
+prefix_rule(
+    pattern = ["git", "remote", ["add", "remove", "rm", "rename", "set-url", "prune"]],
+    decision = "forbidden",
+    justification = "Изменение remotes без разрешения владельца запрещено.",
+)
+
+prefix_rule(
+    pattern = ["git", "reset", ["--hard", "--merge"]],
+    decision = "forbidden",
+    justification = "Destructive Git operations запрещены без отдельного прямого разрешения владельца.",
+)
+
+prefix_rule(
+    pattern = ["git", "clean"],
+    decision = "forbidden",
+    justification = "Очистка рабочего дерева запрещена без отдельного прямого разрешения владельца.",
+)
+
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr"]],
+    decision = "forbidden",
+    justification = "Рекурсивное удаление запрещено без отдельного прямого разрешения владельца.",
+)
+
+prefix_rule(
+    pattern = ["docker", "compose", "down", "-v"],
+    decision = "forbidden",
+    justification = "Удаление Docker volumes запрещено без отдельного прямого разрешения владельца.",
+)
+
+prefix_rule(
+    pattern = ["docker", "compose", "down"],
+    decision = "forbidden",
+    justification = "Остановка/удаление контейнеров без разрешения владельца запрещена.",
+)
+
+prefix_rule(
+    pattern = ["docker", "volume", "rm"],
+    decision = "forbidden",
+    justification = "Удаление Docker volumes запрещено без отдельного прямого разрешения владельца.",
+)
+
+prefix_rule(
+    pattern = ["docker", "volume", "prune"],
+    decision = "forbidden",
+    justification = "Очистка Docker volumes запрещена без отдельного прямого разрешения владельца.",
+)
+
+prefix_rule(
+    pattern = ["docker", "system", "prune"],
+    decision = "forbidden",
+    justification = "Очистка Docker запрещена без отдельного прямого разрешения владельца.",
+)

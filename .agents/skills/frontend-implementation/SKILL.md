@@ -18,47 +18,6 @@ Use this skill for any frontend implementation, UI change, API integration, test
 
 Синтетические CSV проекта допустимы. Соблюдай rules/data-safety.md; не читай .env, credentials и секреты без необходимости.
 
-## Modern Web Guidance
-
-The project uses the official `modern-web-guidance` skill installed at
-`.agents/skills/modern-web-guidance/SKILL.md`.
-
-Follow this skill when implementing or changing frontend HTML, CSS,
-client-side JavaScript or UI behavior, especially for:
-- forms and form validation;
-- search fields, autocomplete and typeahead;
-- focus management and keyboard navigation;
-- accessibility and screen reader behavior;
-- responsive layouts and modern CSS;
-- browser APIs and progressive enhancement;
-- frontend performance.
-
-Follow the official skill's search → retrieve → verify workflow.
-Use its guidance before choosing a browser API, UI pattern or adding
-a dependency. Check browser compatibility and apply recommended
-fallbacks where necessary.
-
-Do not invoke Modern Web Guidance for backend-only work,
-infrastructure, tooling or trivial changes that do not affect
-web platform behavior.
-
-Project-specific requirements take precedence:
-- `rules/frontend.md`;
-- `rules/non-technical-ux.md`;
-- `frontend/AGENTS.md`;
-- `frontend-ux` skill;
-- existing application architecture and dependencies.
-
-Modern Web Guidance supplements these project rules; it does not
-replace them or authorize unrelated architectural changes.
-
-Do not introduce runtime dependencies merely because a guide
-demonstrates a particular browser API.
-
-Preserve the existing React, TypeScript, TanStack Query,
-shadcn/ui and Radix UI architecture unless a concrete reason
-justifies changing it.
-
 ## Architecture recommendation
 
 - React + TypeScript + Vite SPA. Preserve the existing frontend and frontend/AGENTS.md; do not scaffold over the application.
@@ -72,15 +31,15 @@ Check official documentation and compatible stable versions before installing. D
 
 ## Main user flow
 
-1. Search CRM using `GET /api/v1/crm-clients?q=...`.
-2. Display returned candidates and allow one CRM client to be selected.
-3. Enter a known site ID and load it using `GET /api/v1/site-clients/{id}`.
-4. Display selected CRM client and site client side-by-side, including birthday and surname.
-5. Create the link using `POST /api/v1/links` with `{ crm_id, site_id }`.
-6. On success, refresh `GET /api/v1/links` and show confirmation.
-7. Display all stored links and provide CSV download at `/api/v1/links/export.csv`.
+1. Enter the known site ID and load it using `GET /api/v1/site-clients/{id}` (or `/candidates`, which returns the site record, automatic candidates and `search_status`).
+2. Display automatic CRM candidates; if needed, provide manual search by full name, Bitrix ID or card link. Never select a candidate automatically.
+3. Select one CRM card and request pair assessment using `POST /api/v1/link-assessments` with `{ crm_id, site_id }`.
+4. Show both records and the assessment result in plain Russian. If `requires_confirmation`, collect the user's explicit confirmation and reason; if blocked, explain the next safe step.
+5. Save explicitly using `POST /api/v1/links` with `{ crm_id, site_id, assessment_token }` plus confirmation fields when required. Backend validation remains authoritative.
+6. On success, show a persistent confirmation and refresh `GET /api/v1/links`.
+7. Display saved links with CRM details and provide CSV download at `/api/v1/links/export.csv`.
 
-The backend remains the sole authority for surname/date matching. Do not reimplement `NormalizeName`, `ё/е` equivalence or birthday validation in TypeScript. If the backend rejects a pair, present its `ErrorResponse` message.
+The backend remains the sole authority for name/date matching, assessment and link validity. Do not reimplement matching, `NormalizeName`, `ё/е` equivalence or birthday validation in TypeScript. Present backend validation errors in plain Russian.
 
 ## Generated API types
 

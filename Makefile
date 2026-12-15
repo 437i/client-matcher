@@ -8,7 +8,8 @@ FRONTEND_DIR := frontend
 
 .PHONY: help check-docker-cli check-docker doctor \
         run up start down stop restart ps logs backend-logs db-logs config reset-data \
-        backend-test frontend-install frontend-typecheck frontend-lint frontend-test frontend-build frontend-check test verify
+        backend-test backend-check frontend-install frontend-typecheck frontend-lint frontend-test frontend-build frontend-check frontend-verify \
+        spec-check agents-check contract-check review-pack verify-all test verify
 
 help: ## Показать список команд
 	@printf '\nДоступные команды:\n\n'
@@ -117,6 +118,13 @@ backend-test: ## Запустить тесты Go backend (требуется Go
 	@command -v go >/dev/null 2>&1 || { echo 'Ошибка: Go не найден.'; exit 1; }
 	@cd $(BACKEND_DIR) && go test ./...
 
+backend-check: ## Проверить форматирование, тесты, vet и сборку backend
+	@command -v go >/dev/null 2>&1 || { echo 'Ошибка: Go не найден.'; exit 1; }
+	@cd $(BACKEND_DIR) && files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "Требуется gofmt:"; echo "$$files"; exit 1; fi
+	@cd $(BACKEND_DIR) && go test ./...
+	@cd $(BACKEND_DIR) && go vet ./...
+	@cd $(BACKEND_DIR) && go build ./...
+
 frontend-install: ## Установить frontend-зависимости строго по package-lock.json (требуется Node.js и npm)
 	@command -v npm >/dev/null 2>&1 || { echo 'Ошибка: npm не найден. Установите Node.js подходящей версии.'; exit 1; }
 	@cd $(FRONTEND_DIR) && npm ci
@@ -134,6 +142,27 @@ frontend-build: ## Собрать production frontend (требуется npm ci
 	@cd $(FRONTEND_DIR) && npm run build
 
 frontend-check: frontend-install frontend-typecheck frontend-lint frontend-test frontend-build ## Установить зависимости и выполнить все проверки frontend
+
+frontend-verify: ## Выполнить проверки frontend без npm ci (требуется уже установленный node_modules)
+	@cd $(FRONTEND_DIR) && npm run typecheck
+	@cd $(FRONTEND_DIR) && npm run lint
+	@cd $(FRONTEND_DIR) && npm run test
+	@cd $(FRONTEND_DIR) && npm run build
+
+spec-check: ## Проверить все OpenSpec changes и спецификации строго
+	@openspec validate --all --strict
+
+agents-check: ## Запустить синтетические тесты инструментов AI-инфраструктуры
+	@python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+contract-check: ## Проверить воспроизводимость сгенерированных типов OpenAPI
+	@cd $(FRONTEND_DIR) && npm run api:types
+	@cd $(FRONTEND_DIR) && git diff --exit-code -- src/api/schema.d.ts
+
+review-pack: ## Подготовить материалы независимого ревью (требуется чистый или осознанный рабочий diff)
+	@sh ./scripts/review-pack.sh $(REVIEW_ARGS)
+
+verify-all: backend-check frontend-verify contract-check spec-check agents-check ## Полный набор проверок для агентов (без npm ci и Docker)
 
 test: backend-test frontend-check ## Запустить тесты backend и полный набор проверок frontend
 
