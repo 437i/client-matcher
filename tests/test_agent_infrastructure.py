@@ -48,6 +48,26 @@ class AgentInfrastructureTests(unittest.TestCase):
             self.assertNotIn("Загрузи", body)
             self.assertIn("read-only", body.lower())
 
+    def test_scout_agent_is_readonly_and_uses_free_model(self):
+        fm, body = self.frontmatter(".opencode/agents/scout.md")
+        self.assertIn("mode: subagent", fm)
+        self.assertIn("model: opencode/deepseek-v4.1-flash-free", fm)
+        self.assertIn("steps: 10", fm)
+        for line in (
+            "edit: deny",
+            "bash: deny",
+            "task: deny",
+            "skill: deny",
+            "external_directory: deny",
+            "webfetch: deny",
+            "websearch: deny",
+        ):
+            self.assertIn(line, fm)
+        coordinator_fm, _ = self.frontmatter(".opencode/agents/coordinator.md")
+        self.assertIn("scout: allow", coordinator_fm)
+        self.assertIn("Статус: COMPLETE / PARTIAL / BLOCKED", body)
+        self.assertIn("read-only", body)
+
     def test_modern_web_guidance_and_one_off_script_removed(self):
         self.assertFalse((ROOT / ".agents/skills/modern-web-guidance").exists())
         self.assertFalse((ROOT / "skills-lock.json").exists())
