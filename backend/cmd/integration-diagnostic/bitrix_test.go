@@ -443,10 +443,16 @@ func TestBitrixIngressRiskWithoutListGet(t *testing.T) {
 			if !slices.Equal(calls, []string{"/crm.item.fields.json"}) {
 				t.Fatalf("unexpected REST calls: %v", calls)
 			}
-			if g.Checks["fields"] != tc.fields || len(g.Checks) != 11 {
+			if g.Checks["fields"] != tc.fields || len(g.Checks) != 11+len(dateFilterChecks) {
 				t.Fatalf("unexpected checks: %v", g.Checks)
 			}
 			for step, status := range g.Checks {
+				if slices.Contains(dateFilterChecks[:], step) {
+					if status != noControl {
+						t.Errorf("%s = %s, want %s", step, status, noControl)
+					}
+					continue
+				}
 				if step != "fields" && status != tc.optional {
 					t.Errorf("%s = %s, want %s", step, status, tc.optional)
 				}

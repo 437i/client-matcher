@@ -216,7 +216,7 @@ func TestSearchSiteCandidatesUsesOriginalFullNameAfterSITE(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sitePort.id != 73 || crm.query != name || crm.options != (ports.CRMSearchOptions{Limit: 200, Birthday: birth}) {
+			if sitePort.id != 73 || crm.query != name || crm.options != (ports.CRMSearchOptions{Limit: 200, Birthday: birth, Origin: "site_first"}) {
 				t.Fatalf("site ID/query/options = %d/%q/%+v", sitePort.id, crm.query, crm.options)
 			}
 			if len(order) != 2 || order[0] != "site" || order[1] != "crm" {
@@ -368,7 +368,7 @@ func TestSearchSiteCandidatesBirthdayBeforeLimit(t *testing.T) {
 	if len(got.Candidates) != 50 || !slices.Equal(got.Candidates, want) || !slices.Equal(input, original) {
 		t.Fatalf("unexpected visible candidates or mutated CRM results: %v", got.Candidates)
 	}
-	if _, err := s.SearchClients(t.Context(), name); err != nil || crm.options != (ports.CRMSearchOptions{Limit: 50}) {
+	if _, err := s.SearchClients(t.Context(), name); err != nil || crm.options != (ports.CRMSearchOptions{Limit: 50, Origin: "legacy_get"}) {
 		t.Fatalf("manual search limit = %d, err = %v", crm.options.Limit, err)
 	}
 }
@@ -611,7 +611,7 @@ func TestSearchManualClients(t *testing.T) {
 			calls := 0
 			reader := manualSearchReader{search: func(gotCtx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 				calls++
-				if gotCtx != ctx || query != "Иван" || options != (ports.CRMSearchOptions{Limit: 50}) {
+				if gotCtx != ctx || query != "Иван" || options != (ports.CRMSearchOptions{Limit: 50, Origin: "manual_name"}) {
 					t.Fatalf("unexpected CRM call: context=%v query=%q options=%+v", gotCtx, query, options)
 				}
 				if tc.wantErr == context.Canceled {

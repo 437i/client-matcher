@@ -84,3 +84,18 @@ Gate 5.1 пройден на реальном Bitrix24. По фамилии на
 - Найти однозначный признак отсутствия именно карточки, отличимый от отсутствующего процесса и ошибки доступа.
 - Проверить ingress access logs, включая Nginx и другие прокси, на отсутствие URL webhook, персональных данных и значения q. Диагностика production использует проверки состояния и config --services без вывода интерполированного окружения.
 - Для сквозной проверки выделить отдельную чистую OD и применить штатные миграции. CSV и Bitrix24 используют разные пространства CRM ID.
+
+## Измерение поиска
+
+Каждый вызов `Repo.Search` пишет одно INFO-событие `bitrix24: search measurement`. Наблюдательное поле `origin` принимает `site_first`, `manual_name`, `legacy_get`, `diagnostic` и `unknown`. План запросов, бюджеты, ранжирование и контракт возврата сохраняются.
+
+| Поля | Смысл |
+|---|---|
+| `outcome`, `duration_ms`, `window`, `candidates_returned` | Итог `completed`, `partial`, `error` или `skipped`, длительность в миллисекундах, лимит и число возвращённых записей. `partial` означает исчерпание бюджета страниц. |
+| `pages_read`, `http_attempts`, `http_failures` | Декодированные страницы, попытки HTTP по поиску и число попыток с транспортной ошибкой или не-2xx. Вызовы `GetByID` исключены. Ошибки REST в HTTP 200 отражает `error_category`. SDK работает с `MaxAttempts=1`, поля `http_retries` в событии нет. |
+| `selective`, `wide`, `fallback`, `reserve_empty`, `reserve_weak`, `strong_found` | Признаки проходов, отката и резерва, наличие сильного кандидата в итоговом ранжировании. |
+| `reserve_added_visible`, `reserve_added_visible_strong`, `reserve_added_visible_birthday_match` | Новые карточки в первых `min(50, Limit)` позициях сразу после резерва, из них сильные и с совпавшей датой. Последний счётчик равен нулю без корректной контрольной даты. |
+| `reserve_best_score_before`, `reserve_best_score_after` | Лучший score в этом окне до и после резерва. Без резерва оба равны нулю. |
+| `error_category` | `none`, `canceled`, `timeout`, `quota`, `auth`, `not_found`, `server`, `transport`, `invalid_response`, `search_failed`, `condition_budget` или `other`. |
+
+Классификатор измерения отделён от классификатора ошибок адаптера и категорий WARN. Три WARN-события сохраняют свои тексты и поле `category`. Новое событие содержит только перечисления, счётчики и булевы признаки. Протокол сбора описан в [замерах Bitrix24](bitrix24-measurements.md).

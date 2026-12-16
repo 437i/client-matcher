@@ -9,6 +9,7 @@ import (
 type CRMSearchOptions struct {
 	Limit    int
 	Birthday *client.Date
+	Origin   string
 }
 
 // CRMReader сообщает о технической недоступности источника через

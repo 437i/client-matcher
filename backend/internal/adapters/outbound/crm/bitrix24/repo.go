@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
@@ -42,6 +43,29 @@ type Repo struct {
 	policy policy
 }
 
+type searchHTTPStats struct {
+	mu       sync.Mutex
+	attempts int
+	failures int
+}
+
+type searchHTTPStatsKey struct{}
+
+func (s *searchHTTPStats) add(failed bool) {
+	s.mu.Lock()
+	s.attempts++
+	if failed {
+		s.failures++
+	}
+	s.mu.Unlock()
+}
+
+func (s *searchHTTPStats) snapshot() (int, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attempts, s.failures
+}
+
 var _ ports.CRMReader = (*Repo)(nil)
 
 var loopbackTransport = &http.Transport{
@@ -65,7 +89,7 @@ func newWebhookRepo(webhook string, transportClient *http.Client) (*Repo, error)
 	if baseTransport == nil {
 		baseTransport = http.DefaultTransport
 	}
-	httpClient.Transport = paginationIntegrityTransport{base: baseTransport}
+	httpClient.Transport = paginationIntegrityTransport{base: searchStatsTransport{base: baseTransport}}
 	httpClient.Timeout = 3 * time.Second
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return NewWithClient(b24.NewClient(webhook, b24.WithHTTPClient(&httpClient), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))), nil
@@ -74,6 +98,29 @@ func newWebhookRepo(webhook string, transportClient *http.Client) (*Repo, error)
 var errInvalidPagination = errors.New("bitrix24 pagination metadata is invalid")
 
 type paginationIntegrityTransport struct{ base http.RoundTripper }
+
+var errSearchTransport = errors.New("bitrix24 search transport error")
+
+type searchTransportError struct{ cause error }
+
+func (e searchTransportError) Error() string        { return e.cause.Error() }
+func (e searchTransportError) Unwrap() error        { return e.cause }
+func (e searchTransportError) Is(target error) bool { return target == errSearchTransport }
+
+type searchStatsTransport struct{ base http.RoundTripper }
+
+func (t searchStatsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	stats, _ := req.Context().Value(searchHTTPStatsKey{}).(*searchHTTPStats)
+	resp, err := t.base.RoundTrip(req)
+	if stats != nil && isItemListRequest(req.URL) {
+		failed := err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300
+		stats.add(failed)
+		if err != nil {
+			err = searchTransportError{err}
+		}
+	}
+	return resp, err
+}
 
 func (t paginationIntegrityTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !isItemListRequest(req.URL) {

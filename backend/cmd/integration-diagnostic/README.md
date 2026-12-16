@@ -40,7 +40,8 @@ vim -n -i NONE -u NONE -- "$diagnostic_input"
     "or_probe_field": "last_name",
     "adapter_search_query": "пример запроса",
     "pagination_query": "пример фильтра",
-    "expected_birthday": "2000-01-01"
+    "expected_birthday": "2000-01-01",
+    "date_filter_field": "last_name"
   },
   "site": {
     "control_site_id": "123",
@@ -79,6 +80,24 @@ rm -- "$diagnostic_input"
 ```
 
 По умолчанию `--only all`. Файл удаляет администратор после проверки. В stdout выводится один обезличенный JSON-объект. Неизвестные ошибки заменяются фиксированными категориями. HTTP-ответы обрабатываются в памяти. Максимальный размер всего тела ответа, включая JSON-обёртку, составляет 2 MiB для `crm.item.fields` и 1 MiB для `crm.item.list` и `crm.item.get`. При превышении соответствующего лимита возвращается статус `RESPONSE_TOO_LARGE`. Отчёт содержит только разрешённые статусы, формы полей и признаки проверок. Память процесса освобождается обычными средствами Go.
+
+## Проба фильтра даты рождения
+
+Для `--only bitrix` задайте `bitrix.date_filter_field` со значением `title`, `last_name`, `first_name` или `patronymic`, непустой фрагмент в соответствующем ключе `field_fragments` и канонический `expected_birthday` в формате `YYYY-MM-DD`. Пустой или отсутствующий ключ даёт `SKIP_NO_CONTROL`. Некорректная комбинация, неизвестный ключ или файл крупнее 16 KiB дают `INVALID_INPUT`.
+
+Проба требует подтверждения ingress или принятия риска, успешных `fields`, нахождения контрольной карточки по `substring_<field>` на первой странице и подтверждения её даты через `get` и `date_format`. При отсутствии допуска используется `SKIP_INGRESS_LOGGING_NOT_CONFIRMED`. Следующие гейты дают `SKIP_FIELDS_FAILED`, `SKIP_ANCHOR_NOT_CONFIRMED` или `SKIP_CONTROL_BIRTHDAY_NOT_CONFIRMED`. Пропуск не добавляет list-запросов.
+
+| Проверка | Условия и результат |
+|---|---|
+| `date_filter_day_range` | `>=` полуночи ожидаемой даты и `<` полуночи следующей. Ожидается наличие контроля. |
+| `date_filter_other_day` | Дневной диапазон для следующего дня. Ожидается отсутствие контроля. |
+| `date_filter_eq` | `=` с `YYYY-MM-DD`. Результат `OBSERVED_CONTROL_PRESENT` или `OBSERVED_CONTROL_ABSENT`. |
+| `date_filter_invalid` | `=` с синтетическим значением `2000-02-30`. Наблюдение формы ответа. |
+| `date_filter_empty` | `SKIP_EMPTY_DATE_UNSUPPORTED` без HTTP-вызова. Пропуски даты измеряет `dates.missing` в `bitrix-anomalies`. |
+
+Каждая активная проба запрашивает одну первую страницу без повторов. Сейчас отправляется до четырёх дополнительных `crm.item.list` при верхнем пределе в пять. В объекте `filter` условия даты соединяются по AND с вложенной OR-группой якоря. Границы ISO-8601 используют `+03:00` как допущение Europe/Moscow. Документация описывает операторы даты и смещение. Фактические тип `date` или `datetime` и формат ответа учитываются при интерпретации. [Официальная документация crm.item.list](https://apidocs.bitrix24.ru/api-reference/crm/universal/crm-item-list.html)
+
+Первые две пробы дают `PASS`, `FAIL_CONTROL_NOT_FOUND` или `FAIL_CONTROL_PRESENT`. `FAIL_FILTER_FORM` возможен только для `date_filter_day_range` и `date_filter_other_day` при явном отказе формы фильтра. Отказ портала на наблюдательных `date_filter_eq` и `date_filter_invalid` даёт `OBSERVED_FORM_REJECTED` и не влияет на итог проверки. HTTP 401/403/404 и прочие 4xx без признака отказа фильтра, 5xx, таймаут и транспортная ошибка дают `UNKNOWN`. `observations.date_filter` содержит только число строк первой страницы, присутствие контроля и фиксированные признаки формы или причины. Проба измеряет поведение на первой странице якорной выборки. INFO адаптера с `origin=diagnostic` пишется в stderr, stdout содержит один JSON.
 
 ## Диагностика аномалий Bitrix
 

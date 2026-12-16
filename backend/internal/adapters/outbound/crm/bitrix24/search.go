@@ -3,11 +3,16 @@ package bitrix24
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
@@ -45,10 +50,47 @@ func predicates(tokens []client.SearchToken) []predicate {
 	return conditions
 }
 
-func (r *Repo) Search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
+type searchMeasurementKey struct{}
+
+type searchMeasurement struct {
+	pages, added, addedStrong, addedBirthday, before, after               int
+	skipped, selective, wide, fallback, reserveEmpty, reserveWeak, strong bool
+}
+
+func (r *Repo) Search(ctx context.Context, query string, options ports.CRMSearchOptions) (result []client.CRMClient, err error) {
+	started := time.Now()
+	origin := options.Origin
+	switch origin {
+	case "site_first", "manual_name", "legacy_get", "diagnostic":
+	default:
+		origin = "unknown"
+	}
+	stats := &searchHTTPStats{}
 	searchCtx, cancel := context.WithTimeout(ctx, r.policy.searchTimeout)
 	defer cancel()
-	result, err := r.search(searchCtx, query, options)
+	searchCtx = context.WithValue(searchCtx, searchHTTPStatsKey{}, stats)
+	var m searchMeasurement
+	searchCtx = context.WithValue(searchCtx, searchMeasurementKey{}, &m)
+	defer func() {
+		attempts, failures := stats.snapshot()
+		outcome := "completed"
+		if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+			outcome = "partial"
+		} else if err != nil {
+			outcome = "error"
+		}
+		if err == nil && m.skipped {
+			outcome = "skipped"
+		}
+		slog.InfoContext(ctx, "bitrix24: search measurement",
+			"origin", origin, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds(), "window", options.Limit,
+			"pages_read", m.pages, "http_attempts", attempts, "http_failures", failures,
+			"selective", m.selective, "wide", m.wide, "fallback", m.fallback, "reserve_empty", m.reserveEmpty, "reserve_weak", m.reserveWeak,
+			"strong_found", m.strong, "reserve_added_visible", m.added, "reserve_added_visible_strong", m.addedStrong,
+			"reserve_added_visible_birthday_match", m.addedBirthday, "reserve_best_score_before", m.before, "reserve_best_score_after", m.after,
+			"candidates_returned", len(result), "error_category", measurementErrorCategory(err))
+	}()
+	result, err = r.search(searchCtx, query, options, &m)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		if errors.Is(err, ports.ErrCRMSearchIncomplete) {
 			return nil, ctxErr
@@ -67,12 +109,54 @@ func (r *Repo) Search(ctx context.Context, query string, options ports.CRMSearch
 	return result, err
 }
 
-func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
+func measurementErrorCategory(err error) string {
+	if err == nil || errors.Is(err, ports.ErrCRMSearchIncomplete) {
+		return "none"
+	}
+	var api *b24.APIError
+	var network net.Error
+	var request *url.Error
+	var syntax *json.SyntaxError
+	var shape *json.UnmarshalTypeError
+	var status int
+	var code b24.ErrorCode
+	if errors.As(err, &api) {
+		status = api.HTTPStatus
+		code, _ = b24.CodeOf(api)
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout(), status == 408:
+		return "timeout"
+	case status == 402 || status == 429 || slices.Contains([]b24.ErrorCode{"QUERY_LIMIT_EXCEEDED", "OPERATION_TIME_LIMIT", "OVERLOAD_LIMIT", "PAYMENT_REQUIRED"}, code):
+		return "quota"
+	case status == 401 || status == 403 || slices.Contains([]b24.ErrorCode{"INVALID_CREDENTIALS", "NO_AUTH_FOUND", "EXPIRED_TOKEN", "INVALID_TOKEN", "INVALID_GRANT", "ACCESS_DENIED", "INSUFFICIENT_SCOPE", b24.CodeV3AccessDenied}, code):
+		return "auth"
+	case status == 404 || code == "NOT_FOUND" || code == b24.CodeV3EntityNotFound:
+		return "not_found"
+	case status >= 500:
+		return "server"
+	case !errors.Is(err, errInvalidPagination) && (errors.Is(err, errSearchTransport) || errors.As(err, &request) || errors.As(err, &network) || errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, ports.ErrCRMSourceInvalidResponse)):
+		return "transport"
+	case errors.Is(err, ports.ErrCRMSourceInvalidResponse), errors.Is(err, client.ErrInvalidSourceData), errors.As(err, &syntax), errors.As(err, &shape):
+		return "invalid_response"
+	case errors.Is(err, ports.ErrCRMSearchFailed) && !errors.Is(err, errConditions):
+		return "search_failed"
+	case errors.Is(err, errConditions):
+		return "condition_budget"
+	default:
+		return "other"
+	}
+}
+
+func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearchOptions, m *searchMeasurement) ([]client.CRMClient, error) {
 	tokens := client.TokenizeSearchQuery(query)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if len(tokens) == 0 || options.Limit <= 0 {
+		m.skipped = true
 		return []client.CRMClient{}, nil
 	}
 	sourceTokens := client.TokenizeSourceQuery(query)
@@ -81,18 +165,22 @@ func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearch
 	}
 	records := make(map[string]client.CRMClient)
 	remaining := r.policy.maxPages
+
 	selective := len(sourceTokens) == 2
 	wideDone := false
 	var collectErr error
 	if selective {
+		m.selective = true
 		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens[:1]), predicates(sourceTokens[1:]))
 		if collectErr != nil && remaining == r.policy.maxPages && ctx.Err() == nil &&
 			!errors.Is(collectErr, errPages) && !errors.Is(collectErr, errConditions) {
+			m.fallback, m.wide = true, true
 			slog.WarnContext(ctx, "bitrix24: selective search fallback", "category", safeCategory(collectErr))
 			collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
 			wideDone = true
 		}
 	} else {
+		m.wide = true
 		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
 	}
 	if err := ctx.Err(); err != nil {
@@ -109,13 +197,26 @@ func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearch
 		return nil, err
 	}
 	canReserve := selective && !wideDone && collectErr == nil && remaining > 0
-	hasStrong := canReserve && slices.ContainsFunc(ranked, func(entry rankedRecord) bool {
+	strong := func(entry rankedRecord) bool {
 		return client.StrongMatchCRMName(tokens, client.CRMNameSearchRepresentations(entry.record))
-	})
+	}
+	hasStrong := canReserve && slices.ContainsFunc(ranked, strong)
 	if canReserve && !hasStrong {
+		m.wide = true
+		visibleLimit := min(50, options.Limit)
+		previous := make(map[string]struct{}, min(visibleLimit, len(ranked)))
+		for _, entry := range ranked[:min(visibleLimit, len(ranked))] {
+			previous[entry.record.ID] = struct{}{}
+		}
+		if len(ranked) > 0 {
+			m.before = ranked[0].score
+		}
+		m.after = m.before
 		if len(ranked) == 0 {
+			m.reserveEmpty = true
 			slog.WarnContext(ctx, "bitrix24: selective search empty rank reserve", "category", safeCategory(collectErr))
 		} else {
+			m.reserveWeak = true
 			slog.WarnContext(ctx, "bitrix24: selective search weak rank reserve", "category", safeCategory(collectErr))
 		}
 		collectErr = r.collect(ctx, records, &remaining, predicates(sourceTokens))
@@ -128,6 +229,21 @@ func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearch
 		ranked, err = rank(ctx, tokens, records, options.Birthday)
 		if err != nil {
 			return nil, err
+		}
+		if len(ranked) > 0 {
+			m.after = ranked[0].score
+		}
+		for _, entry := range ranked[:min(visibleLimit, len(ranked))] {
+			if _, seen := previous[entry.record.ID]; seen {
+				continue
+			}
+			m.added++
+			if strong(entry) {
+				m.addedStrong++
+			}
+			if entry.birthdayMatch {
+				m.addedBirthday++
+			}
 		}
 	}
 	if collectErr == nil && r.policy.expandTypos && len(ranked) == 0 && remaining > 0 {
@@ -145,6 +261,7 @@ func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearch
 			}
 		}
 	}
+	m.strong = hasStrong || slices.ContainsFunc(ranked, strong)
 	count := min(options.Limit, len(ranked), r.policy.maxPages*b24.DefaultPageSize)
 	out := make([]client.CRMClient, 0, count)
 	for _, entry := range ranked[:count] {
@@ -242,6 +359,9 @@ func (r *Repo) collect(ctx context.Context, records map[string]client.CRMClient,
 			if _, exists := records[record.ID]; !exists {
 				records[record.ID] = record
 			}
+		}
+		if m, ok := ctx.Value(searchMeasurementKey{}).(*searchMeasurement); ok {
+			m.pages++
 		}
 		if err := ctx.Err(); err != nil {
 			return err

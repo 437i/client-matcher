@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/bitrix24"
 	b24 "github.com/bitrix24/b24gosdk"
 )
 
@@ -36,16 +37,17 @@ func (m numberMeta) unknown() bool {
 }
 
 type envelope struct {
-	HTTP      int         `json:"http_status"`
-	JSON      bool        `json:"json_envelope"`
-	Result    bool        `json:"result_present"`
-	Error     bool        `json:"error_present"`
-	Next      numberMeta  `json:"next"`
-	Total     numberMeta  `json:"total"`
-	ItemsKind string      `json:"items_kind"`
-	Rows      int         `json:"-"`
-	Fields    recordShape `json:"-"`
-	code      string
+	HTTP           int         `json:"http_status"`
+	JSON           bool        `json:"json_envelope"`
+	Result         bool        `json:"result_present"`
+	Error          bool        `json:"error_present"`
+	Next           numberMeta  `json:"next"`
+	Total          numberMeta  `json:"total"`
+	ItemsKind      string      `json:"items_kind"`
+	Rows           int         `json:"-"`
+	Fields         recordShape `json:"-"`
+	code           string
+	filterRejected bool
 }
 
 type observer struct {
@@ -143,7 +145,7 @@ func newBitrixClient(url string, transport http.RoundTripper) (*b24.Client, *obs
 		}
 		transport, cleanup = direct, direct.CloseIdleConnections
 	}
-	o := &observer{transport: transport}
+	o := &observer{transport: bitrix24.DiagnosticSearchTransport(transport)}
 	httpClient := &http.Client{Transport: o, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return b24.NewClient(url, b24.WithHTTPClient(httpClient), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})), o, cleanup
 }
@@ -163,6 +165,7 @@ func inspectEnvelope(status int, data []byte) envelope {
 		var code string
 		if json.Unmarshal(apiError, &code) == nil {
 			out.code = knownBitrixCode(code)
+			out.filterRejected = oneOf(strings.ToUpper(code), "INVALID_FILTER", "ERROR_INVALID_FILTER", "INVALID_ARG_VALUE")
 		}
 	}
 	out.Next, out.Total = parseNumber(raw["next"]), parseNumber(raw["total"])

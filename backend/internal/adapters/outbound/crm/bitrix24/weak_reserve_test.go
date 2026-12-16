@@ -266,10 +266,7 @@ func TestSearchWeakRankReserveSafeLog(t *testing.T) {
 	if got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 50}); got != nil || !errors.Is(err, ports.ErrCRMSourceUnavailable) || calls != 2 {
 		t.Fatalf("search = %v, %v, %d calls", got, err, calls)
 	}
-	var record map[string]any
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-		t.Fatalf("expected one JSON log: %s (%v)", logs.String(), err)
-	}
+	record := searchLogRecords(t, logs.Bytes(), "WARN")[0]
 	if len(record) != 4 || record["time"] == nil || record["level"] != "WARN" || record["msg"] != "bitrix24: selective search weak rank reserve" || record["category"] != "other" {
 		t.Fatalf("unexpected warning: %v", record)
 	}

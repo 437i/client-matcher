@@ -41,10 +41,11 @@ type bitrixInput struct {
 		FirstName  string `json:"first_name"`
 		Patronymic string `json:"patronymic"`
 	} `json:"field_fragments"`
-	ORField    string `json:"or_probe_field"`
-	Search     string `json:"adapter_search_query"`
-	Pagination string `json:"pagination_query"`
-	Birthday   string `json:"expected_birthday"`
+	ORField         string `json:"or_probe_field"`
+	Search          string `json:"adapter_search_query"`
+	Pagination      string `json:"pagination_query"`
+	DateFilterField string `json:"date_filter_field"`
+	Birthday        string `json:"expected_birthday"`
 }
 
 type confirmations struct {
@@ -110,7 +111,7 @@ func privateFile(info os.FileInfo) bool {
 
 func decodeInput(data []byte) (diagnosticInput, error) {
 	var input diagnosticInput
-	if !decodeStrictInput(data, &input) || !input.valid() {
+	if len(data) > maxInput || !decodeStrictInput(data, &input) || !input.valid() {
 		return diagnosticInput{}, errInput
 	}
 	return input, nil
@@ -221,6 +222,9 @@ func (in diagnosticInput) valid() bool {
 		if _, err := client.ParseDate(b.Birthday); err != nil {
 			return false
 		}
+	}
+	if b.DateFilterField != "" && (b.dateFilterAnchor().Value == "" || b.Birthday == "") {
+		return false
 	}
 	return oneOf(b.ORField, "", "title", "last_name", "first_name", "patronymic") &&
 		oneOf(s.Mode, "", "session", "transaction", "statement", "unknown") &&

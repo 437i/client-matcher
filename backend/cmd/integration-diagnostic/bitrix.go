@@ -125,6 +125,7 @@ func compatibleShape(shape recordShape) bool {
 
 type metadataState struct {
 	JSONKind    string `json:"kind"`
+	Type        string `json:"type,omitempty"`
 	TypeMatches bool   `json:"type_matches"`
 	Multiple    *bool  `json:"is_multiple,omitempty"`
 	Required    *bool  `json:"is_required,omitempty"`
@@ -141,6 +142,9 @@ func checkMetadata(result json.RawMessage) (map[string]metadataState, bool) {
 		var name string
 		if json.Unmarshal(kind, &name) == nil {
 			state.TypeMatches = name == field.metadata || (field.name == "birthday" && name == "datetime")
+			if field.name == "birthday" && state.TypeMatches {
+				state.Type = name
+			}
 		}
 		state.Required = metadataBool(raw, "isRequired")
 		state.Multiple = metadataBool(raw, "isMultiple")
@@ -184,7 +188,9 @@ func analyzeRows(rows []json.RawMessage, control int64, summary shapeSummary) (l
 	valid := true
 	for _, row := range rows {
 		shape := shapeOf(row)
-		summary.add(shape)
+		if summary != nil {
+			summary.add(shape)
+		}
 		record, err := bitrix24.DiagnosticDecodeItem(row)
 		rawID, _ := b24.Unwrap(row, "id")
 		var id b24.ID
@@ -347,6 +353,15 @@ func checkBitrix(parent context.Context, url string, input diagnosticInput, tran
 	for _, step := range optional {
 		g.Checks[step] = noControl
 	}
+	g.skipDateFilter(noControl)
+	if b.DateFilterField != "" {
+		switch {
+		case !input.Admin.Ingress && !input.Admin.IngressRiskAccepted:
+			g.skipDateFilter("SKIP_INGRESS_LOGGING_NOT_CONFIRMED")
+		default:
+			g.skipDateFilter("SKIP_FIELDS_FAILED")
+		}
+	}
 	defer func() {
 		if o.quota {
 			for _, step := range optional {
@@ -390,6 +405,9 @@ func checkBitrix(parent context.Context, url string, input diagnosticInput, tran
 			g.Checks[step] = "SKIP_FIELDS_FAILED"
 		}
 		return g
+	}
+	if b.DateFilterField != "" {
+		g.skipDateFilter("SKIP_ANCHOR_NOT_CONFIRMED")
 	}
 	if !input.Admin.Ingress {
 		// The observer forwards only requests that pass its request and quota checks.
@@ -450,6 +468,16 @@ func checkBitrix(parent context.Context, url string, input diagnosticInput, tran
 		checkGet(ctx, sdk, o, g, b, listControlID, listControl)
 		if o.quota {
 			return g
+		}
+	}
+	if b.DateFilterField != "" && g.Checks["substring_"+b.DateFilterField] == "PASS" {
+		if match, _ := g.Observations["calendar_date_matches"].(bool); match && g.Checks["get"] == "PASS" && g.Checks["date_format"] == "PASS" {
+			checkDateFilter(ctx, sdk, o, g, b, control)
+			if o.quota {
+				return g
+			}
+		} else {
+			g.skipDateFilter("SKIP_CONTROL_BIRTHDAY_NOT_CONFIRMED")
 		}
 	}
 	if b.Search != "" && control != 0 {
@@ -544,7 +572,7 @@ func checkGet(ctx context.Context, sdk *b24.Client, o *observer, g *group, b bit
 
 func checkAdapterSearch(ctx context.Context, sdk *b24.Client, o *observer, g *group, b bitrixInput) {
 	o.reset()
-	records, err := bitrix24.NewDiagnosticRepo(sdk).Search(ctx, b.Search, ports.CRMSearchOptions{Limit: 100})
+	records, err := bitrix24.NewDiagnosticRepo(sdk).Search(ctx, b.Search, ports.CRMSearchOptions{Limit: 100, Origin: "diagnostic"})
 	defer o.annotate(g, "adapter_search")
 	if status := o.status(nil); status != "PASS" {
 		g.Checks["adapter_search"] = status

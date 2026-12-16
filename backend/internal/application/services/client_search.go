@@ -57,7 +57,7 @@ func (s *ClientSearchService) SearchClients(ctx context.Context, query string) (
 		return nil, ErrQueryEmpty
 	}
 
-	clients, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: searchLimit})
+	clients, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: searchLimit, Origin: "legacy_get"})
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -71,7 +71,14 @@ type ManualSearchResult struct {
 }
 
 func (s *ClientSearchService) SearchManualClients(ctx context.Context, query string) (*ManualSearchResult, error) {
-	candidates, err := s.SearchClients(ctx, query)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, ErrQueryEmpty
+	}
+	candidates, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: searchLimit, Origin: "manual_name"})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	status, reason := SiteCandidateSearchCompleted, ""
 	if errors.Is(err, ports.ErrCRMSearchIncomplete) {
 		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchPageBudget
@@ -129,7 +136,7 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 		}, nil
 	}
 
-	candidates, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: candidateWindow, Birthday: siteClient.Birthday})
+	candidates, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: candidateWindow, Birthday: siteClient.Birthday, Origin: "site_first"})
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}

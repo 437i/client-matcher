@@ -887,6 +887,22 @@ func TestSearchSelectiveFallback(t *testing.T) {
 	}
 }
 
+func searchLogRecords(t *testing.T, data []byte, level string) []map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var matching []map[string]any
+	for decoder.More() {
+		var event map[string]any
+		if err := decoder.Decode(&event); err != nil {
+			t.Fatalf("invalid JSON event: %v", err)
+		}
+		if event["level"] == level {
+			matching = append(matching, event)
+		}
+	}
+	return matching
+}
+
 func TestSearchSelectiveFallbackSafeLog(t *testing.T) {
 	const query = "Семёнов Саша"
 	const secret = "synthetic-webhook-secret"
@@ -918,10 +934,11 @@ func TestSearchSelectiveFallbackSafeLog(t *testing.T) {
 					t.Fatalf("log contains private marker %q: %s", marker, logged)
 				}
 			}
-			var record map[string]any
-			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-				t.Fatalf("expected one JSON record, got %q: %v", logged, err)
+			records := searchLogRecords(t, logs.Bytes(), "WARN")
+			if len(records) != 1 {
+				t.Fatalf("expected one warning: %s", logs.String())
 			}
+			record := records[0]
 			if len(record) != 4 || record["time"] == nil || record["level"] != "WARN" || record["msg"] != tc.message || record["category"] != tc.category {
 				t.Fatalf("unexpected fallback record: %v", record)
 			}

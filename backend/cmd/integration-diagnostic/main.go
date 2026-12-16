@@ -124,7 +124,7 @@ func executeWithBitrixTransport(ctx context.Context, args []string, transport ht
 		}
 	}
 	if oneOf(scope, "all", "bitrix") {
-		r.Bitrix = checkBitrix(ctx, cfg.Bitrix24WebhookURL, input, nil)
+		r.Bitrix = checkBitrix(ctx, cfg.Bitrix24WebhookURL, input, transport)
 	}
 	if oneOf(scope, "all", "site") {
 		r.Site = checkDatabase(ctx, cfg.SiteDB, input, false)
@@ -147,11 +147,13 @@ func outcome(groups ...*group) (string, int) {
 			case "PENDING_DBA", "SKIP_INGRESS_LOGGING_NOT_CONFIRMED", siteLoggingNotConfirmed, "INVALID_CONFIGURATION", "SITE_NOT_FOUND":
 				blocked = true
 			case noControl, "SKIP_NO_NEXT", "SKIP_BITRIX_QUOTA", "SKIP_FIELDS_FAILED",
+				"SKIP_ANCHOR_NOT_CONFIRMED", "SKIP_CONTROL_BIRTHDAY_NOT_CONFIRMED", "SKIP_EMPTY_DATE_UNSUPPORTED",
 				"SKIP_CONTROL_NOT_IN_FIRST_PAGE", "SKIP_TOO_BROAD", "SKIP_SCHEMA_OR_PRIVILEGES":
 				skipped = true
 			case "WARN_EXCESS_PRIVILEGES":
 				warned = true
-			case "PASS", "EXPECTED_ABSENT", "EXISTING_SCHEMA", "PREREQUISITES_PASS", "DIRECT_ROUTE_CONFIRMED", "SESSION_MODE_CONFIRMED", "NEXT_VALID":
+			case "OBSERVED_CONTROL_PRESENT", "OBSERVED_CONTROL_ABSENT", "OBSERVED_FORM_REJECTED",
+				"PASS", "EXPECTED_ABSENT", "EXISTING_SCHEMA", "PREREQUISITES_PASS", "DIRECT_ROUTE_CONFIRMED", "SESSION_MODE_CONFIRMED", "NEXT_VALID":
 			default:
 				fail = true
 			}
