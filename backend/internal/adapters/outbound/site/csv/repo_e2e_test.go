@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	crmCSV "github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/csv"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
 )
 
@@ -27,7 +28,7 @@ func TestSearchSiteCandidatesWithCSV(t *testing.T) {
 	search := services.NewClientSearchService(crmRepo, siteRepo)
 
 	t.Run("searchable_title", func(t *testing.T) {
-		direct, err := crmRepo.Search(t.Context(), title, 1)
+		direct, err := crmRepo.Search(t.Context(), title, ports.CRMSearchOptions{Limit: 1})
 		if err != nil || len(direct) != 1 || direct[0].ID != crmID {
 			t.Fatalf("direct CRM search with raw title: candidates = %+v, err = %v", direct, err)
 		}

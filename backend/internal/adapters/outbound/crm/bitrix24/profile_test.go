@@ -170,7 +170,7 @@ func TestSyntheticSearchProfile(t *testing.T) {
 		serverTime.Store(0)
 		for range 20 {
 			start := time.Now()
-			got, err := repo.Search(t.Context(), query, 50)
+			got, err := repo.Search(t.Context(), query, ports.CRMSearchOptions{Limit: 50})
 			samples = append(samples, time.Since(start))
 			if !errors.Is(err, want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (want == errPages) || len(got) != len(wantTop) {
 				t.Fatalf("profile %q: %d records, %v", query, len(got), err)
@@ -208,20 +208,20 @@ func TestSyntheticSearchProfile(t *testing.T) {
 		{"Белова Анна-Мария", population - 5, 1},
 	} {
 		calls.Store(0)
-		got, err := repo.Search(t.Context(), tc.query, 50)
+		got, err := repo.Search(t.Context(), tc.query, ports.CRMSearchOptions{Limit: 50})
 		if err != nil || len(got) != 1 || got[0].ID != fmt.Sprint(tc.id) || calls.Load() != 1 || matched.Load() != tc.width {
 			t.Fatalf("%q: got %v, err %v, %d pages, %d portal matches", tc.query, got, err, calls.Load(), matched.Load())
 		}
 	}
 	calls.Store(0)
 	selectiveMatched.Store(0)
-	got, err := repo.Search(t.Context(), weakQuery, 50)
+	got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 50})
 	if err != nil || calls.Load() != 2 || selectiveMatched.Load() != 1 || matched.Load() != 2 || len(got) != 2 ||
 		got[0].ID != fmt.Sprint(population-7) || got[1].ID != fmt.Sprint(population-8) {
 		t.Fatalf("weak profile: %v, %v, %d calls, %d selective matches, %d final matches", got, err, calls.Load(), selectiveMatched.Load(), matched.Load())
 	}
 	// Both name parts are present, but the three-word query has an extra patronymic.
-	got, err = repo.Search(t.Context(), "Орлова Ирина Сергеевна", 50)
+	got, err = repo.Search(t.Context(), "Орлова Ирина Сергеевна", ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(got) != 1 || got[0].ID != fmt.Sprint(population-6) {
 		t.Fatalf("wide filter: %v, %v", got, err)
 	}
@@ -234,7 +234,7 @@ func TestSyntheticSearchProfile(t *testing.T) {
 		for range 20 {
 			for _, query := range queries {
 				start := time.Now()
-				found, err := repo.Search(t.Context(), query.value, 50)
+				found, err := repo.Search(t.Context(), query.value, ports.CRMSearchOptions{Limit: 50})
 				samples = append(samples, time.Since(start))
 				if err != nil {
 					t.Fatal(err)
@@ -274,7 +274,7 @@ func TestExpansionSharedBudget(t *testing.T) {
 			repo := fakeRepo(p)
 			repo.policy.expandTypos = true
 			repo.policy.maxPages = tc.budget
-			got, err := repo.Search(t.Context(), "Малиновв", 50)
+			got, err := repo.Search(t.Context(), "Малиновв", ports.CRMSearchOptions{Limit: 50})
 			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) {
 				t.Fatalf("expansion: %v, %v, %d calls", got, err, len(p.Calls()))
 			}
@@ -324,7 +324,7 @@ func TestSelectiveReserveDefaultSharedPageBudget(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, replies...)
 			repo := fakeRepo(p)
 			repo.policy.expandTypos = true
-			got, err := repo.Search(t.Context(), "Иван Малиновв", 50)
+			got, err := repo.Search(t.Context(), "Иван Малиновв", ports.CRMSearchOptions{Limit: 50})
 			calls := p.CallsTo(itemList)
 			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) || len(got) != 1 || got[0].ID != "1" || len(calls) != 20 {
 				t.Fatalf("reserve: %v, %v, %d calls", got, err, len(calls))
@@ -359,7 +359,7 @@ func BenchmarkSyntheticLocalRanking(b *testing.B) {
 			}
 			records[record.ID] = record
 		}
-		ranked, err := rank(b.Context(), query, records)
+		ranked, err := rank(b.Context(), query, records, nil)
 		if err != nil || len(ranked) != len(rows) {
 			b.Fatalf("ranking: %d %v", len(ranked), err)
 		}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	sitecsv "github.com/437i/client-matcher/backend/internal/adapters/outbound/site/csv"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 )
 
 func TestStage0FullDataset(t *testing.T) {
@@ -41,7 +42,7 @@ func TestStage0FullDataset(t *testing.T) {
 	reversed := newRepo(t, reversedData.String())
 	ordered := map[string][]string{}
 	for id, source := range repo.byID {
-		got, err := repo.Search(context.Background(), source.FullName(), 200)
+		got, err := repo.Search(context.Background(), source.FullName(), ports.CRMSearchOptions{Limit: 200})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,11 +101,11 @@ func TestStage0FullDataset(t *testing.T) {
 		if c.ShortName+" "+c.LastName != row[1] {
 			t.Errorf("site record %s changed", row[0])
 		}
-		first, err := repo.Search(context.Background(), row[1], 50)
+		first, err := repo.Search(context.Background(), row[1], ports.CRMSearchOptions{Limit: 50})
 		if err != nil {
 			t.Fatal(err)
 		}
-		second, err := reversed.Search(context.Background(), row[1], 50)
+		second, err := reversed.Search(context.Background(), row[1], ports.CRMSearchOptions{Limit: 50})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,14 +138,14 @@ func TestStage0FullDataset(t *testing.T) {
 		{"я", []string{}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
-			got, err := repo.Search(context.Background(), tc.query, 50)
+			got, err := repo.Search(context.Background(), tc.query, ports.CRMSearchOptions{Limit: 50})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(ids(got), tc.want) {
 				t.Errorf("got %v, want %v", ids(got), tc.want)
 			}
-			limited, err := repo.Search(context.Background(), tc.query, 1)
+			limited, err := repo.Search(context.Background(), tc.query, ports.CRMSearchOptions{Limit: 1})
 			if err != nil {
 				t.Fatal(err)
 			}

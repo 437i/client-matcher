@@ -3,6 +3,7 @@ package services_test
 import (
 	"context"
 	"errors"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
@@ -268,7 +269,7 @@ type mockBatchReader struct {
 	getByIDs func(context.Context, []string) (map[string]client.CRMClient, error)
 }
 
-func (m *mockBatchReader) Search(context.Context, string, int) ([]client.CRMClient, error) {
+func (m *mockBatchReader) Search(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	return nil, nil
 }
 
@@ -287,7 +288,7 @@ type mockReader struct {
 	getByID func(context.Context, string) (client.CRMClient, error)
 }
 
-func (m *mockReader) Search(context.Context, string, int) ([]client.CRMClient, error) {
+func (m *mockReader) Search(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	return nil, nil
 }
 

@@ -57,7 +57,7 @@ func (s *ClientSearchService) SearchClients(ctx context.Context, query string) (
 		return nil, ErrQueryEmpty
 	}
 
-	clients, err := s.crmRepo.Search(ctx, query, searchLimit)
+	clients, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: searchLimit})
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -129,7 +129,7 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 		}, nil
 	}
 
-	candidates, err := s.crmRepo.Search(ctx, query, candidateWindow)
+	candidates, err := s.crmRepo.Search(ctx, query, ports.CRMSearchOptions{Limit: candidateWindow, Birthday: siteClient.Birthday})
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -158,13 +158,11 @@ func sortSiteCandidates(candidates []client.CRMClient, query []client.SearchToke
 		birthdayMatch bool
 	}
 	scored := make([]scoredCandidate, len(candidates))
-	validSiteBirthday := siteBirthday != nil && siteBirthday.IsValid()
 	for i, candidate := range candidates {
-		birth := candidate.Birthday
 		scored[i] = scoredCandidate{
 			CRMClient:     candidate,
-			nameScore:     client.MatchNameTokens(query, client.TokenizeCRMName(candidate)),
-			birthdayMatch: validSiteBirthday && birth != nil && birth.IsValid() && *birth == *siteBirthday,
+			nameScore:     client.MatchCRMNameTokens(query, client.CRMNameSearchRepresentations(candidate)),
+			birthdayMatch: client.SameBirthday(siteBirthday, candidate.Birthday),
 		}
 	}
 	slices.SortStableFunc(scored, func(a, b scoredCandidate) int {

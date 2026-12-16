@@ -301,3 +301,47 @@ func TestTokenizeCRMNameInfersGivenNameFromTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestCRMSearchRepresentations(t *testing.T) {
+	conflict := CRMClient{SourceFullName: "Иванов Иван", LastName: "Петров", FirstName: "Пётр"}
+	alias := conflict
+	alias.FirstName = "Александр"
+	for _, tc := range []struct {
+		name, query string
+		card        CRMClient
+		scores      []int
+		strong      bool
+	}{
+		{"UF exact", "Петров Пётр", conflict, []int{0, 2000}, true},
+		{"UF surname", "Петров", conflict, []int{0, 1000}, true},
+		{"title exact", "Иванов Иван", conflict, []int{2000, 0}, true},
+		{"UF alias", "Саша Петров", alias, []int{0, 1820}, true},
+		{"mixed sources", "Петров Иван", conflict, []int{0, 0}, false},
+		{"title alone", "Ваня Иванов", CRMClient{SourceFullName: "Иванов Иван", FirstName: " "}, []int{1820}, true},
+		{"structured alone", "Петров Пётр", CRMClient{LastName: "Петров", FirstName: "Пётр"}, []int{2000}, true},
+		{"unstructured alone", "Петров", CRMClient{UnstructuredName: "Петров"}, []int{1000}, true},
+		{"empty", "Петров", CRMClient{}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := TokenizeSearchQuery(tc.query)
+			representations := CRMNameSearchRepresentations(tc.card)
+			var scores []int
+			wantScore := 0
+			for _, tokens := range representations {
+				scores = append(scores, MatchNameTokens(query, tokens))
+			}
+			for _, score := range tc.scores {
+				wantScore = max(wantScore, score)
+			}
+			if !reflect.DeepEqual(scores, tc.scores) {
+				t.Errorf("per-representation scores = %v, want %v", scores, tc.scores)
+			}
+			if got := MatchCRMNameTokens(query, representations); got != wantScore {
+				t.Errorf("score = %d, want %d", got, wantScore)
+			}
+			if got := StrongMatchCRMName(query, representations); got != tc.strong {
+				t.Errorf("strong = %v, want %v", got, tc.strong)
+			}
+		})
+	}
+}

@@ -130,6 +130,42 @@ func TokenizeCRMName(value CRMClient) []SearchToken {
 	return tokens
 }
 
+// CRMNameSearchRepresentations строит независимые представления для поиска карточки.
+func CRMNameSearchRepresentations(card CRMClient) [][]SearchToken {
+	var representations [][]SearchToken
+	if tokens := TokenizeCRMName(card); len(tokens) > 0 {
+		representations = append(representations, tokens)
+	}
+	if strings.TrimSpace(card.SourceFullName) != "" {
+		uf := tokenizeName(card.LastName, false, false)
+		uf = append(uf, tokenizeName(card.FirstName, true, true)...)
+		uf = append(uf, tokenizeName(card.Patronymic, false, false)...)
+		if len(uf) > 0 {
+			representations = append(representations, uf)
+		}
+	}
+	return representations
+}
+
+// MatchCRMNameTokens возвращает лучшую оценку по одному представлению.
+func MatchCRMNameTokens(query []SearchToken, representations [][]SearchToken) int {
+	best := 0
+	for _, tokens := range representations {
+		best = max(best, MatchNameTokens(query, tokens))
+	}
+	return best
+}
+
+// StrongMatchCRMName проверяет сильное совпадение по одному представлению.
+func StrongMatchCRMName(query []SearchToken, representations [][]SearchToken) bool {
+	for _, tokens := range representations {
+		if StrongMatchNameTokens(query, tokens) {
+			return true
+		}
+	}
+	return false
+}
+
 func inferredTitleFirstName(words []NameWord, value CRMClient, last, patronymic NameSpan) NameSpan {
 	index := 1
 	if last.Present() {

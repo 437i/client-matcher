@@ -6,11 +6,11 @@
 
 Реализован сценарий SITE-first: сотрудник вводит ID записи сайта, backend загружает запись и автоматически ищет кандидатов в Bitrix; кандидаты ранжируются с учётом даты рождения как tie-break, выбор и сохранение связи остаются за сотрудником. Последние закрытые продуктовые пакеты: `fix-csv-site-fullname` (CSV SITE сохраняет исходный `title` в `FullName`), `fix-assessment-name-safety` (перестановка ролей, разделение алиасов «Александр/Александра», `RuleVersion=4`), `show-crm-details-in-saved-links` (ФИО и дата рождения Bitrix в списке связей).
 
-Следующий продуктовый пакет (после инфраструктурных изменений): потери кандидатов без дополнительных запросов Bitrix — ранжирование/дата до обрезки окна 200, карточка с верным UF при конфликтующем title, потеря уже найденных кандидатов при таймауте/ошибке декодирования (аудит H2/H3/A8/B4). Затем — эксплуатационные замеры на реальном Bitrix24 (задача 5.3 и различение `е/ё`, фильтрация UF даты рождения).
+Apply change `fix-site-candidate-loss` выполнен Codex 2026-12-16 (пункты 1–2; пункт 3 — вариант A, отдельно). Verify: независимый координатор — 987 passed по ключевым пакетам, полный прогон исполнителя — 1421 passed / 8 skipped; независимый Code Review — READY (после закрытия M-1 adapter-тестами Bitrix/CSV). Stage 0 snapshot `983405…` не менялся. Спецификации синхронизированы, change заархивирован (`2026-12-16-fix-site-candidate-loss`), задачи закрыты; commit/push выполнены. Затем — эксплуатационные замеры на реальном Bitrix24 (задача 5.3 и различение `е/ё`, фильтрация UF даты рождения).
 
 ## OpenSpec
 
-Активных changes нет. Все завершённые changes заархивированы 2026-12-15 (включая `improve-bitrix-fallback-on-weak-selective`, `expand-given-name-search`, `direct-postgres-production-connectivity` и `bitrix24-crm-adapter`); `openspec validate --all --strict` проходит — **13 passed / 0 failed**.
+Активных changes нет. `fix-site-candidate-loss` заархивирован 2026-12-16 (`openspec/changes/archive/2026-12-16-fix-site-candidate-loss`), delta-спецификация синхронизирована в `openspec/specs/site-first-candidate-search/spec.md`. Остальные завершённые changes заархивированы 2026-12-15 (включая `improve-bitrix-fallback-on-weak-selective`, `expand-given-name-search`, `direct-postgres-production-connectivity` и `bitrix24-crm-adapter`); `openspec validate --all --strict` проходит — **13 passed / 0 failed**.
 
 - `improve-bitrix-fallback-on-weak-selective`: задача 5.3 закрыта по решению владельца 2026-12-15; реальный эксплуатационный замер на Bitrix24 в этой сессии не выполнялся и остаётся задокументированным остаточным риском.
 - `expand-given-name-search`: задача 5.2 формально закрыта как перенесённая в fallback change.
@@ -32,5 +32,5 @@
 
 ## Следующий шаг
 
-1. Начать следующий незакрытый продуктовый пункт — потери кандидатов без дополнительных запросов Bitrix — через Explore → Propose → Plan Review → User Approval → Apply (Codex) → Verify → Code Review → Close.
-2. Отдельно по решению владельца: commit/push изменений, реальные эксплуатационные замеры Bitrix24 (включая `е/ё` и фильтрацию UF даты рождения) и синхронизация `frontend-app` с фактическим UI.
+1. Следующий пакет в новой сессии: эксплуатационные замеры Bitrix24 (включая `е/ё`, фильтрацию UF даты рождения и распределение карточек; fallback-резерв остаётся остаточным риском до замера).
+2. Отдельно по решению владельца: синхронизация `frontend-app` с фактическим UI и отдельный change по пункту 3 (сохранение найденных кандидатов при таймауте/ошибке декодирования следующей страницы) при необходимости.

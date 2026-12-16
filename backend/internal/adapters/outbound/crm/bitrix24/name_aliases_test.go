@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/bitrix24/b24gosdk/b24test"
 )
@@ -46,7 +47,7 @@ func TestExpandedAliasSelectiveFallback(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList,
 				listPage(nil, map[string]any{"id": 1, "title": "Петров Борис", firstField: "Михаил"}),
 				listPage(nil, map[string]any{"id": 2, "title": "Петроов Михаил"}))
-			got, err := fakeRepo(p).Search(t.Context(), "Миша Петров", limit)
+			got, err := fakeRepo(p).Search(t.Context(), "Миша Петров", ports.CRMSearchOptions{Limit: limit})
 			calls := p.CallsTo(itemList)
 			if err != nil || len(got) != 1 || got[0].ID != "2" || len(calls) != 2 {
 				t.Fatalf("fallback = %v, %v, calls %d", got, err, len(calls))
@@ -65,7 +66,7 @@ func TestAlexanderAlexandraCandidateUsesWeakReserve(t *testing.T) {
 	portal := b24test.NewPortal(t).On(itemList, listPage(nil), listPage(nil, map[string]any{
 		"id": 1, titleField: "Ким Александр", lastField: "Ким", firstField: "Александр",
 	}))
-	got, err := fakeRepo(portal).Search(t.Context(), "Александра Ким", 200)
+	got, err := fakeRepo(portal).Search(t.Context(), "Александра Ким", ports.CRMSearchOptions{Limit: 200})
 	if err != nil {
 		t.Fatal(err)
 	}

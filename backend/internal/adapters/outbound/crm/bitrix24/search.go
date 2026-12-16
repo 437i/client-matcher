@@ -45,10 +45,10 @@ func predicates(tokens []client.SearchToken) []predicate {
 	return conditions
 }
 
-func (r *Repo) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
+func (r *Repo) Search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	searchCtx, cancel := context.WithTimeout(ctx, r.policy.searchTimeout)
 	defer cancel()
-	result, err := r.search(searchCtx, query, limit)
+	result, err := r.search(searchCtx, query, options)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		if errors.Is(err, ports.ErrCRMSearchIncomplete) {
 			return nil, ctxErr
@@ -67,12 +67,12 @@ func (r *Repo) Search(ctx context.Context, query string, limit int) ([]client.CR
 	return result, err
 }
 
-func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
+func (r *Repo) search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	tokens := client.TokenizeSearchQuery(query)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(tokens) == 0 || limit <= 0 {
+	if len(tokens) == 0 || options.Limit <= 0 {
 		return []client.CRMClient{}, nil
 	}
 	sourceTokens := client.TokenizeSourceQuery(query)
@@ -101,7 +101,7 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	if collectErr != nil && !errors.Is(collectErr, errPages) {
 		return nil, collectErr
 	}
-	ranked, err := rank(ctx, tokens, records)
+	ranked, err := rank(ctx, tokens, records, options.Birthday)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 	}
 	canReserve := selective && !wideDone && collectErr == nil && remaining > 0
 	hasStrong := canReserve && slices.ContainsFunc(ranked, func(entry rankedRecord) bool {
-		return client.StrongMatchNameTokens(tokens, client.TokenizeCRMName(entry.record))
+		return client.StrongMatchCRMName(tokens, client.CRMNameSearchRepresentations(entry.record))
 	})
 	if canReserve && !hasStrong {
 		if len(ranked) == 0 {
@@ -125,7 +125,7 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 		if collectErr != nil && !errors.Is(collectErr, errPages) {
 			return nil, collectErr
 		}
-		ranked, err = rank(ctx, tokens, records)
+		ranked, err = rank(ctx, tokens, records, options.Birthday)
 		if err != nil {
 			return nil, err
 		}
@@ -139,13 +139,13 @@ func (r *Repo) search(ctx context.Context, query string, limit int) ([]client.CR
 			if collectErr != nil && !errors.Is(collectErr, errPages) {
 				return nil, collectErr
 			}
-			ranked, err = rank(ctx, tokens, records)
+			ranked, err = rank(ctx, tokens, records, options.Birthday)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	count := min(limit, len(ranked), r.policy.maxPages*b24.DefaultPageSize)
+	count := min(options.Limit, len(ranked), r.policy.maxPages*b24.DefaultPageSize)
 	out := make([]client.CRMClient, 0, count)
 	for _, entry := range ranked[:count] {
 		out = append(out, entry.record)
@@ -258,24 +258,36 @@ func (r *Repo) collect(ctx context.Context, records map[string]client.CRMClient,
 }
 
 type rankedRecord struct {
-	record client.CRMClient
-	name   string
-	score  int
+	record        client.CRMClient
+	name          string
+	score         int
+	birthdayMatch bool
 }
 
-func rank(ctx context.Context, query []client.SearchToken, records map[string]client.CRMClient) ([]rankedRecord, error) {
+func rank(ctx context.Context, query []client.SearchToken, records map[string]client.CRMClient, birthday *client.Date) ([]rankedRecord, error) {
 	ranked := make([]rankedRecord, 0, len(records))
 	for _, record := range records {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if score := client.MatchNameTokens(query, client.TokenizeCRMName(record)); score > 0 {
-			ranked = append(ranked, rankedRecord{record, client.NormalizeName(record.FullName()), score})
+		if score := client.MatchCRMNameTokens(query, client.CRMNameSearchRepresentations(record)); score > 0 {
+			ranked = append(ranked, rankedRecord{
+				record:        record,
+				name:          client.NormalizeName(record.FullName()),
+				score:         score,
+				birthdayMatch: client.SameBirthday(birthday, record.Birthday),
+			})
 		}
 	}
 	slices.SortFunc(ranked, func(a, b rankedRecord) int {
 		if order := cmp.Compare(b.score, a.score); order != 0 {
 			return order
+		}
+		if a.birthdayMatch != b.birthdayMatch {
+			if a.birthdayMatch {
+				return -1
+			}
+			return 1
 		}
 		if order := cmp.Compare(a.name, b.name); order != 0 {
 			return order

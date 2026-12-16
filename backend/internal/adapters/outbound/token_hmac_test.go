@@ -136,7 +136,7 @@ func TestPreviousCSVSnapshotTokenIsStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := crm.Search(t.Context(), "Иван", 1)
+	candidates, err := crm.Search(t.Context(), "Иван", ports.CRMSearchOptions{Limit: 1})
 	if err != nil || len(candidates) != 1 {
 		t.Fatalf("CSV candidate: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestAssessmentTokenIgnoresSitePublished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := crm.Search(t.Context(), "Иван", 1)
+	records, err := crm.Search(t.Context(), "Иван", ports.CRMSearchOptions{Limit: 1})
 	if err != nil || len(records) != 1 {
 		t.Fatalf("synthetic CRM fixture: %v", err)
 	}

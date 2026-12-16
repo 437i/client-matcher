@@ -60,6 +60,11 @@ func (d Date) IsValid() bool {
 		parsed.Day() == d.Day
 }
 
+// SameBirthday проверяет точное совпадение двух корректных календарных дат.
+func SameBirthday(a, b *Date) bool {
+	return a != nil && b != nil && *a == *b && a.IsValid()
+}
+
 func ParseOptionalDate(value string) (*Date, error) {
 	if strings.TrimSpace(value) == "" {
 		return nil, nil

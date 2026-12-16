@@ -3,12 +3,16 @@ package csv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
@@ -123,7 +127,7 @@ func TestSearch(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := repo.Search(context.Background(), tc.query, tc.limit)
+			got, err := repo.Search(context.Background(), tc.query, ports.CRMSearchOptions{Limit: tc.limit})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +173,7 @@ func TestSearchWithRealisticNameAnomalies(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := repo.Search(context.Background(), tc.query, 50)
+			got, err := repo.Search(context.Background(), tc.query, ports.CRMSearchOptions{Limit: 50})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,7 +190,7 @@ func TestSearchRanksExactMatchesBeforeBroaderMatches(t *testing.T) {
 2,Иванов Иван,1982-04-15,A
 `)
 
-	got, err := repo.Search(context.Background(), "иванов", 10)
+	got, err := repo.Search(context.Background(), "иванов", ports.CRMSearchOptions{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +202,7 @@ func TestSearchRanksExactMatchesBeforeBroaderMatches(t *testing.T) {
 
 func TestSearchResultIsIndependentCopy(t *testing.T) {
 	repo := newRepo(t, crmData)
-	first, _ := repo.Search(context.Background(), "Иванов", 10)
+	first, _ := repo.Search(context.Background(), "Иванов", ports.CRMSearchOptions{Limit: 10})
 	first[0].Birthday.Year = 1
 	first[0].Clinic = "changed"
 	first[0].Patronymic = "changed"
@@ -263,9 +267,66 @@ func TestIncompleteRows(t *testing.T) {
 		t.Fatalf("bad date: %v", err)
 	}
 	for query, want := range map[string]int{"саша": 1, "александр": 0, "": 0} {
-		got, err := repo.Search(ctx, query, 10)
+		got, err := repo.Search(ctx, query, ports.CRMSearchOptions{Limit: 10})
 		if err != nil || len(got) != want {
 			t.Fatalf("search %q: %v, %v", query, got, err)
 		}
+	}
+}
+
+func TestSearchBirthdayBeforeCandidateWindow(t *testing.T) {
+	const query = "Иванов"
+	var rows strings.Builder
+	rows.WriteString("id,title,birthday,clinic\n")
+	for id := 1000; id < 1201; id++ {
+		fmt.Fprintf(&rows, "%d,Иванов Иван,,\n", id)
+	}
+	rows.WriteString("1201,Иванов Иван,2012-02-29,\n1202,Иванова Анна,2012-02-29,\n")
+	repo := newRepo(t, rows.String())
+	for _, tc := range []struct {
+		name      string
+		birthday  *client.Date
+		wantFirst string
+	}{
+		{"site birthday", &client.Date{Year: 2012, Month: 2, Day: 29}, "1201"},
+		{"site without birthday", nil, "1000"},
+		{"site invalid birthday", &client.Date{Year: 2011, Month: 2, Day: 29}, "1000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := repo.Search(t.Context(), query, ports.CRMSearchOptions{Limit: 200, Birthday: tc.birthday})
+			if err != nil || len(got) != 200 {
+				t.Fatalf("search returned %d records, err = %v", len(got), err)
+			}
+			if got[0].ID != tc.wantFirst {
+				t.Fatalf("first ID = %s, want %s", got[0].ID, tc.wantFirst)
+			}
+			for i, record := range got[1:] {
+				wantID := 1000 + i
+				if tc.wantFirst != "1201" {
+					wantID++
+				}
+				if record.ID != strconv.Itoa(wantID) {
+					t.Fatalf("record %d = %s, want %d", i+1, record.ID, wantID)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchNameScoreTakesPrecedenceOverBirthday(t *testing.T) {
+	repo := newRepo(t, `id,title,birthday,clinic
+1,Иванов Иван Петрович,,
+2,Иванов Иван,2012-02-29,
+`)
+	birthday := client.Date{Year: 2012, Month: 2, Day: 29}
+	got, err := repo.Search(t.Context(), "Иванов Иван Петрович", ports.CRMSearchOptions{Limit: 2, Birthday: &birthday})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("search returned %d records, err = %v", len(got), err)
+	}
+	if got[0].ID != "1" || got[1].ID != "2" {
+		t.Fatalf("search IDs = [%s %s], want [1 2]", got[0].ID, got[1].ID)
+	}
+	if got[0].Birthday != nil || got[1].Birthday == nil || *got[1].Birthday != birthday {
+		t.Fatalf("search birthdays = [%v %v], want [nil %v]", got[0].Birthday, got[1].Birthday, birthday)
 	}
 }

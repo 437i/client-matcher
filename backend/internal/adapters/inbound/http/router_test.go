@@ -373,7 +373,7 @@ type siteCandidateCRM struct {
 	ctx       context.Context
 }
 
-func (s *siteCandidateCRM) Search(ctx context.Context, _ string, _ int) ([]client.CRMClient, error) {
+func (s *siteCandidateCRM) Search(ctx context.Context, _ string, _ ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	s.ctx = ctx
 	return s.results, s.searchErr
 }
@@ -827,9 +827,9 @@ type manualSearchCRM struct {
 	after                 func()
 }
 
-func (s *manualSearchCRM) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
+func (s *manualSearchCRM) Search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	s.searchCalls++
-	s.ctx, s.query, s.limit = ctx, query, limit
+	s.ctx, s.query, s.limit = ctx, query, options.Limit
 	if s.after != nil {
 		s.after()
 	}

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -61,7 +62,7 @@ func TestSearchWeakRankReserve(t *testing.T) {
 				}
 				return listPage(nil, duplicate, targetRow), nil
 			})
-			got, err := repo.Search(t.Context(), weakQuery, limit)
+			got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: limit})
 			if err != nil || len(got) != 2 {
 				t.Fatalf("search = %v, %v, request groups = %v", got, err, groups)
 			}
@@ -112,7 +113,7 @@ func TestSearchStrongRankCriterion(t *testing.T) {
 				}
 				return listPage(nil), nil
 			})
-			got, err := repo.Search(t.Context(), tc.query, 50)
+			got, err := repo.Search(t.Context(), tc.query, ports.CRMSearchOptions{Limit: 50})
 			var ids []string
 			for _, record := range got {
 				ids = append(ids, record.ID)
@@ -152,7 +153,7 @@ func TestSearchWeakRankReserveSharedBudget(t *testing.T) {
 				}
 				return listPage(next, targetRow), nil
 			})
-			got, err := repo.Search(t.Context(), weakQuery, 200)
+			got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 200})
 			var want error
 			if continued {
 				want = ports.ErrCRMSearchIncomplete
@@ -212,7 +213,7 @@ func TestSearchWeakRankReserveErrors(t *testing.T) {
 							repo.policy.callTimeout = 2 * repo.policy.searchTimeout
 						}
 						started := time.Now()
-						got, err := repo.Search(ctx, weakQuery, limit)
+						got, err := repo.Search(ctx, weakQuery, ports.CRMSearchOptions{Limit: limit})
 						if got != nil || !errors.Is(err, tc.want) || (tc.cause != nil && !errors.Is(err, tc.cause)) || errors.Is(err, ports.ErrCRMSearchIncomplete) || calls != failPage+1 {
 							t.Fatalf("search = %v, %v, %d calls, want %v / %v", got, err, calls, tc.want, tc.cause)
 						}
@@ -238,7 +239,7 @@ func TestSearchWeakRankAfterFallback(t *testing.T) {
 		}
 		return listPage(nil, weakRow), nil
 	})
-	got, err := repo.Search(t.Context(), weakQuery, 50)
+	got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(got) != 1 || got[0].ID != "1" || !slices.Equal(groups, []int{2, 1}) {
 		t.Fatalf("search = %v, %v, groups = %v", got, err, groups)
 	}
@@ -262,7 +263,7 @@ func TestSearchWeakRankReserveSafeLog(t *testing.T) {
 		}
 		return b24test.ErrorBody("ACCESS_DENIED", "synthetic-response-body"), nil
 	})
-	if got, err := repo.Search(t.Context(), weakQuery, 50); got != nil || !errors.Is(err, ports.ErrCRMSourceUnavailable) || calls != 2 {
+	if got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 50}); got != nil || !errors.Is(err, ports.ErrCRMSourceUnavailable) || calls != 2 {
 		t.Fatalf("search = %v, %v, %d calls", got, err, calls)
 	}
 	var record map[string]any
@@ -271,5 +272,33 @@ func TestSearchWeakRankReserveSafeLog(t *testing.T) {
 	}
 	if len(record) != 4 || record["time"] == nil || record["level"] != "WARN" || record["msg"] != "bitrix24: selective search weak rank reserve" || record["category"] != "other" {
 		t.Fatalf("unexpected warning: %v", record)
+	}
+}
+
+func TestSearchStrongUFMatchSkipsWideReserve(t *testing.T) {
+	row := map[string]any{"id": 1, titleField: "Иванов Иван", lastField: "Петров", firstField: "Пётр"}
+	var groups []int
+	repo := weakSearchRepo(t, func(_ *http.Request, params weakSearchRequest) ([]byte, error) {
+		groups = append(groups, len(params.Filter))
+		if len(params.Filter) == 2 {
+			for i, word := range []string{"петров", "пётр"} {
+				field := []string{lastField, firstField}[i]
+				found := false
+				for _, condition := range params.Filter[strconv.Itoa(i)] {
+					var leaf map[string]string
+					if json.Unmarshal(condition, &leaf) == nil && leaf["%"+field] == word {
+						found = true
+					}
+				}
+				if !found {
+					t.Errorf("selective filter missing %s in %s", word, field)
+				}
+			}
+		}
+		return listPage(nil, row), nil
+	})
+	got, err := repo.Search(t.Context(), "Петров Пётр", ports.CRMSearchOptions{Limit: 50})
+	if err != nil || len(got) != 1 || got[0].ID != "1" || !slices.Equal(groups, []int{2}) {
+		t.Fatalf("search = %v, %v, filter groups = %v, want CRM 1 and one selective call", got, err, groups)
 	}
 }

@@ -315,7 +315,7 @@ func TestSearchRawPaginationMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := repo.Search(t.Context(), "Иванов", 50)
+			got, err := repo.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
 			if tc.invalid {
 				if got != nil || !errors.Is(err, ports.ErrCRMSourceInvalidResponse) || !errors.Is(err, errInvalidPagination) || errors.Is(err, ports.ErrCRMSourceUnavailable) || calls.Load() != 1 {
 					t.Fatalf("Search = %#v, %v, %d calls", got, err, calls.Load())
@@ -345,7 +345,7 @@ func TestSearchWirePaginationCompletesAllPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.Search(t.Context(), "Иванов Иван", 50)
+	got, err := repo.Search(t.Context(), "Иванов Иван", ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(got) < 2 || calls.Load() < 2 {
 		t.Fatalf("Search = %#v, %v, %d calls", got, err, calls.Load())
 	}
@@ -373,7 +373,7 @@ func TestSearchPaginationPreservesIntegerPrecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.Search(t.Context(), "Иванов", 50)
+	got, err := repo.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(got) != 2 || calls != 2 {
 		t.Fatalf("Search = %#v, %v, calls=%d", got, err, calls)
 	}
@@ -391,7 +391,7 @@ func TestSearchLatePaginationFailureReturnsNil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.Search(t.Context(), "Иванов Иван", 50)
+	got, err := repo.Search(t.Context(), "Иванов Иван", ports.CRMSearchOptions{Limit: 50})
 	if got != nil || !errors.Is(err, ports.ErrCRMSourceInvalidResponse) || !errors.Is(err, errInvalidPagination) || errors.Is(err, ports.ErrCRMSourceUnavailable) || calls.Load() != 2 {
 		t.Fatalf("Search = %#v, %v, %d calls", got, err, calls.Load())
 	}
@@ -429,7 +429,7 @@ func TestSearchFinalPageTotal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := repo.Search(t.Context(), "Иванов", 50)
+			got, err := repo.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
 			if calls != 2 {
 				t.Fatalf("calls = %d", calls)
 			}
@@ -488,7 +488,7 @@ func TestSearchSecondPageFailures(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), requestTimeout)
 				defer cancel()
-				got, err := repo.Search(ctx, "Иванов", 50)
+				got, err := repo.Search(ctx, "Иванов", ports.CRMSearchOptions{Limit: 50})
 				if got != nil || !errors.Is(err, want) || calls != 2 {
 					t.Fatalf("Search = %#v, %v, calls=%d", got, err, calls)
 				}
@@ -552,7 +552,7 @@ func TestPaginationBodyClosedOnCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.Search(ctx, "Иванов", 50)
+	got, err := repo.Search(ctx, "Иванов", ports.CRMSearchOptions{Limit: 50})
 	if got != nil || !errors.Is(err, context.Canceled) || !body.closed.Load() {
 		t.Fatalf("Search = %#v, %v, body closed=%t", got, err, body.closed.Load())
 	}
@@ -602,7 +602,7 @@ func TestSDKSearchErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := repo.Search(t.Context(), "Иванов", 50)
+			got, err := repo.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
 			if got != nil || !errors.Is(err, tc.want) || errors.Is(err, client.ErrCRMNotFound) {
 				t.Fatalf("Search: %v, %v (want %v)", got, err, tc.want)
 			}
@@ -665,7 +665,7 @@ func TestSDKSearchDeadlines(t *testing.T) {
 				repo.policy.searchTimeout, repo.policy.callTimeout = tc.search, tc.call
 				ctx, cancel := context.WithTimeout(t.Context(), tc.request)
 				defer cancel()
-				got, err := repo.Search(ctx, "Иванов", 50)
+				got, err := repo.Search(ctx, "Иванов", ports.CRMSearchOptions{Limit: 50})
 				if got != nil || !errors.Is(err, tc.want) || !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("Search: %v, %v (want %v with deadline cause)", got, err, tc.want)
 				}
@@ -685,14 +685,14 @@ func TestSearchWireAndRanking(t *testing.T) {
 		listPage(nil, map[string]any{"id": "001", "title": "Переопределение"}, map[string]any{"id": 9, "title": "Саша Семёнов"}, map[string]any{"id": 10, "title": "Саша Семёнов"}, map[string]any{"id": 3, "title": "Семёнов Александр", firstField: "Александр"}))
 	r := fakeRepo(p)
 	for _, query := range []string{"", " — "} {
-		if got, err := r.Search(t.Context(), query, 3); err != nil || len(got) != 0 {
+		if got, err := r.Search(t.Context(), query, ports.CRMSearchOptions{Limit: 3}); err != nil || len(got) != 0 {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.Search(t.Context(), "Семёнов", 0); err != nil || len(p.Calls()) != 0 {
+	if _, err := r.Search(t.Context(), "Семёнов", ports.CRMSearchOptions{Limit: 0}); err != nil || len(p.Calls()) != 0 {
 		t.Fatal("empty search made network calls")
 	}
-	got, err := r.Search(t.Context(), "Семёнов Саша", 3)
+	got, err := r.Search(t.Context(), "Семёнов Саша", ports.CRMSearchOptions{Limit: 3})
 	if err != nil || len(got) != 3 || got[0].ID != "10" || got[1].ID != "9" || got[2].ID != "3" {
 		t.Fatalf("ranked results: %+v; %v", got, err)
 	}
@@ -757,7 +757,7 @@ func TestSearchFilterBySourceWordCount(t *testing.T) {
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, listPage(nil, map[string]any{"id": 1, "title": tc.title}))
-			if _, err := fakeRepo(p).Search(t.Context(), tc.query, 50); err != nil {
+			if _, err := fakeRepo(p).Search(t.Context(), tc.query, ports.CRMSearchOptions{Limit: 50}); err != nil {
 				t.Fatal(err)
 			}
 			calls := p.CallsTo(itemList)
@@ -795,7 +795,7 @@ func TestSearchSelectiveEmptyRankReserve(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, tc.replies...)
 			repo := fakeRepo(p)
 			repo.policy.maxPages = tc.pages
-			got, err := repo.Search(t.Context(), "Иванов Александр", 50)
+			got, err := repo.Search(t.Context(), "Иванов Александр", ports.CRMSearchOptions{Limit: 50})
 			if !errors.Is(err, tc.wantErr) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.wantErr == ports.ErrCRMSearchIncomplete) {
 				t.Fatalf("search error = %v, want %v", err, tc.wantErr)
 			}
@@ -826,7 +826,7 @@ func TestSearchSelectiveReserveAndTypoShareBudget(t *testing.T) {
 	repo := fakeRepo(p)
 	repo.policy.maxPages = 3
 	repo.policy.expandTypos = true
-	got, err := repo.Search(t.Context(), "Иванов Александр", 50)
+	got, err := repo.Search(t.Context(), "Иванов Александр", ports.CRMSearchOptions{Limit: 50})
 	if !errors.Is(err, ports.ErrCRMSearchIncomplete) || len(got) != 1 || got[0].ID != "42" {
 		t.Fatalf("search = %v, %v, want candidate 42 and incomplete search", got, err)
 	}
@@ -857,7 +857,7 @@ func TestSearchSelectiveFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, tc.replies...)
-			got, err := fakeRepo(p).Search(t.Context(), "Семёнов Саша", 50)
+			got, err := fakeRepo(p).Search(t.Context(), "Семёнов Саша", ports.CRMSearchOptions{Limit: 50})
 			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) {
 				t.Fatalf("search error = %v, want %v", err, tc.want)
 			}
@@ -909,7 +909,7 @@ func TestSearchSelectiveFallbackSafeLog(t *testing.T) {
 				log.SetFlags(previousFlags)
 			})
 			p := b24test.NewPortal(t).On(itemList, tc.firstReply, listPage(nil))
-			if got, err := fakeRepo(p).Search(t.Context(), query, 50); err != nil || len(got) != 0 || len(p.CallsTo(itemList)) != 2 {
+			if got, err := fakeRepo(p).Search(t.Context(), query, ports.CRMSearchOptions{Limit: 50}); err != nil || len(got) != 0 || len(p.CallsTo(itemList)) != 2 {
 				t.Fatalf("search = %v, %v, calls = %d", got, err, len(p.CallsTo(itemList)))
 			}
 			logged := logs.String()
@@ -962,7 +962,7 @@ func TestSearchSelectiveFallbackContext(t *testing.T) {
 				repo := NewWithClient(b24.NewClient("https://example.invalid/rest/1/synthetic/",
 					b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})))
 				repo.policy.searchTimeout, repo.policy.callTimeout = timeout, 2*timeout
-				got, err := repo.Search(ctx, "Семёнов Саша", 50)
+				got, err := repo.Search(ctx, "Семёнов Саша", ports.CRMSearchOptions{Limit: 50})
 				if got != nil || !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) || calls != tc.calls {
 					t.Fatalf("search = %v, %v, %d calls", got, err, calls)
 				}
@@ -1006,7 +1006,7 @@ func TestSearchSelectiveCallTimeoutFallsBack(t *testing.T) {
 		}
 		repo.policy.callTimeout, repo.policy.searchTimeout = time.Second, 12*time.Second
 		started := time.Now()
-		got, err := repo.Search(t.Context(), "Семёнов Саша", 50)
+		got, err := repo.Search(t.Context(), "Семёнов Саша", ports.CRMSearchOptions{Limit: 50})
 		if err != nil || len(got) != 1 || got[0].ID != "42" || calls != 2 {
 			t.Fatalf("search = %v, %v, %d calls", got, err, calls)
 		}
@@ -1040,7 +1040,7 @@ func TestSearchConditionLimitCountsLeaves(t *testing.T) {
 	repo := fakeRepo(p)
 	// The selective filter has 16 leaves, while the deduplicated wide one has 8.
 	repo.policy.maxConditions = 8
-	got, err := repo.Search(t.Context(), "Семёнов Семёнов", 50)
+	got, err := repo.Search(t.Context(), "Семёнов Семёнов", ports.CRMSearchOptions{Limit: 50})
 	if got != nil || !errors.Is(err, errConditions) || len(p.Calls()) != 0 {
 		t.Fatalf("condition limit triggered fallback: %v, %v, %d calls", got, err, len(p.Calls()))
 	}
@@ -1069,7 +1069,7 @@ func TestSearchCursorAndBudget(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, tc.replies...)
 			r := fakeRepo(p)
 			r.policy.maxPages = tc.budget
-			got, err := r.Search(t.Context(), "Иванов", 50)
+			got, err := r.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
 			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || tc.want != nil && tc.want != ports.ErrCRMSearchIncomplete && got != nil || tc.want == nil && len(got) != 1 {
 				t.Fatalf("got %+v, %v, %d calls", got, err, len(p.Calls()))
 			}
@@ -1081,17 +1081,17 @@ func TestSearchCursorAndBudget(t *testing.T) {
 	p := b24test.NewPortal(t)
 	r := fakeRepo(p)
 	r.policy.maxConditions = 3
-	if got, err := r.Search(t.Context(), "Иванов", 50); got != nil || !errors.Is(err, errConditions) || !errors.Is(err, ports.ErrCRMSearchFailed) || len(p.Calls()) != 0 {
+	if got, err := r.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50}); got != nil || !errors.Is(err, errConditions) || !errors.Is(err, ports.ErrCRMSearchFailed) || len(p.Calls()) != 0 {
 		t.Fatalf("condition budget: %v %v", got, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := rank(ctx, nil, map[string]client.CRMClient{"1": {ID: "1"}}); !errors.Is(err, context.Canceled) {
+	if _, err := rank(ctx, nil, map[string]client.CRMClient{"1": {ID: "1"}}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("rank cancellation: %v", err)
 	}
 	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer stop()
-	if got, err := rank(expired, nil, nil); got != nil || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errPages) {
+	if got, err := rank(expired, nil, nil, nil); got != nil || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errPages) {
 		t.Fatalf("ranking deadline: %v, %v", got, err)
 	}
 }
@@ -1115,7 +1115,7 @@ func TestSearchDefaultPageBudget(t *testing.T) {
 				replies[i] = listPage(next, map[string]any{"id": i + 1, "title": "Иванов"})
 			}
 			p := b24test.NewPortal(t).On(itemList, replies...)
-			got, err := fakeRepo(p).Search(t.Context(), "Иванов", 50)
+			got, err := fakeRepo(p).Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
 			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) || len(got) != 20 || len(p.Calls()) != 20 {
 				t.Fatalf("got %d records, %v, %d calls", len(got), err, len(p.Calls()))
 			}
@@ -1127,7 +1127,7 @@ func TestSearchEmptyPartial(t *testing.T) {
 	p := b24test.NewPortal(t).On(itemList, listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Другой"}))
 	repo := fakeRepo(p)
 	repo.policy.maxPages = 1
-	got, err := repo.Search(t.Context(), "Иванов Иван", 50)
+	got, err := repo.Search(t.Context(), "Иванов Иван", ports.CRMSearchOptions{Limit: 50})
 	if !errors.Is(err, ports.ErrCRMSearchIncomplete) || got == nil || len(got) != 0 || len(p.Calls()) != 1 {
 		t.Fatalf("got %#v, %v, %d calls", got, err, len(p.Calls()))
 	}
@@ -1141,7 +1141,7 @@ func TestSearchCandidateWindowRespectsPageBudget(t *testing.T) {
 	p := b24test.NewPortal(t).On(itemList, listPage(nil, rows...))
 	repo := fakeRepo(p)
 	repo.policy.maxPages = 1
-	got, err := repo.Search(t.Context(), "Иванов Иван", 200)
+	got, err := repo.Search(t.Context(), "Иванов Иван", ports.CRMSearchOptions{Limit: 200})
 	if err != nil || len(got) != b24.DefaultPageSize || len(p.Calls()) != 1 {
 		t.Fatalf("window: %d records, %v, %d calls", len(got), err, len(p.Calls()))
 	}
@@ -1235,7 +1235,7 @@ func TestInFlightAndBetweenPageCancellation(t *testing.T) {
 				hc.Transport = cancelAfterRead{base: http.DefaultTransport, cancel: cancel}
 			}
 			r := NewWithClient(b24.NewClient(server.URL+"/rest/1/synthetic/", b24.WithHTTPClient(hc), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})))
-			got, err := r.Search(ctx, "Иванов", 50)
+			got, err := r.Search(ctx, "Иванов", ports.CRMSearchOptions{Limit: 50})
 			if !errors.Is(err, want) || got != nil || calls.Load() != 1 {
 				t.Fatalf("cancellation: %v, %v, %d", got, err, calls.Load())
 			}
@@ -1284,7 +1284,7 @@ func TestLoopbackProxy(t *testing.T) {
 	if _, err := repo.GetByID(t.Context(), "42"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Search(t.Context(), "Иванов", 5); err != nil {
+	if _, err := repo.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 5}); err != nil {
 		t.Fatal(err)
 	}
 	if len(requests) != 2 || <-requests != "POST /crm.item.get.json" || <-requests != "POST /crm.item.list.json" {
@@ -1352,5 +1352,83 @@ func TestWebhookRedirectDiagnostics(t *testing.T) {
 				t.Fatal("redirect exposed details in diagnostics")
 			}
 		}
+	}
+}
+
+func TestSearchBirthdayBeforeCandidateWindow(t *testing.T) {
+	const query = "Иванов"
+	const birthday = "2012-02-29"
+	target := &client.Date{Year: 2012, Month: 2, Day: 29}
+	rows := make([]map[string]any, 0, 203)
+	for id := 1000; id < 1202; id++ {
+		rows = append(rows, map[string]any{"id": id, titleField: "Иванов Иван"})
+	}
+	rows[201][birthdayField] = birthday + "T23:00:00-04:00"
+	rows = append(rows, map[string]any{"id": 1202, titleField: "Иванова Анна", birthdayField: birthday})
+	for _, tc := range []struct {
+		name      string
+		options   ports.CRMSearchOptions
+		wantFirst string
+	}{
+		{"site birthday", ports.CRMSearchOptions{Limit: 200, Birthday: target}, "1201"},
+		{"site without birthday", ports.CRMSearchOptions{Limit: 200}, "1000"},
+		{"site invalid birthday", ports.CRMSearchOptions{Limit: 200, Birthday: &client.Date{Year: 2011, Month: 2, Day: 29}}, "1000"},
+		{"manual", ports.CRMSearchOptions{Limit: 50}, "1000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const pageSize = b24.DefaultPageSize
+			var starts []int
+			repo := weakSearchRepo(t, func(_ *http.Request, params weakSearchRequest) ([]byte, error) {
+				starts = append(starts, params.Start)
+				if params.Start < 0 || params.Start >= len(rows) {
+					t.Fatalf("unexpected page start %d", params.Start)
+				}
+				end := min(params.Start+pageSize, len(rows))
+				var next *int
+				if end < len(rows) {
+					next = &end
+				}
+				return listPage(next, rows[params.Start:end]...), nil
+			})
+			got, err := repo.Search(t.Context(), query, tc.options)
+			if err != nil || len(got) != tc.options.Limit {
+				t.Fatalf("search returned %d records, err = %v", len(got), err)
+			}
+			if !reflect.DeepEqual(starts, []int{0, 50, 100, 150, 200}) {
+				t.Errorf("page starts = %v", starts)
+			}
+			if got[0].ID != tc.wantFirst {
+				t.Fatalf("first ID = %s, want %s", got[0].ID, tc.wantFirst)
+			}
+			for i, record := range got[1:] {
+				wantID := 1000 + i
+				if tc.wantFirst != "1201" {
+					wantID++
+				}
+				if record.ID != strconv.Itoa(wantID) {
+					t.Fatalf("record %d = %s, want %d", i+1, record.ID, wantID)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchNameScoreTakesPrecedenceOverBirthday(t *testing.T) {
+	repo := weakSearchRepo(t, func(_ *http.Request, _ weakSearchRequest) ([]byte, error) {
+		return listPage(nil,
+			map[string]any{"id": 1, titleField: "Иванов Иван Петрович"},
+			map[string]any{"id": 2, titleField: "Иванов Иван", birthdayField: "2012-02-29"},
+		), nil
+	})
+	birthday := client.Date{Year: 2012, Month: 2, Day: 29}
+	got, err := repo.Search(t.Context(), "Иванов Иван Петрович", ports.CRMSearchOptions{Limit: 2, Birthday: &birthday})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("search returned %d records, err = %v", len(got), err)
+	}
+	if got[0].ID != "1" || got[1].ID != "2" {
+		t.Fatalf("search IDs = [%s %s], want [1 2]", got[0].ID, got[1].ID)
+	}
+	if got[0].Birthday != nil || got[1].Birthday == nil || *got[1].Birthday != birthday {
+		t.Fatalf("search birthdays = [%v %v], want [nil %v]", got[0].Birthday, got[1].Birthday, birthday)
 	}
 }

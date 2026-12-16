@@ -18,7 +18,7 @@ type searchCRM struct {
 	clients   []client.CRMClient
 }
 
-func (f searchCRM) Search(context.Context, string, int) ([]client.CRMClient, error) {
+func (f searchCRM) Search(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	return f.clients, f.searchErr
 }
 func (searchCRM) GetByID(context.Context, string) (client.CRMClient, error) {
@@ -32,14 +32,14 @@ type searchSite struct {
 
 type candidateRecallCRM []client.CRMClient
 
-func (records candidateRecallCRM) Search(_ context.Context, query string, limit int) ([]client.CRMClient, error) {
+func (records candidateRecallCRM) Search(_ context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	queryTokens := client.TokenizeSearchQuery(query)
 	var candidates []client.CRMClient
 	for _, record := range records {
-		if len(candidates) == limit {
+		if len(candidates) == options.Limit {
 			break
 		}
-		if client.MatchNameTokens(queryTokens, client.TokenizeCRMName(record)) > 0 {
+		if client.MatchCRMNameTokens(queryTokens, client.CRMNameSearchRepresentations(record)) > 0 {
 			candidates = append(candidates, record)
 		}
 	}
@@ -172,14 +172,14 @@ func TestClientSearchInternalCRMTimeoutRemainsSourceUnavailable(t *testing.T) {
 type orderedSearchCRM struct {
 	order   *[]string
 	query   string
-	limit   int
+	options ports.CRMSearchOptions
 	clients []client.CRMClient
 	err     error
 }
 
-func (f *orderedSearchCRM) Search(_ context.Context, query string, limit int) ([]client.CRMClient, error) {
+func (f *orderedSearchCRM) Search(_ context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	*f.order = append(*f.order, "crm")
-	f.query, f.limit = query, limit
+	f.query, f.options = query, options
 	return f.clients, f.err
 }
 func (*orderedSearchCRM) GetByID(context.Context, string) (client.CRMClient, error) {
@@ -216,8 +216,8 @@ func TestSearchSiteCandidatesUsesOriginalFullNameAfterSITE(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sitePort.id != 73 || crm.query != name || crm.limit != 200 {
-				t.Fatalf("site ID/query/limit = %d/%q/%d", sitePort.id, crm.query, crm.limit)
+			if sitePort.id != 73 || crm.query != name || crm.options != (ports.CRMSearchOptions{Limit: 200, Birthday: birth}) {
+				t.Fatalf("site ID/query/options = %d/%q/%+v", sitePort.id, crm.query, crm.options)
 			}
 			if len(order) != 2 || order[0] != "site" || order[1] != "crm" {
 				t.Fatalf("call order = %v", order)
@@ -368,8 +368,8 @@ func TestSearchSiteCandidatesBirthdayBeforeLimit(t *testing.T) {
 	if len(got.Candidates) != 50 || !slices.Equal(got.Candidates, want) || !slices.Equal(input, original) {
 		t.Fatalf("unexpected visible candidates or mutated CRM results: %v", got.Candidates)
 	}
-	if _, err := s.SearchClients(t.Context(), name); err != nil || crm.limit != 50 {
-		t.Fatalf("manual search limit = %d, err = %v", crm.limit, err)
+	if _, err := s.SearchClients(t.Context(), name); err != nil || crm.options != (ports.CRMSearchOptions{Limit: 50}) {
+		t.Fatalf("manual search limit = %d, err = %v", crm.options.Limit, err)
 	}
 }
 
@@ -385,8 +385,8 @@ func TestSearchSiteCandidatesLowerNameScoreCanFallOutsideVisibleWindow(t *testin
 	crm := &orderedSearchCRM{order: &order, clients: candidates}
 	svc := NewClientSearchService(crm, searchSite{record: client.SiteClient{ID: 73, FullName: query, Birthday: birth}})
 	got, err := svc.SearchSiteCandidates(t.Context(), 73)
-	if err != nil || got.SearchStatus != SiteCandidateSearchCompleted || crm.limit != 200 || len(got.Candidates) != 50 {
-		t.Fatalf("search = %+v, %v, limit = %d", got, err, crm.limit)
+	if err != nil || got.SearchStatus != SiteCandidateSearchCompleted || crm.options.Limit != 200 || len(got.Candidates) != 50 {
+		t.Fatalf("search = %+v, %v, limit = %d", got, err, crm.options.Limit)
 	}
 	for _, candidate := range got.Candidates {
 		if candidate.ID == target.ID {
@@ -499,7 +499,7 @@ type manualGetCRM struct {
 	get func(context.Context, string) (client.CRMClient, error)
 }
 
-func (f manualGetCRM) Search(context.Context, string, int) ([]client.CRMClient, error) {
+func (f manualGetCRM) Search(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	panic("unexpected Search")
 }
 func (f manualGetCRM) GetByID(ctx context.Context, id string) (client.CRMClient, error) {
@@ -574,11 +574,11 @@ func TestGetCRMClientInternalTimeoutRemainsSourceError(t *testing.T) {
 
 type manualSearchReader struct {
 	searchCRM
-	search func(context.Context, string, int) ([]client.CRMClient, error)
+	search func(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error)
 }
 
-func (r manualSearchReader) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
-	return r.search(ctx, query, limit)
+func (r manualSearchReader) Search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
+	return r.search(ctx, query, options)
 }
 
 func TestSearchManualClients(t *testing.T) {
@@ -609,10 +609,10 @@ func TestSearchManualClients(t *testing.T) {
 				defer cancelDeadline()
 			}
 			calls := 0
-			reader := manualSearchReader{search: func(gotCtx context.Context, query string, limit int) ([]client.CRMClient, error) {
+			reader := manualSearchReader{search: func(gotCtx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 				calls++
-				if gotCtx != ctx || query != "Иван" || limit != 50 {
-					t.Fatalf("unexpected CRM call: context=%v query=%q limit=%d", gotCtx, query, limit)
+				if gotCtx != ctx || query != "Иван" || options != (ports.CRMSearchOptions{Limit: 50}) {
+					t.Fatalf("unexpected CRM call: context=%v query=%q options=%+v", gotCtx, query, options)
 				}
 				if tc.wantErr == context.Canceled {
 					cancel()
@@ -637,5 +637,18 @@ func TestSearchManualClients(t *testing.T) {
 				t.Fatalf("unexpected result: %+v", result)
 			}
 		})
+	}
+}
+
+func TestSearchSiteCandidatesRanksConflictingTitleByUF(t *testing.T) {
+	birth := &client.Date{Year: 2010, Month: 1, Day: 2}
+	crm := searchCRM{clients: []client.CRMClient{
+		{ID: "1", SourceFullName: "Петров Пётр"},
+		{ID: "2", SourceFullName: "Иванов Иван", LastName: "Петров", FirstName: "Пётр", Birthday: birth},
+	}}
+	site := searchSite{record: client.SiteClient{ID: 73, FullName: "Петров Пётр", Birthday: birth}}
+	got, err := NewClientSearchService(crm, site).SearchSiteCandidates(t.Context(), 73)
+	if err != nil || len(got.Candidates) != 2 || got.Candidates[0].ID != "2" || got.Candidates[1].ID != "1" {
+		t.Fatalf("search = %+v, %v, want equal name scores and matching birthday first", got, err)
 	}
 }

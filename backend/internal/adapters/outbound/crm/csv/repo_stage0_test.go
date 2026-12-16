@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 )
 
 func TestStage0RankingAndOriginalRecords(t *testing.T) {
@@ -28,7 +30,7 @@ func TestStage0RankingAndOriginalRecords(t *testing.T) {
 		}
 		repo := newRepo(t, header+strings.Join(rows, ""))
 		for _, limit := range []int{-1, 0, 1, 3, 6, 100} {
-			got, err := repo.Search(context.Background(), "соколов", limit)
+			got, err := repo.Search(context.Background(), "соколов", ports.CRMSearchOptions{Limit: limit})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -39,7 +41,7 @@ func TestStage0RankingAndOriginalRecords(t *testing.T) {
 		}
 	}
 	repo := newRepo(t, header+"x,Ёлкин Пётр-Амин Бек кызы,2000-01-01,Синтетическая организация\n")
-	got, err := repo.Search(context.Background(), "амин петя елкин", 10)
+	got, err := repo.Search(context.Background(), "амин петя елкин", ports.CRMSearchOptions{Limit: 10})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("original record search: %v, %v", got, err)
 	}
@@ -53,7 +55,7 @@ func TestStage0AliasRanking(t *testing.T) {
 		"p,Тестов Дашалия,2000-01-01,A\n"+
 		"a,Тестов Дарья,2000-01-01,A\n"+
 		"e,Тестов Даша,2000-01-01,A\n")
-	got, err := repo.Search(context.Background(), "даша", 10)
+	got, err := repo.Search(context.Background(), "даша", ports.CRMSearchOptions{Limit: 10})
 	if err != nil || !slices.Equal(ids(got), []string{"e", "a", "p"}) {
 		t.Fatalf("alias ranking: %v, %v", ids(got), err)
 	}
@@ -62,7 +64,7 @@ func TestStage0AliasRanking(t *testing.T) {
 func TestStage0EmptyAndCanceledSearch(t *testing.T) {
 	repo := newRepo(t, crmData)
 	for _, q := range []string{"", "  ", "—,;/", "неттакогоимени", strings.Repeat("иван ", 64)} {
-		got, err := repo.Search(context.Background(), q, 10)
+		got, err := repo.Search(context.Background(), q, ports.CRMSearchOptions{Limit: 10})
 		if err != nil || got == nil || len(got) != 0 {
 			t.Errorf("%q: %v, %v", q, got, err)
 		}
@@ -76,7 +78,7 @@ func TestStage0EmptyAndCanceledSearch(t *testing.T) {
 		want error
 	}{{canceled, context.Canceled}, {expired, context.DeadlineExceeded}} {
 		for _, q := range []string{"иван", ""} {
-			if _, err := repo.Search(tc.ctx, q, 10); !errors.Is(err, tc.want) {
+			if _, err := repo.Search(tc.ctx, q, ports.CRMSearchOptions{Limit: 10}); !errors.Is(err, tc.want) {
 				t.Errorf("context search: %v, want %v", err, tc.want)
 			}
 		}
@@ -112,7 +114,7 @@ func TestStage0CSVLoading(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := repo.Search(context.Background(), "петр", 100)
+			got, err := repo.Search(context.Background(), "петр", ports.CRMSearchOptions{Limit: 100})
 			if err != nil || !slices.Equal(ids(got), tc.want) {
 				t.Fatalf("records: %v, %v; want %v", ids(got), err, tc.want)
 			}
@@ -127,7 +129,7 @@ func TestStage0ExtendedSyntheticCandidates(t *testing.T) {
 		fmt.Fprintf(&content, "%03d,Синтетиков Александр Бек кызы,2000-01-01,Fixture\n", i)
 	}
 	repo := newRepo(t, content.String())
-	got, err := repo.Search(context.Background(), "кызы саша синтетиков", 50)
+	got, err := repo.Search(context.Background(), "кызы саша синтетиков", ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(got) != 50 {
 		t.Fatalf("extended fixture: %d, %v", len(got), err)
 	}
@@ -136,7 +138,7 @@ func TestStage0ExtendedSyntheticCandidates(t *testing.T) {
 			t.Errorf("position %d: %s", i, c.ID)
 		}
 	}
-	all, err := repo.Search(context.Background(), "александр", 200)
+	all, err := repo.Search(context.Background(), "александр", ports.CRMSearchOptions{Limit: 200})
 	if err != nil || len(all) != 120 {
 		t.Fatalf("distinct IDs lost: %d, %v", len(all), err)
 	}
@@ -158,7 +160,7 @@ func (c *stage0CancelDuringScan) Err() error {
 func TestStage0CancellationDuringScan(t *testing.T) {
 	repo := newRepo(t, crmData)
 	ctx := &stage0CancelDuringScan{Context: context.Background()}
-	got, err := repo.Search(ctx, "иванов", 10)
+	got, err := repo.Search(ctx, "иванов", ports.CRMSearchOptions{Limit: 10})
 	if !errors.Is(err, context.Canceled) || got != nil {
 		t.Fatalf("partial results after cancellation: %v, %v", got, err)
 	}

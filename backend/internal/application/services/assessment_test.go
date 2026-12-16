@@ -33,7 +33,7 @@ type fixture struct {
 }
 
 func (f *fixture) Now() time.Time { return f.now }
-func (f *fixture) Search(context.Context, string, int) ([]client.CRMClient, error) {
+func (f *fixture) Search(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	panic("unexpected search")
 }
 func (f *fixture) GetByID(context.Context, string) (client.CRMClient, error) {

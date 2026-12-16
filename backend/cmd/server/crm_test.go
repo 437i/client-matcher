@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/platform/config"
 )
@@ -17,7 +18,7 @@ func TestOpenCRM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := csvRepo.Search(t.Context(), "Иван", 50)
+	records, err := csvRepo.Search(t.Context(), "Иван", ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(records) == 0 {
 		t.Fatalf("CSV unavailable: %v", err)
 	}
@@ -38,7 +39,7 @@ func TestOpenCRM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records, err := bitrix.Search(t.Context(), "Иван", 50); err == nil || records != nil {
+	if records, err := bitrix.Search(t.Context(), "Иван", ports.CRMSearchOptions{Limit: 50}); err == nil || records != nil {
 		t.Fatalf("expected source error and no CSV fallback, got %d records", len(records))
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
@@ -53,7 +54,7 @@ func TestExpandedAliasesSiteFirstAndSave(t *testing.T) {
 					c := repo.records[i].client
 					c.SourceFullName = c.FullName()
 					repo.records[i].client = c
-					repo.records[i].tokens = client.TokenizeCRMName(c)
+					repo.records[i].representations = client.CRMNameSearchRepresentations(c)
 					repo.byID[c.ID] = c
 				}
 			}
@@ -64,7 +65,7 @@ func TestExpandedAliasesSiteFirstAndSave(t *testing.T) {
 						t.Fatal(err)
 					}
 					site := aliasSite{client.SiteClient{ID: 1, FullName: "Миша Петров", ShortName: "Миша", LastName: "Петров", Birthday: date}}
-					raw, err := repo.Search(t.Context(), "Миша Петров", 200)
+					raw, err := repo.Search(t.Context(), "Миша Петров", ports.CRMSearchOptions{Limit: 200})
 					if err != nil || !slices.Equal(ids(raw), []string{"a", "n", "z"}) {
 						t.Fatalf("Search = %v, %v", ids(raw), err)
 					}

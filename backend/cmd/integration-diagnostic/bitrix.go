@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/bitrix24"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	b24 "github.com/bitrix24/b24gosdk"
 )
@@ -543,7 +544,7 @@ func checkGet(ctx context.Context, sdk *b24.Client, o *observer, g *group, b bit
 
 func checkAdapterSearch(ctx context.Context, sdk *b24.Client, o *observer, g *group, b bitrixInput) {
 	o.reset()
-	records, err := bitrix24.NewDiagnosticRepo(sdk).Search(ctx, b.Search, 100)
+	records, err := bitrix24.NewDiagnosticRepo(sdk).Search(ctx, b.Search, ports.CRMSearchOptions{Limit: 100})
 	defer o.annotate(g, "adapter_search")
 	if status := o.status(nil); status != "PASS" {
 		g.Checks["adapter_search"] = status

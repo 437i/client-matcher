@@ -81,7 +81,7 @@ type stubCRM struct {
 	getCalls  int
 }
 
-func (s *stubCRM) Search(context.Context, string, int) ([]client.CRMClient, error) {
+func (s *stubCRM) Search(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	if s.searchErr != nil {
 		return nil, s.searchErr
 	}

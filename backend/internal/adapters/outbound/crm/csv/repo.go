@@ -1,6 +1,7 @@
 package csv
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,9 +19,9 @@ var ErrDuplicateID = errors.New("duplicate id")
 var crmHeader = []string{"id", "title", "birthday", "clinic"}
 
 type record struct {
-	client client.CRMClient
-	tokens []client.SearchToken // поисковые формы слов ФИО
-	key    string               // стабильный ключ сортировки при равной релевантности
+	client          client.CRMClient
+	representations [][]client.SearchToken
+	key             string // стабильный ключ сортировки при равной релевантности
 }
 
 // CSVCRMRepo — реализация ports.CRMReader поверх CSV-файла. После создания
@@ -52,11 +53,10 @@ func NewCSVCRMRepo(path string) (*CSVCRMRepo, error) {
 		}
 		repo.byID[cl.ID] = cl
 
-		tokens := client.TokenizeCRMName(cl)
 		repo.records = append(repo.records, record{
-			client: cl,
-			tokens: tokens,
-			key:    client.NormalizeName(cl.FullName()) + "\x00" + cl.ID,
+			client:          cl,
+			representations: client.CRMNameSearchRepresentations(cl),
+			key:             client.NormalizeName(cl.FullName()) + "\x00" + cl.ID,
 		})
 	}
 
@@ -86,44 +86,48 @@ func parseRow(f []string) (client.CRMClient, error) {
 // Search ищет по любым словам ФИО, независимо от их порядка. Сначала идут
 // точные совпадения, затем варианты имён, префиксы, подстроки и единичные
 // опечатки. Результаты остаются кандидатами: этот поиск не подтверждает личность.
-func (r *CSVCRMRepo) Search(ctx context.Context, query string, limit int) ([]client.CRMClient, error) {
+func (r *CSVCRMRepo) Search(ctx context.Context, query string, options ports.CRMSearchOptions) ([]client.CRMClient, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	result := make([]client.CRMClient, 0)
 	queryTokens := client.TokenizeSearchQuery(query)
-	if len(queryTokens) == 0 || limit <= 0 {
+	if len(queryTokens) == 0 || options.Limit <= 0 {
 		return result, nil
 	}
 
 	type rankedRecord struct {
-		record record
-		score  int
+		record        record
+		score         int
+		birthdayMatch bool
 	}
 	ranked := make([]rankedRecord, 0)
 	for _, rec := range r.records {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		score := client.MatchNameTokens(queryTokens, rec.tokens)
+		score := client.MatchCRMNameTokens(queryTokens, rec.representations)
 		if score > 0 {
-			ranked = append(ranked, rankedRecord{record: rec, score: score})
+			ranked = append(ranked, rankedRecord{record: rec, score: score, birthdayMatch: client.SameBirthday(options.Birthday, rec.client.Birthday)})
 		}
 	}
 
 	slices.SortFunc(ranked, func(a, b rankedRecord) int {
-		if a.score > b.score {
-			return -1
+		if order := cmp.Compare(b.score, a.score); order != 0 {
+			return order
 		}
-		if a.score < b.score {
+		if a.birthdayMatch != b.birthdayMatch {
+			if a.birthdayMatch {
+				return -1
+			}
 			return 1
 		}
 		return strings.Compare(a.record.key, b.record.key)
 	})
 
-	if len(ranked) > limit {
-		ranked = ranked[:limit]
+	if len(ranked) > options.Limit {
+		ranked = ranked[:options.Limit]
 	}
 	for _, item := range ranked {
 		cl := item.record.client

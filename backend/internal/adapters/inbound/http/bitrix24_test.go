@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -441,5 +442,90 @@ func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestBitrixSearchConflictingTitleAndUF(t *testing.T) {
+	const title = "Иванов Иван"
+	for _, tc := range []struct {
+		query, first, conflictCode string
+	}{
+		{"Петров Иван", "Иван", "crm_title_uf_conflict"},
+		{"Петров Пётр", "Пётр", "crm_title_uf_role_uncertain"},
+	} {
+		t.Run(tc.conflictCode, func(t *testing.T) {
+			row := map[string]any{
+				"id": 1, "title": title, "ufCrm7_1657182997586": "Петров", "ufCrm7_1656048402": tc.first,
+			}
+			listCalls := 0
+			transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
+				defer req.Body.Close()
+				var body []byte
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/crm.item.list.json"):
+					listCalls++
+					body = b24test.WrappedListResult("items", []any{row}, nil, nil)
+				case strings.HasSuffix(req.URL.Path, "/crm.item.get.json"):
+					body = b24test.Result(map[string]any{"item": row})
+				default:
+					t.Fatalf("unexpected Bitrix method %s", req.URL.Path)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})
+			sdk := b24.NewClient("https://example.invalid/rest/1/synthetic/", b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
+			site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: tc.query}}
+			srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), site)
+			for _, route := range []struct {
+				name, method, path, request string
+			}{
+				{"SITE-first", http.MethodGet, "/api/v1/site-clients/73/candidates", ""},
+				{"manual POST", http.MethodPost, manualSearchPath, fmt.Sprintf("{\"mode\":\"name\",\"query\":%q}", tc.query)},
+				{"legacy GET", http.MethodGet, "/api/v1/crm-clients?q=" + url.QueryEscape(tc.query), ""},
+			} {
+				t.Run(route.name, func(t *testing.T) {
+					before := listCalls
+					rec := do(t, srv, route.method, route.path, route.request)
+					var cards []json.RawMessage
+					if rec.Code != http.StatusOK {
+						t.Fatalf("search: %d %s", rec.Code, rec.Body)
+					}
+					if route.name == "legacy GET" {
+						if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil {
+							t.Fatal(err)
+						}
+					} else if route.name == "manual POST" {
+						cards = assertManualSearchSuccess(t, rec, "completed", 1)
+					} else {
+						var result map[string]json.RawMessage
+						if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+							t.Fatal(err)
+						}
+						assertKeys(t, result, []string{"site_client", "candidates", "search_status"})
+						if string(result["search_status"]) != "\"completed\"" {
+							t.Fatalf("search status: %s", result["search_status"])
+						}
+						if err := json.Unmarshal(result["candidates"], &cards); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if len(cards) != 1 || listCalls-before != 1 {
+						t.Fatalf("cards = %s, Bitrix calls = %d, want one card and one call", cards, listCalls-before)
+					}
+					assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
+					var card handlers.CRMClientResponse
+					if err := json.Unmarshal(cards[0], &card); err != nil || card.ID != "1" || card.FullName != title {
+						t.Fatalf("candidate: %+v (%v)", card, err)
+					}
+				})
+			}
+			rec := do(t, srv, http.MethodPost, assessmentPath, "{\"crm_id\":\"1\",\"site_id\":\"73\"}")
+			var result handlers.AssessmentResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.Status != "requires_confirmation" || !result.ConfirmationRequired {
+				t.Fatalf("assessment: %d %s (%v)", rec.Code, rec.Body, err)
+			}
+			if !slices.ContainsFunc(result.CRMNameConflicts, func(conflict handlers.AssessmentConflictResponse) bool { return conflict.Code == tc.conflictCode }) {
+				t.Fatalf("assessment conflicts: %+v, want %s", result.CRMNameConflicts, tc.conflictCode)
+			}
+		})
 	}
 }
