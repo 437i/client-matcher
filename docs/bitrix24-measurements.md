@@ -1,5 +1,7 @@
 # Протокол эксплуатационных замеров Bitrix24
 
+Итоговый пилотный отчёт: [bitrix24-measurements-report.md](bitrix24-measurements-report.md).
+
 Реальный портал, развёртывание и сбор логов доступны только владельцу. AI-агенты работают с синтетическими данными. Инфраструктура разрешает `crm.deal.list`, `crm.deal.get`, `crm.deal.fields`, `crm.status.list`, `crm.item.list`, `crm.item.get`, `crm.item.fields`. Для этих замеров используются только три `crm.item.*` из списка.
 
 ## Подготовка

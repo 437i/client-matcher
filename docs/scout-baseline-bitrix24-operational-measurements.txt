@@ -1,0 +1,230 @@
+═══════════════════════════════════════════════════════════════════════════
+Token Analysis: Session ses_d815e711affefCgBvpD9bydjg5
+Model: deepseek-v4.1-flash-1017-free
+═══════════════════════════════════════════════════════════════════════════
+
+WARNINGS
+───────────────────────────────────────────────────
+- Could not fetch the OpenCode skill catalog. Available-skill system-prompt estimates were skipped.
+
+TOKEN BREAKDOWN BY CATEGORY
+─────────────────────────────────────────────────────────────────────────
+Locally tokenized retained message content (estimate):
+This is a content inventory, not billable usage or an exact active-context snapshot.
+Generated system prompts, provider framing, tool-call arguments, and media are not included.
+
+Input Categories:
+  USER      █████████░░░░░░░░░░░░░░░░░░░░░    31.2% (26,525)
+  TOOLS     █████████████████████░░░░░░░░░    68.8% (58,403)
+
+  Subtotal: 84,928 estimated input tokens
+
+Output Categories:
+  ASSISTANT ██████░░░░░░░░░░░░░░░░░░░░░░░░    19.6% (40,898)
+  REASONING ████████████████████████░░░░░░   80.4% (167,983)
+
+  Subtotal: 208,881 estimated output tokens
+
+Local Content Total: 293,809 tokens (estimated)
+
+TOOL USAGE BREAKDOWN
+─────────────────────────────────────────────────────────────────────────
+bash                 ███████████████████████░░░░░░░    76.9% (44,887)  135x
+read                 ██████░░░░░░░░░░░░░░░░░░░░░░░░    21.5% (12,584)   35x
+edit                 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░        1.3% (780)  117x
+task                 ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░         0.1% (63)    9x
+write                ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░         0.1% (40)    6x
+b24-dev-mcp_bitrix-search ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░         0.0% (21)    3x
+b24-dev-mcp_bitrix-method-details ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░          0.0% (7)    1x
+tokenscope           ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░          0.0% (7)    2x
+b24-dev-mcp_bitrix-article-details ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░          0.0% (7)    1x
+webfetch             ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░          0.0% (7)    1x
+
+TOP CONTRIBUTORS
+─────────────────────────────────────────────────────────────────────────
+• bash                         44,887 tokens (15.3%)
+• User#17                      15,381 tokens (5.2%)
+• read                         12,584 tokens (4.3%)
+• Reasoning#125                11,094 tokens (3.8%)
+• Reasoning#127                8,954 tokens (3.0%)
+
+═══════════════════════════════════════════════════════════════════════════
+MOST RECENT RECORDED PROVIDER STEP
+─────────────────────────────────────────────────────────────────────────
+
+Raw telemetry from last API response:
+  Input (fresh):          2,522 tokens
+  Cache read:           480,256 tokens
+  Output:                 1,114 tokens
+  Reasoning:                727 tokens
+  Provider total:       484,619 tokens
+  ─────────────────────────────────────
+  Total:                484,619 tokens
+
+═══════════════════════════════════════════════════════════════════════════
+RECORDED USAGE SNAPSHOT (139 completed provider steps)
+─────────────────────────────────────────────────────────────────────────
+
+Assistant messages observed: 142 (structural count)
+
+Recoverable usage recorded before this TokenScope tool invocation completes:
+
+  Input tokens:       5,613,646 (fresh tokens across all calls)
+  Cache read:        35,590,528 (cached tokens across all calls)
+  Cache write:                0 (tokens written to cache)
+  Output tokens:        202,382 (all model responses)
+  Reasoning tokens:     167,880 (thinking/reasoning)
+  ─────────────────────────────────────
+  Recorded Total:    41,574,436 tokens (non-overlapping usage buckets)
+  Cache read calls:         128 / 139
+  Cache write calls:          0 / 139
+
+═══════════════════════════════════════════════════════════════════════════
+ESTIMATED API-RATE COST (OpenCode recorded $0)
+─────────────────────────────────────────────────────────────────────────
+
+A zero OpenCode-recorded cost can mean subscription, free/local usage, or zero/missing pricing metadata.
+The public API-rate estimate is shown separately; it is not an invoice.
+
+  Input tokens:       5,613,646 × $0.00/M  = $0.0000
+  Output tokens:        370,262 × $0.00/M  = $0.0000
+  Cache read:        35,590,528 × $0.00/M  = $0.0000
+─────────────────────────────────────────────────────────────────────────
+ESTIMATED TOTAL: $0.0000
+
+Note: This estimate uses live OpenCode model metadata when available, then bundled models.json pricing.
+Actual API costs may vary based on provider and context size.
+
+═══════════════════════════════════════════════════════════════════════════
+AVAILABLE SUBAGENTS (in task tool definition)
+─────────────────────────────────────────────────────────────────────────
+
+These subagents are embedded in the task tool description whenever that tool is enabled for a provider request.
+
+  Subagent               Description                                        Tokens
+  ───────────────────────────────────────────────────────────────────────
+  architect              Независимый архитектор, консультант по требования…     ~24
+  reviewer               Независимый аудит по переданному diff и фрагмента…     ~22
+  scout                  Read-only исследователь кода, спецификаций и доку…     ~16
+  ───────────────────────────────────────────────────────────────────────
+  Total: ~62 tokens (3 subagents available)
+
+  Note: Full task tool description is ~565 tokens (includes instructions/examples).
+
+═══════════════════════════════════════════════════════════════════════════
+TOOL DEFINITION COSTS (Tokenized from OpenCode tool metadata)
+─────────────────────────────────────────────────────────────────────────
+
+  Tool                Est. Tokens   Args   Complexity
+  ───────────────────────────────────────────────────────────────────
+  bash                     ~1,305       3   simple
+  task                       ~824       5   simple
+  todowrite                  ~694       1   complex (arrays/objects)
+  edit                       ~494       4   simple
+  read                       ~468       3   simple
+  question                   ~460       1   complex (arrays/objects)
+  webfetch                   ~366       3   simple
+  grep                       ~334       3   simple
+  glob                       ~287       2   simple
+  write                      ~271       2   simple
+  tokenscope                 ~205       3   simple
+  skill                      ~173       1   simple
+  invalid                    ~105       2   simple
+  ───────────────────────────────────────────────────────────────────
+  Total:             ~      5,986 tokens (13 tools returned by metadata)
+
+  Note: Tokenized from the current OpenCode tool descriptions and JSON schemas.
+        Active-agent permissions, MCP tools, and provider schema transforms may differ.
+
+═══════════════════════════════════════════════════════════════════════════
+CACHE EFFICIENCY
+─────────────────────────────────────────────────────────────────────────
+
+  Token Distribution:
+    Cache Read:        35,590,528 tokens   ██████████████████████████░░░░  86.4%
+    Fresh Input:        5,613,646 tokens   ████░░░░░░░░░░░░░░░░░░░░░░░░░░  13.6%
+  ───────────────────────────────────────────────────────────────────
+  Cache Hit Rate:      86.4% (cache read / (cache read + fresh input))
+
+  Cost Analysis (deepseek-v4.1-flash-1017-free @ $0.00/M input, $0.00/M cache read, $0.00/M cache write):
+    Without caching:   $0.0000  (41,204,174 tokens x $0.00/M)
+    With caching:      $0.0000  (fresh x $0.00/M + cache read x $0.00/M + cache write x $0.00/M)
+  ───────────────────────────────────────────────────────────────────
+  Cost Savings:        $0.0000  (0.0% reduction)
+  Effective Rate:      $0.00/M tokens  (vs. $0.00/M standard)
+
+═══════════════════════════════════════════════════════════════════════════
+SUBAGENT COSTS (9 child sessions, 27 completed provider steps)
+─────────────────────────────────────────────────────────────────────────
+
+Displayed subagent costs use OpenCode-recorded child cost when available, otherwise estimated API-rate cost.
+
+  scout                        $0.0000  (332,512 tokens, 8 steps)
+  scout                        $0.0000  (479,734 tokens, 10 steps)
+  reviewer                  $0.03229769  (54,225 tokens, 1 steps)
+  reviewer                  $0.01699019  (32,569 tokens, 1 steps)
+  reviewer                  $0.04886622  (144,982 tokens, 3 steps)
+  reviewer                  $0.04898175  (72,361 tokens, 1 steps)
+  reviewer                  $0.03266588  (52,244 tokens, 1 steps)
+  reviewer                  $0.03202031  (49,853 tokens, 1 steps)
+  reviewer                  $0.0270109  (44,268 tokens, 1 steps)
+─────────────────────────────────────────────────────────────────────────
+Subagent Total:            $0.23883294  (1,262,748 tokens, 27 steps)
+
+═══════════════════════════════════════════════════════════════════════════
+SUMMARY
+─────────────────────────────────────────────────────────────────────────
+
+  Cost basis: OpenCode-recorded where nonzero; otherwise estimated API-rate cost.
+
+                          Cost        Tokens      Provider Steps
+  Main session:      $    0.0000    41,574,436           139
+  Subagents:         $0.23883294     1,262,748            27
+─────────────────────────────────────────────────────────────────────────
+  TOTAL:             $0.23883294    42,837,184           166
+
+═══════════════════════════════════════════════════════════════════════════
+
+ПИЛОТ SCOUT: УЧЁТ ВЫЗОВОВ И РЕКОМЕНДАЦИЯ
+═══════════════════════════════════════════════════════════════════════════
+
+Модель координатора: deepseek-v4.1-flash-1017-free
+Сессия: ses_d815e711affefCgBvpD9bydjg5
+Основная сессия: 41 574 436 токенов, 139 provider steps; fresh input 5 613 646,
+cache read 35 590 528 (86,4%), output 202 382, reasoning 167 880; локальная
+оценка содержимого 293 809. Токены исполнителя Codex CLI и замеры владельца
+в TokenScope координатора не входят.
+
+Субагенты: 9 дочерних сессий, 27 steps, 1 262 748 токенов, $0.23883294.
+- scout ×2: 332 512 токенов / 8 steps (COMPLETE, полезен) и 479 734 / 10 steps
+  (пустой результат — сбой); итого 812 246 токенов / 18 steps.
+- reviewer ×7: 450 502 токена / 9 steps; в фазе Code Review три вызова
+  вернули пустой результат, финальный Code Review — READY WITH NOTES.
+
+Делегированные scout задачи:
+1. «Возможности integration-diagnostic для 4 направлений» — область
+   backend/cmd/integration-diagnostic + docs/spec; отчёт в требуемом лимите,
+   полезен, критичные факты перепроверены координатором по коду; галлюцинаций
+   не выявлено.
+2. «Логирование и метрики backend» — область bitrix24/services/http/domain;
+   вернул пустой ответ; повторно не делегировалось, координатор исследовал
+   напрямую.
+
+Ошибки/повторы: 1 из 2 вызовов scout завершился пустым результатом с высоким
+расходом (479 734 токена / 10 steps); повторных исследований scout не было,
+критичные факты проверялись координатором напрямую. Reviewer возвращал пустой
+результат в Code Review до успешного финального вызова; повторы/узкие материалы
+потребовали дополнительных токенов (см. reviewer ×7 выше).
+
+Оценка и рекомендация: scout полезен для узкой многофайловой разведки, но
+результативность в этом пакете 1/2 при заметном расходе на пустой вызов.
+Рекомендация: ограничить сценарии scout — один узкий вызов на пакет с чётким
+вопросом и обязательной проверкой критичных фактов координатором; при пустом
+ответе не повторять без уточнения, при повторных сбоях в следующих пакетах —
+пересмотреть целесообразность пилота. Полностью отключать по одному пакету
+не рекомендуется.
+
+Ограничения отчёта: предупреждение TokenScope — не удалось получить каталог
+skills OpenCode, оценки доступных skills пропущены; отчёт снят на финальном
+шаге пакета до сохранения этого файла; после сохранения содержательные правки
+не вносятся; конфигурация scout и docs/scout-pilot.md не изменялись.
