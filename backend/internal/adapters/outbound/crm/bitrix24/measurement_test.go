@@ -252,7 +252,7 @@ func TestSearchMeasurementSecondPageFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := repo.Search(t.Context(), "Синтетический", ports.CRMSearchOptions{Limit: 50})
-	if got != nil || !errors.Is(err, ports.ErrCRMSourceUnavailable) || errors.Is(err, ports.ErrCRMSearchIncomplete) {
+	if len(got) != 1 || !errors.Is(err, ports.ErrCRMSourceUnavailable) || !errors.Is(err, ports.ErrCRMSearchIncomplete) {
 		t.Fatalf("unexpected search result: %v, %v", got, err)
 	}
 	events := searchLogRecords(t, logs.Bytes(), "INFO")
@@ -260,7 +260,7 @@ func TestSearchMeasurementSecondPageFailure(t *testing.T) {
 		t.Fatalf("expected one event, got %d", len(events))
 	}
 	event := events[0]
-	for key, want := range map[string]any{"outcome": "error", "error_category": "server", "pages_read": float64(1), "http_attempts": float64(2), "http_failures": float64(1), "candidates_returned": float64(0)} {
+	for key, want := range map[string]any{"outcome": "partial", "error_category": "server", "pages_read": float64(1), "http_attempts": float64(2), "http_failures": float64(1), "candidates_returned": float64(1)} {
 		if event[key] != want {
 			t.Errorf("%s=%v want %v", key, event[key], want)
 		}

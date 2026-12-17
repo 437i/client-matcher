@@ -885,13 +885,20 @@ func TestManualSearchIDAndContext(t *testing.T) {
 
 func assertManualSearchSuccess(t *testing.T, rec *httptest.ResponseRecorder, status string, count int) []json.RawMessage {
 	t.Helper()
+	reason := ""
+	if status == "partial" {
+		reason = "page_budget_exceeded"
+	}
+	return assertManualSearchResult(t, rec, status, reason, count)
+}
+
+func assertManualSearchResult(t *testing.T, rec *httptest.ResponseRecorder, status, reason string, count int) []json.RawMessage {
+	t.Helper()
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
 		t.Fatalf("HTTP %d %s (%v)", rec.Code, rec.Body, rec.Header())
 	}
 	keys := []string{"candidates", "search_status"}
-	reason := ""
-	if status == "partial" {
-		reason = "page_budget_exceeded"
+	if reason != "" {
 		keys = append(keys, "search_reason")
 	}
 	assertJSONKeys(t, rec.Body.Bytes(), keys)

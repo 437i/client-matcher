@@ -1,6 +1,11 @@
 package http_test
 
 import (
+	"context"
+	"net/http/httptest"
+	"testing/synctest"
+	"time"
+
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -97,17 +102,28 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 				if calls != wantCalls {
 					t.Fatalf("got %d calls, want %d. HTTP %d %s", calls, wantCalls, rec.Code, rec.Body)
 				}
+				status, reason := "completed", ""
+				count := 2
 				switch outcome {
-				case "source error", "late transport error":
-					assertManualSearchError(t, rec, http.StatusServiceUnavailable, "crm_source_unavailable")
-					return
-				case "late invalid response":
-					assertManualSearchError(t, rec, http.StatusBadGateway, "crm_source_invalid_response")
-					return
-				}
-				if outcome == "budget" && route.name == "manual GET" {
-					assertManualSearchError(t, rec, http.StatusBadGateway, "crm_search_failed")
-					return
+				case "source error", "late transport error", "late invalid response":
+					if route.name == "manual GET" {
+						if outcome == "late invalid response" {
+							assertManualSearchError(t, rec, http.StatusBadGateway, "crm_source_invalid_response")
+						} else {
+							assertManualSearchError(t, rec, http.StatusServiceUnavailable, "crm_source_unavailable")
+						}
+						return
+					}
+					status, reason = "partial", "read_failed"
+					if outcome == "source error" {
+						count = 1
+					}
+				case "budget":
+					if route.name == "manual GET" {
+						assertManualSearchError(t, rec, http.StatusBadGateway, "crm_search_failed")
+						return
+					}
+					status, reason = "partial", "page_budget_exceeded"
 				}
 				if rec.Code != http.StatusOK {
 					t.Fatalf("HTTP %d %s", rec.Code, rec.Body)
@@ -115,20 +131,12 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 				var cards []handlers.CRMClientResponse
 				if route.name == "SITE-first" {
 					var result handlers.SiteCandidateSearchResponse
-					status, reason := "completed", ""
-					if outcome == "budget" {
-						status, reason = "partial", "page_budget_exceeded"
-					}
 					if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.SearchStatus != status || result.SearchReason != reason {
 						t.Fatalf("SITE-first response = %s (%v)", rec.Body, err)
 					}
 					cards = result.Candidates
 				} else if route.name == "manual POST" {
-					status := "completed"
-					if outcome == "budget" {
-						status = "partial"
-					}
-					raw := assertManualSearchSuccess(t, rec, status, 2)
+					raw := assertManualSearchResult(t, rec, status, reason, count)
 					for _, item := range raw {
 						var card handlers.CRMClientResponse
 						if err := json.Unmarshal(item, &card); err != nil {
@@ -139,7 +147,7 @@ func TestBitrixWeakReserveSearchResponses(t *testing.T) {
 				} else if err := json.Unmarshal(rec.Body.Bytes(), &cards); err != nil {
 					t.Fatalf("manual response = %s (%v)", rec.Body, err)
 				}
-				if len(cards) != 2 || cards[0].ID != "1" || cards[1].ID != "2" {
+				if len(cards) != count || cards[0].ID != "1" || count == 2 && cards[1].ID != "2" {
 					t.Fatalf("expected both ranked candidates, got %s", rec.Body)
 				}
 			})
@@ -170,51 +178,80 @@ func TestBitrixManualSearchConditionBudget(t *testing.T) {
 func TestSiteCandidatesBitrixSecondPageFailure(t *testing.T) {
 	const private = "PRIVATE_SYNTHETIC_BITRIX_RESPONSE"
 	const webhook = "https://example.invalid/rest/1/synthetic-webhook/"
-	firstPage := b24test.WrappedListResult("items", []any{map[string]any{"id": 1, "title": "Иванов Иван"}}, b24test.Ptr(50), nil)
 	for _, tc := range []struct {
-		name   string
-		body   string
-		status int
-		code   string
+		name, body, code string
+		upstream, legacy int
+		empty            bool
 	}{
-		{"access denied", string(b24test.ErrorBody("ACCESS_DENIED", private)), http.StatusServiceUnavailable, "crm_source_unavailable"},
-		{"search failed", string(b24test.ErrorBody("INVALID_FILTER", private)), http.StatusBadGateway, "crm_search_failed"},
-		{"invalid response structure", `{"result":{"items":{}},"next":null}`, http.StatusBadGateway, "crm_source_invalid_response"},
+		{"server", private, "crm_source_unavailable", 503, 503, false},
+		{"forbidden", string(b24test.ErrorBody("ACCESS_DENIED", private)), "crm_source_unavailable", 403, 503, false},
+		{"REST error", string(b24test.ErrorBody("INVALID_FILTER", private)), "crm_search_failed", 400, 502, false},
+		{"invalid structure", `{"result":{"items":{}}}`, "crm_source_invalid_response", 200, 502, false},
+		{"invalid birthday", string(b24test.WrappedListResult("items", []any{map[string]any{"id": 2, "ufCrm7_1656048422": private}}, nil, nil)), "invalid_source_client_data", 200, 502, false},
+		{"empty partial", private, "crm_source_unavailable", 503, 503, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
-
-			pages := []string{string(firstPage), tc.body}
-			calls := 0
-			transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
-				if req.Body != nil {
+		for _, route := range []struct{ name, method, path, body string }{
+			{"site", http.MethodGet, "/api/v1/site-clients/73/candidates", ""},
+			{"manual", http.MethodPost, manualSearchPath, `{"mode":"name","query":"Иванов"}`},
+			{"legacy", http.MethodGet, "/api/v1/crm-clients?q=Иванов", ""},
+		} {
+			t.Run(tc.name+"/"+route.name, func(t *testing.T) {
+				var logs bytes.Buffer
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(previous) })
+				rows := []any{}
+				if !tc.empty {
+					rows = append(rows, map[string]any{"id": 1, "title": "Иванов Иван"})
+				}
+				firstPage := b24test.WrappedListResult("items", rows, b24test.Ptr(50), nil)
+				calls := 0
+				transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
 					defer req.Body.Close()
+					calls++
+					if !strings.HasSuffix(req.URL.Path, "/crm.item.list.json") || calls > 2 {
+						t.Fatalf("unexpected Bitrix request on call %d", calls)
+					}
+					if calls == 1 {
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(firstPage))}, nil
+					}
+					return &http.Response{StatusCode: tc.upstream, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				})
+				sdk := b24.NewClient(webhook, b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
+				site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: "Иванов"}}
+				srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), site)
+				rec := do(t, srv, route.method, route.path, route.body)
+				switch route.name {
+				case "legacy":
+					assertManualSearchError(t, rec, tc.legacy, tc.code)
+				case "manual":
+					cards := assertManualSearchResult(t, rec, "partial", "read_failed", len(rows))
+					if !tc.empty && !bytes.Contains(cards[0], []byte(`"id":"1"`)) {
+						t.Fatalf("unexpected card: %s", cards[0])
+					}
+				case "site":
+					var result handlers.SiteCandidateSearchResponse
+					if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json; charset=utf-8" || result.SearchStatus != "partial" || result.SearchReason != "read_failed" || result.Candidates == nil || len(result.Candidates) != len(rows) {
+						t.Fatalf("SITE-first response = %d %s (%v)", rec.Code, rec.Body, err)
+					}
+					assertJSONKeys(t, rec.Body.Bytes(), []string{"site_client", "candidates", "search_status", "search_reason"})
+					if !tc.empty && result.Candidates[0].ID != "1" {
+						t.Fatalf("unexpected card: %s", rec.Body)
+					}
 				}
-				if !strings.HasSuffix(req.URL.Path, "/crm.item.list.json") || calls >= len(pages) {
-					t.Fatalf("unexpected Bitrix request on call %d: %s", calls+1, req.URL.Path)
+				if calls != 2 {
+					t.Fatalf("Bitrix calls = %d", calls)
 				}
-				body := pages[calls]
-				calls++
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+				for _, marker := range []string{private, "synthetic-webhook"} {
+					if strings.Contains(rec.Body.String(), marker) || strings.Contains(logs.String(), marker) {
+						t.Fatal("source details leaked")
+					}
+				}
+				if strings.Contains(logs.String(), "Иванов") {
+					t.Fatal("name leaked to logs")
+				}
 			})
-			sdk := b24.NewClient(webhook, b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
-			crm := bitrix24.NewWithClient(sdk)
-			site := &siteCandidateSite{record: client.SiteClient{ID: 73, FullName: "Иван Иванов"}}
-			srv := newSiteCandidateTestServer(t, crm, site)
-			rec := do(t, srv, http.MethodGet, "/api/v1/site-clients/73/candidates", "")
-			if calls != len(pages) || rec.Code != tc.status || errCode(t, rec) != tc.code {
-				t.Fatalf("got %d Bitrix calls and HTTP %d %s, want two calls and %d %s", calls, rec.Code, rec.Body, tc.status, tc.code)
-			}
-			assertJSONKeys(t, rec.Body.Bytes(), []string{"code", "message"})
-			for _, marker := range []string{private, "synthetic-webhook", "Иванов Иван", "Иван Иванов"} {
-				if strings.Contains(rec.Body.String(), marker) || strings.Contains(logs.String(), marker) {
-					t.Error("source details leaked to HTTP response or logs")
-				}
-			}
-		})
+		}
 	}
 }
 
@@ -388,7 +425,7 @@ func TestBitrixWorkflowAssessmentNameConflicts(t *testing.T) {
 }
 
 func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
-	for _, mode := range []string{"name", "id"} {
+	for _, mode := range []string{"name first page", "name later page", "id"} {
 		for _, tc := range []struct {
 			name, body string
 			status     int
@@ -409,7 +446,7 @@ func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
 						defer req.Body.Close()
 					}
 					suffix := "/crm.item.get.json"
-					if mode == "name" {
+					if mode != "id" {
 						suffix = "/crm.item.list.json"
 					}
 					if !strings.HasSuffix(req.URL.Path, suffix) {
@@ -417,7 +454,7 @@ func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
 					}
 					calls++
 					body := tc.body
-					if mode == "name" && calls == 1 {
+					if mode == "name later page" && calls == 1 {
 						body = string(b24test.WrappedListResult("items", []any{map[string]any{"id": 1, "title": "Иванов Иван"}}, b24test.Ptr(50), nil))
 					}
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -426,17 +463,21 @@ func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
 				srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), &siteCandidateSite{})
 				body := `{"mode":"id","id":"1"}`
 				wantCalls := 1
-				if mode == "name" {
+				if mode != "id" {
 					body = `{"mode":"name","query":"Иван"}`
-					wantCalls = 2
 				}
 				rec := do(t, srv, http.MethodPost, manualSearchPath, body)
-				assertManualSearchError(t, rec, tc.status, tc.code)
+				if mode == "name later page" {
+					wantCalls = 2
+					assertManualSearchResult(t, rec, "partial", "read_failed", 1)
+				} else {
+					assertManualSearchError(t, rec, tc.status, tc.code)
+				}
 				if calls != wantCalls {
 					t.Fatalf("calls=%d want=%d", calls, wantCalls)
 				}
 				for _, marker := range []string{"PRIVATE_SYNTHETIC_RESPONSE", "synthetic-webhook", "Иванов Иван", "Иван"} {
-					if strings.Contains(rec.Body.String(), marker) || strings.Contains(logs.String(), marker) {
+					if strings.Contains(logs.String(), marker) || (mode != "name later page" || !strings.Contains(marker, "Иван")) && strings.Contains(rec.Body.String(), marker) {
 						t.Fatal("source/request details leaked")
 					}
 				}
@@ -526,6 +567,55 @@ func TestBitrixSearchConflictingTitleAndUF(t *testing.T) {
 			if !slices.ContainsFunc(result.CRMNameConflicts, func(conflict handlers.AssessmentConflictResponse) bool { return conflict.Code == tc.conflictCode }) {
 				t.Fatalf("assessment conflicts: %+v, want %s", result.CRMNameConflicts, tc.conflictCode)
 			}
+		})
+	}
+}
+
+func TestBitrixLegacySearchContextAfterPages(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		status     int
+	}{
+		{"internal deadline", "crm_search_failed", 502},
+		{"incoming deadline", "timeout", 504},
+		{"incoming cancellation", "request_canceled", 499},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.name == "incoming deadline" {
+					var stop context.CancelFunc
+					ctx, stop = context.WithTimeout(ctx, 11*time.Second)
+					defer stop()
+				}
+				calls := 0
+				transport := bitrixTestTransport(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					calls++
+					if calls <= 3 {
+						time.Sleep(3500 * time.Millisecond)
+						body := b24test.WrappedListResult("items", []any{map[string]any{"id": calls, "title": "Иванов"}}, b24test.Ptr(calls*50), nil)
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
+					}
+					if calls != 4 {
+						t.Fatalf("unexpected Bitrix call %d", calls)
+					}
+					if tc.name == "incoming cancellation" {
+						cancel()
+					}
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				})
+				sdk := b24.NewClient("https://example.invalid/rest/1/synthetic/", b24.WithHTTPClient(&http.Client{Transport: transport}), b24.WithRetry(b24.RetryConfig{MaxAttempts: 1}))
+				srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), &siteCandidateSite{})
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/crm-clients?q=Иванов", nil))
+				assertManualSearchError(t, rec, tc.status, tc.code)
+				if calls != 4 {
+					t.Fatalf("Bitrix calls = %d, want 4", calls)
+				}
+			})
 		})
 	}
 }

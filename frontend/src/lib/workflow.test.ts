@@ -104,6 +104,7 @@ describe('site-candidates-finished', () => {
   const cases = [
     ['completed', undefined, 'loaded'],
     ['partial', 'page_budget_exceeded', 'loaded'],
+    ['partial', 'read_failed', 'loaded'],
     ['not_performed', 'no_searchable_name', 'loaded'],
     ['not_performed', 'query_too_short', 'loaded'],
   ] satisfies [SiteCandidateSearch['search_status'], SiteCandidateSearch['search_reason'], 'loaded'][]
@@ -127,6 +128,8 @@ describe('site-candidates-finished', () => {
     { candidates: [], search_status: 'completed', search_reason: 'page_budget_exceeded' },
     { candidates: [], search_status: 'not_performed' },
     { candidates: [], search_status: 'not_performed', search_reason: 'page_budget_exceeded' },
+    { candidates: [], search_status: 'completed', search_reason: 'read_failed' },
+    { candidates: [], search_status: 'not_performed', search_reason: 'read_failed' },
     { search_status: 'completed' },
     { candidates: [] },
   ] satisfies Partial<SiteCandidateSearch>[])('сохраняет только SITE при непригодной выдаче %j', (fields) => {
@@ -618,6 +621,8 @@ describe('полнота ручной выдачи', () => {
     ['completed', undefined, [crmClientA]],
     ['partial', 'page_budget_exceeded', [crmClientA]],
     ['partial', 'page_budget_exceeded', []],
+    ['partial', 'read_failed', [crmClientA]],
+    ['partial', 'read_failed', []],
   ] as const)('хранит %s отдельно от состояния запроса и сбрасывает при смене выдачи', (searchStatus, searchReason, candidates) => {
     const typed = workflowReducer(siteFirstPair, { type: 'manual-query-changed', query: 'Иванов' })
     const searching = workflowReducer(typed, { type: 'manual-search-started', requestId: 10 })

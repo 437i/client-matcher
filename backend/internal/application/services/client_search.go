@@ -27,6 +27,7 @@ const (
 	SiteCandidateSearchNotPerformed SiteCandidateSearchStatus = "not_performed"
 	SiteCandidateSearchNoName       string                    = "no_searchable_name"
 	SiteCandidateSearchPageBudget   string                    = "page_budget_exceeded"
+	SiteCandidateSearchReadFailed   string                    = "read_failed"
 	SiteCandidateSearchTooShort     string                    = "query_too_short"
 )
 
@@ -80,7 +81,9 @@ func (s *ClientSearchService) SearchManualClients(ctx context.Context, query str
 		return nil, ctxErr
 	}
 	status, reason := SiteCandidateSearchCompleted, ""
-	if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+	if errors.Is(err, ports.ErrCRMSearchReadFailed) {
+		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchReadFailed
+	} else if errors.Is(err, ports.ErrCRMSearchIncomplete) {
 		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchPageBudget
 	} else if err != nil {
 		return nil, err
@@ -91,7 +94,7 @@ func (s *ClientSearchService) SearchManualClients(ctx context.Context, query str
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
-	return &ManualSearchResult{Candidates: candidates, SearchStatus: status, SearchReason: reason}, nil
+	return &ManualSearchResult{Candidates: candidates[:min(searchLimit, len(candidates))], SearchStatus: status, SearchReason: reason}, nil
 }
 
 func (s *ClientSearchService) GetCRMClient(ctx context.Context, id string) (client.CRMClient, error) {
@@ -141,7 +144,9 @@ func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64
 		return nil, ctxErr
 	}
 	status, reason := SiteCandidateSearchCompleted, ""
-	if errors.Is(err, ports.ErrCRMSearchIncomplete) {
+	if errors.Is(err, ports.ErrCRMSearchReadFailed) {
+		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchReadFailed
+	} else if errors.Is(err, ports.ErrCRMSearchIncomplete) {
 		status, reason = SiteCandidateSearchPartial, SiteCandidateSearchPageBudget
 	} else if err != nil {
 		return nil, err

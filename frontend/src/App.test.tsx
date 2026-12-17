@@ -252,9 +252,9 @@ describe('SITE-first', () => {
     expect(screen.getByText('Маша Иванова')).toBeVisible()
   })
 
-  it('объявляет неполную выдачу из 50 кандидатов и сохраняет предупреждение после ручного выбора', async () => {
+  it.each(['page_budget_exceeded', 'read_failed'] as const)('объявляет неполную выдачу (%s) и сохраняет предупреждение после выбора', async (reason) => {
     const { calls } = installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
-      candidates: fullCandidateList, search_status: 'partial', search_reason: 'page_budget_exceeded',
+      candidates: fullCandidateList, search_status: 'partial', search_reason: reason,
     }) }]))
     const user = userEvent.setup()
     const warning = 'Проверены не все карточки Bitrix. Если нужной карточки нет в списке, найдите её вручную по номеру карточки или ссылке на неё.'
@@ -281,9 +281,9 @@ describe('SITE-first', () => {
     expect(screen.getByText(warning).closest('[role="status"]')).toBeVisible()
   })
 
-  it('объясняет остановку поиска при пустой неполной выдаче', async () => {
+  it.each(['page_budget_exceeded', 'read_failed'] as const)('объясняет остановку поиска при пустой неполной выдаче (%s)', async (reason) => {
     installFetchMock(baseRoutes([{ method: 'GET', path, handler: () => siteCandidatesResponse({
-      candidates: [], search_status: 'partial', search_reason: 'page_budget_exceeded',
+      candidates: [], search_status: 'partial', search_reason: reason,
     }) }]))
     renderApp()
     await lookupSiteRecord(userEvent.setup())
@@ -727,9 +727,9 @@ describe('частичный ручной поиск', () => {
     expect(screen.getByText('Найдено кандидатов: 2')).toBeVisible()
   })
 
-  it('оставляет 50 карточек доступными, сохраняет предупреждение после выбора и позволяет сохранить пару', async () => {
+  it.each(['page_budget_exceeded', 'read_failed'])('оставляет 50 карточек доступными (%s), сохраняет предупреждение и позволяет сохранить пару', async (reason) => {
     const { calls } = installFetchMock(baseRoutes([
-      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse(fullCandidateList, 'partial') },
+      { method: 'POST', path: manualSearchPath, handler: () => jsonResponse({ candidates: fullCandidateList, search_status: 'partial', search_reason: reason }) },
     ]))
     const user = userEvent.setup()
     renderApp()
@@ -747,9 +747,9 @@ describe('частичный ручной поиск', () => {
     expect(await screen.findByText(/Готово. Связь сохранена/)).toBeVisible()
   })
 
-  it('отличает пустую частичную выдачу от полного поиска без совпадений и ошибки', async () => {
+  it.each(['page_budget_exceeded', 'read_failed'])('отличает пустую частичную выдачу (%s) от полного поиска без совпадений и ошибки', async (reason) => {
     installFetchMock(baseRoutes([
-      { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse([], 'partial') },
+      { method: 'POST', path: manualSearchPath, handler: () => jsonResponse({ candidates: [], search_status: 'partial', search_reason: reason }) },
     ]))
     renderApp()
     const input = await search(userEvent.setup())

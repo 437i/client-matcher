@@ -275,7 +275,7 @@ func TestExpansionSharedBudget(t *testing.T) {
 			repo.policy.expandTypos = true
 			repo.policy.maxPages = tc.budget
 			got, err := repo.Search(t.Context(), "Малиновв", ports.CRMSearchOptions{Limit: 50})
-			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want == errPages) {
+			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.want != nil) || errors.Is(err, ports.ErrCRMSearchReadFailed) != (tc.name == "error") {
 				t.Fatalf("expansion: %v, %v, %d calls", got, err, len(p.Calls()))
 			}
 			switch tc.name {
@@ -287,7 +287,7 @@ func TestExpansionSharedBudget(t *testing.T) {
 				if len(got) != 1 || got[0].ID != "1" {
 					t.Fatalf("got %v", got)
 				}
-			case "no budget to expand":
+			case "no budget to expand", "error":
 				if got == nil || len(got) != 0 {
 					t.Fatalf("got %v", got)
 				}

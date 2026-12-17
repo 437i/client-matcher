@@ -67,7 +67,7 @@ export function useManualCrmSearch() {
         throw toApiError(response.status, error, response)
       }
       const completed = data.search_status === 'completed' && !Object.hasOwn(data, 'search_reason')
-      const partial = body.mode === 'name' && data.search_status === 'partial' && data.search_reason === 'page_budget_exceeded'
+      const partial = body.mode === 'name' && data.search_status === 'partial' && (data.search_reason === 'page_budget_exceeded' || data.search_reason === 'read_failed')
       if (!completed && !partial) {
         throw toApiError(response.status, error, response)
       }

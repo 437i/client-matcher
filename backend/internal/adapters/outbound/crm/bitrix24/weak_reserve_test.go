@@ -214,7 +214,8 @@ func TestSearchWeakRankReserveErrors(t *testing.T) {
 						}
 						started := time.Now()
 						got, err := repo.Search(ctx, weakQuery, ports.CRMSearchOptions{Limit: limit})
-						if got != nil || !errors.Is(err, tc.want) || (tc.cause != nil && !errors.Is(err, tc.cause)) || errors.Is(err, ports.ErrCRMSearchIncomplete) || calls != failPage+1 {
+						partial := tc.name != "canceled"
+						if (got != nil) != partial || partial && len(got) != failPage || !errors.Is(err, tc.want) || (tc.cause != nil && !errors.Is(err, tc.cause)) || errors.Is(err, ports.ErrCRMSearchIncomplete) != partial || errors.Is(err, ports.ErrCRMSearchReadFailed) != partial || calls != failPage+1 {
 							t.Fatalf("search = %v, %v, %d calls, want %v / %v", got, err, calls, tc.want, tc.cause)
 						}
 						if tc.name == "call timeout" && time.Since(started) != repo.policy.callTimeout {
@@ -263,7 +264,7 @@ func TestSearchWeakRankReserveSafeLog(t *testing.T) {
 		}
 		return b24test.ErrorBody("ACCESS_DENIED", "synthetic-response-body"), nil
 	})
-	if got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 50}); got != nil || !errors.Is(err, ports.ErrCRMSourceUnavailable) || calls != 2 {
+	if got, err := repo.Search(t.Context(), weakQuery, ports.CRMSearchOptions{Limit: 50}); len(got) != 1 || got[0].ID != "1" || !errors.Is(err, ports.ErrCRMSearchReadFailed) || !errors.Is(err, ports.ErrCRMSourceUnavailable) || calls != 2 {
 		t.Fatalf("search = %v, %v, %d calls", got, err, calls)
 	}
 	record := searchLogRecords(t, logs.Bytes(), "WARN")[0]

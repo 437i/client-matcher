@@ -2,9 +2,14 @@ package ports
 
 import (
 	"context"
+	"errors"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
+
+// ErrCRMSearchReadFailed accompanies ErrCRMSearchIncomplete when reading fails
+// after at least one fully decoded page.
+var ErrCRMSearchReadFailed = errors.New("crm search read failed")
 
 type CRMSearchOptions struct {
 	Limit    int
@@ -23,7 +28,8 @@ type CRMReader interface {
 	// совпадению даты рождения, затем по прежнему стабильному порядку адаптера.
 	// Отсутствующая или невалидная Birthday оставляет порядок без изменений.
 	// При ErrCRMSearchIncomplete кандидаты валидны, ранжированы и ограничены Limit.
-	// При любой другой ошибке кандидаты равны nil. Сбой обозначается ErrCRMSearchFailed.
+	// ErrCRMSearchIncomplete без ErrCRMSearchReadFailed означает исчерпание бюджета страниц.
+	// При любой другой ошибке кандидаты равны nil.
 	Search(ctx context.Context, query string, options CRMSearchOptions) ([]client.CRMClient, error)
 
 	// GetByID возвращает client.ErrCRMNotFound (можно обёрнутую), если записи нет.

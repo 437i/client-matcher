@@ -114,7 +114,7 @@ export interface paths {
         put?: never;
         /**
          * Ручной поиск в CRM
-         * @description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц search_status=partial и search_reason=page_budget_exceeded. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+         * @description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц или сбое чтения после полностью декодированной страницы search_status=partial, а search_reason равен page_budget_exceeded или read_failed соответственно. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
          */
         post: {
             parameters: {
@@ -733,7 +733,7 @@ export interface paths {
         };
         /**
          * Автоматический поиск кандидатов CRM по записи сайта
-         * @description Возвращает карточку SITE и до 50 кандидатов CRM. При partial кандидаты накоплены до исчерпания бюджета страниц. Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
+         * @description Возвращает карточку SITE и до 50 кандидатов CRM. При partial возвращаются кандидаты из полностью декодированных страниц. Причина — исчерпание бюджета страниц (page_budget_exceeded) или сбой чтения после полностью декодированной страницы (read_failed). Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
          */
         get: {
             parameters: {
@@ -972,14 +972,14 @@ export interface components {
         "handlers.ManualSearchResponse": {
             candidates: components["schemas"]["handlers.CRMClientResponse"][];
             /** @enum {string} */
-            search_reason?: "page_budget_exceeded";
+            search_reason?: "page_budget_exceeded" | "read_failed";
             /** @enum {string} */
             search_status: "completed" | "partial";
         };
         "handlers.SiteCandidateSearchResponse": {
             candidates?: components["schemas"]["handlers.CRMClientResponse"][];
             /** @enum {string} */
-            search_reason?: "no_searchable_name" | "page_budget_exceeded" | "query_too_short";
+            search_reason?: "no_searchable_name" | "page_budget_exceeded" | "query_too_short" | "read_failed";
             /** @enum {string} */
             search_status?: "completed" | "partial" | "not_performed";
             site_client?: components["schemas"]["handlers.SiteClientResponse"];

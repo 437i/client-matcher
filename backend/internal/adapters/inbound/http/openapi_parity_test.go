@@ -769,16 +769,18 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 
 	for _, tc := range []struct {
 		name           string
+		crmErr         error
 		site           client.SiteClient
 		empty          bool
 		status, reason string
 	}{
-		{"completed with candidates", client.SiteClient{ID: 1, FullName: "Иван Иванов", Birthday: validSite.Birthday}, false, "completed", ""},
-		{"completed empty", client.SiteClient{ID: 1, FullName: "Иван Иванов"}, true, "completed", ""},
-		{"not performed", client.SiteClient{ID: 1}, true, "not_performed", "no_searchable_name"},
+		{"completed with candidates", nil, client.SiteClient{ID: 1, FullName: "Иван Иванов", Birthday: validSite.Birthday}, false, "completed", ""},
+		{"completed empty", nil, client.SiteClient{ID: 1, FullName: "Иван Иванов"}, true, "completed", ""},
+		{"not performed", nil, client.SiteClient{ID: 1}, true, "not_performed", "no_searchable_name"},
+		{"partial read failed", errors.Join(ports.ErrCRMSearchIncomplete, ports.ErrCRMSearchReadFailed, ports.ErrCRMSourceUnavailable), client.SiteClient{ID: 1, FullName: "Иван Иванов"}, false, "partial", "read_failed"},
 	} {
 		t.Run("candidates "+tc.name, func(t *testing.T) {
-			crm := &siteCandidateCRM{}
+			crm := &siteCandidateCRM{searchErr: tc.crmErr}
 			if !tc.empty {
 				crm.results = []client.CRMClient{validCRM}
 			}
@@ -823,8 +825,12 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 		})
 	}
 
+	siteSchema := responseSchema(t, doc, "/api/v1/site-clients/{id}/candidates", http.MethodGet, 200, "application/json")
+	if property := siteSchema.Properties["search_reason"]; property == nil || !slices.Equal(property.Value.Enum, []any{"no_searchable_name", "page_budget_exceeded", "query_too_short", "read_failed"}) {
+		t.Fatalf("unexpected SITE-first search_reason enum: %+v", property)
+	}
 	manualSchema := responseSchema(t, doc, manualSearchPath, http.MethodPost, 200, "application/json")
-	for field, want := range map[string][]any{"search_status": {"completed", "partial"}, "search_reason": {"page_budget_exceeded"}} {
+	for field, want := range map[string][]any{"search_status": {"completed", "partial"}, "search_reason": {"page_budget_exceeded", "read_failed"}} {
 		property := manualSchema.Properties[field]
 		if property == nil || !slices.Equal(property.Value.Enum, want) {
 			t.Fatalf("unexpected enum for %s: %+v", field, property)
@@ -836,16 +842,17 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 		t.Fatalf("manual required properties: %v", required)
 	}
 	for _, tc := range []struct {
-		body, status string
-		err          error
-		count        int
+		body, status, reason string
+		err                  error
+		count                int
 	}{
-		{`{"mode":"name","query":"Иван"}`, "completed", nil, 1},
-		{`{"mode":"id","id":"1"}`, "completed", nil, 1},
-		{`{"mode":"name","query":"Иван"}`, "partial", ports.ErrCRMSearchIncomplete, 0},
+		{`{"mode":"name","query":"Иван"}`, "completed", "", nil, 1},
+		{`{"mode":"id","id":"1"}`, "completed", "", nil, 1},
+		{`{"mode":"name","query":"Иван"}`, "partial", "page_budget_exceeded", ports.ErrCRMSearchIncomplete, 0},
+		{`{"mode":"name","query":"Иван"}`, "partial", "read_failed", errors.Join(ports.ErrCRMSearchIncomplete, ports.ErrCRMSearchReadFailed, client.ErrInvalidSourceData), 0},
 	} {
 		rec := do(t, newParityServer(t, &stubCRM{found: validCRM, searchErr: tc.err}, &stubSite{found: validSite}, &stubLink{}, nil), http.MethodPost, manualSearchPath, tc.body)
-		assertManualSearchSuccess(t, rec, tc.status, tc.count)
+		assertManualSearchResult(t, rec, tc.status, tc.reason, tc.count)
 		assertJSONMatchesSchema(t, manualSchema, rec.Body.Bytes())
 		assertNoExcludedFields(t, rec.Body.Bytes())
 	}

@@ -1331,6 +1331,10 @@ describe('выбор и сохранение после сбоя автопои�
     { candidates: null },
     { search_status: 'unknown' },
     { search_status: 'completed', search_reason: 'page_budget_exceeded' },
+    { search_status: 'completed', search_reason: 'read_failed' },
+    { search_status: 'not_performed', search_reason: 'read_failed' },
+    { search_status: 'partial', search_reason: 'unknown' },
+    { search_status: 'partial' },
   ])('сохраняет SITE и отбрасывает непригодную автовыдачу %j', async (fields) => {
     installFetchMock(baseRoutes([{
       method: 'GET', path: siteCandidatesPath(siteClientB.id),

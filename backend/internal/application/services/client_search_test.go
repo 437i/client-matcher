@@ -317,6 +317,7 @@ func TestSearchSiteCandidatesBirthdayTiebreak(t *testing.T) {
 	}{
 		{"completed", &siteExact, nil, SiteCandidateSearchCompleted, "", wantSorted},
 		{"partial", &siteExact, ports.ErrCRMSearchIncomplete, SiteCandidateSearchPartial, SiteCandidateSearchPageBudget, wantSorted},
+		{"read failed", &siteExact, errors.Join(ports.ErrCRMSearchIncomplete, ports.ErrCRMSearchReadFailed, ports.ErrCRMSourceUnavailable), SiteCandidateSearchPartial, SiteCandidateSearchReadFailed, wantSorted},
 		{"missing SITE date", nil, nil, SiteCandidateSearchCompleted, "", input},
 		{"invalid SITE date", &siteInvalid, nil, SiteCandidateSearchCompleted, "", input},
 	} {
@@ -594,6 +595,8 @@ func TestSearchManualClients(t *testing.T) {
 		{"completed empty", nil, nil, nil, "completed", ""},
 		{"joined incomplete", cards, incomplete, nil, "partial", "page_budget_exceeded"},
 		{"incomplete empty", nil, ports.ErrCRMSearchIncomplete, nil, "partial", "page_budget_exceeded"},
+		{"read failed", cards, errors.Join(ports.ErrCRMSearchIncomplete, ports.ErrCRMSearchReadFailed, client.ErrInvalidSourceData), nil, "partial", "read_failed"},
+		{"read failed empty", nil, errors.Join(ports.ErrCRMSearchIncomplete, ports.ErrCRMSearchReadFailed, ports.ErrCRMSourceUnavailable), nil, "partial", "read_failed"},
 		{"search failed", cards, ports.ErrCRMSearchFailed, ports.ErrCRMSearchFailed, "", ""},
 		{"invalid response", cards, ports.ErrCRMSourceInvalidResponse, ports.ErrCRMSourceInvalidResponse, "", ""},
 		{"unavailable", cards, ports.ErrCRMSourceUnavailable, ports.ErrCRMSourceUnavailable, "", ""},

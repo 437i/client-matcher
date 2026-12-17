@@ -24,6 +24,8 @@ describe('useManualCrmSearch', () => {
   it.each([
     ['полный ответ по имени', byName, completed],
     ['частичный ответ по имени', byName, partial],
+    ['сбой чтения с кандидатами', byName, { ...partial, search_reason: 'read_failed' }],
+    ['сбой чтения без кандидатов', byName, { ...partial, candidates: [], search_reason: 'read_failed' }],
     ['полный ответ по номеру', byID, completed],
   ] as const)('принимает %s', async (_, request, response) => {
     const { result } = renderSearch(response)
@@ -39,6 +41,9 @@ describe('useManualCrmSearch', () => {
     ['completed с причиной', byName, { ...completed, search_reason: 'page_budget_exceeded' }],
     ['candidates не массив', byName, { ...completed, candidates: null }],
     ['partial по номеру', byID, partial],
+    ['read_failed по номеру', byID, { ...partial, search_reason: 'read_failed' }],
+    ['completed с read_failed', byName, { ...completed, search_reason: 'read_failed' }],
+    ['not_performed с read_failed', byName, { ...partial, search_status: 'not_performed', search_reason: 'read_failed' }],
   ] as const)('отклоняет %s и очищает предыдущий результат', async (_, request, response) => {
     const { result } = renderSearch(completed)
     await act(async () => { await result.current.mutateAsync(byName) })

@@ -86,14 +86,14 @@ type SiteClientResponse struct {
 type ManualSearchResponse struct {
 	Candidates   []CRMClientResponse `json:"candidates" binding:"required"`
 	SearchStatus string              `json:"search_status" binding:"required" enums:"completed,partial"`
-	SearchReason string              `json:"search_reason,omitempty" enums:"page_budget_exceeded"`
+	SearchReason string              `json:"search_reason,omitempty" enums:"page_budget_exceeded,read_failed"`
 }
 
 type SiteCandidateSearchResponse struct {
 	SiteClient   SiteClientResponse  `json:"site_client"`
 	Candidates   []CRMClientResponse `json:"candidates"`
 	SearchStatus string              `json:"search_status" enums:"completed,partial,not_performed"`
-	SearchReason string              `json:"search_reason,omitempty" enums:"no_searchable_name,page_budget_exceeded,query_too_short"`
+	SearchReason string              `json:"search_reason,omitempty" enums:"no_searchable_name,page_budget_exceeded,query_too_short,read_failed"`
 }
 
 type LinkResponse struct {

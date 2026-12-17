@@ -88,7 +88,7 @@ func (h *ClientHandler) GetSiteClient(c *gin.Context) {
 // SearchSiteCandidates получает запись SITE и автоматически ищет кандидатов CRM.
 //
 // @Summary Автоматический поиск кандидатов CRM по записи сайта
-// @Description Возвращает карточку SITE и до 50 кандидатов CRM. При partial кандидаты накоплены до исчерпания бюджета страниц. Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
+// @Description Возвращает карточку SITE и до 50 кандидатов CRM. При partial возвращаются кандидаты из полностью декодированных страниц. Причина — исчерпание бюджета страниц (page_budget_exceeded) или сбой чтения после полностью декодированной страницы (read_failed). Для имени короче двух кодовых точек или без поискового имени CRM не вызывается. search_reason присутствует при partial и not_performed.
 // @Tags site
 // @Produce json
 // @Param id path string true "Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы." example(3586)
@@ -122,7 +122,7 @@ func (h *ClientHandler) SearchSiteCandidates(c *gin.Context) {
 // SearchManual выполняет ручной поиск по имени или ID CRM.
 //
 // @Summary Ручной поиск в CRM
-// @Description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц search_status=partial и search_reason=page_budget_exceeded. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
+// @Description Для mode=name передайте query длиной не менее двух Unicode-кодовых точек после удаления внешних пробелов. Ответ содержит от 0 до 50 карточек в candidates. При исчерпании бюджета страниц или сбое чтения после полностью декодированной страницы search_status=partial, а search_reason равен page_budget_exceeded или read_failed соответственно. Для mode=id передайте канонический id от 1 до 9223372036854775807. Успешный ответ содержит одну карточку и search_status=completed. При completed поле search_reason отсутствует. Неизвестные свойства игнорируются. Одновременная передача query и id возвращает 400 invalid_body, даже если одно из полей равно null.
 // @Tags crm
 // @Accept json
 // @Produce json

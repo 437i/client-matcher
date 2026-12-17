@@ -379,7 +379,7 @@ func TestSearchPaginationPreservesIntegerPrecision(t *testing.T) {
 	}
 }
 
-func TestSearchLatePaginationFailureReturnsNil(t *testing.T) {
+func TestSearchLatePaginationFailureReturnsPartial(t *testing.T) {
 	var calls atomic.Int32
 	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
 		if calls.Add(1) == 1 {
@@ -392,7 +392,7 @@ func TestSearchLatePaginationFailureReturnsNil(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := repo.Search(t.Context(), "Иванов Иван", ports.CRMSearchOptions{Limit: 50})
-	if got != nil || !errors.Is(err, ports.ErrCRMSourceInvalidResponse) || !errors.Is(err, errInvalidPagination) || errors.Is(err, ports.ErrCRMSourceUnavailable) || calls.Load() != 2 {
+	if len(got) != 1 || got[0].ID != "1" || !errors.Is(err, ports.ErrCRMSearchIncomplete) || !errors.Is(err, ports.ErrCRMSourceInvalidResponse) || !errors.Is(err, errInvalidPagination) || errors.Is(err, ports.ErrCRMSourceUnavailable) || calls.Load() != 2 {
 		t.Fatalf("Search = %#v, %v, %d calls", got, err, calls.Load())
 	}
 }
@@ -434,7 +434,7 @@ func TestSearchFinalPageTotal(t *testing.T) {
 				t.Fatalf("calls = %d", calls)
 			}
 			if tc.invalid {
-				if got != nil || !errors.Is(err, ports.ErrCRMSourceInvalidResponse) || errors.Is(err, ports.ErrCRMSourceUnavailable) {
+				if len(got) != 1 || got[0].ID != "1" || !errors.Is(err, ports.ErrCRMSearchIncomplete) || !errors.Is(err, ports.ErrCRMSourceInvalidResponse) || errors.Is(err, ports.ErrCRMSourceUnavailable) {
 					t.Fatalf("Search = %#v, %v", got, err)
 				}
 			} else {
@@ -489,8 +489,15 @@ func TestSearchSecondPageFailures(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), requestTimeout)
 				defer cancel()
 				got, err := repo.Search(ctx, "Иванов", ports.CRMSearchOptions{Limit: 50})
-				if got != nil || !errors.Is(err, want) || calls != 2 {
+				if !errors.Is(err, want) || calls != 2 {
 					t.Fatalf("Search = %#v, %v, calls=%d", got, err, calls)
+				}
+				if mode == "incoming deadline" {
+					if got != nil || errors.Is(err, ports.ErrCRMSearchIncomplete) {
+						t.Fatalf("incoming deadline returned partial: %v, %v", got, err)
+					}
+				} else if len(got) != 1 || got[0].ID != "1" || !errors.Is(err, ports.ErrCRMSearchIncomplete) {
+					t.Fatalf("missing partial: %v, %v", got, err)
 				}
 				if mode != "incoming deadline" && ctx.Err() != nil {
 					t.Fatalf("incoming context ended: %v", ctx.Err())
@@ -796,14 +803,14 @@ func TestSearchSelectiveEmptyRankReserve(t *testing.T) {
 			repo := fakeRepo(p)
 			repo.policy.maxPages = tc.pages
 			got, err := repo.Search(t.Context(), "Иванов Александр", ports.CRMSearchOptions{Limit: 50})
-			if !errors.Is(err, tc.wantErr) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.wantErr == ports.ErrCRMSearchIncomplete) {
+			if !errors.Is(err, tc.wantErr) || errors.Is(err, ports.ErrCRMSearchIncomplete) != (tc.wantErr != nil) || errors.Is(err, ports.ErrCRMSearchReadFailed) != (tc.name == "reserve fails") {
 				t.Fatalf("search error = %v, want %v", err, tc.wantErr)
 			}
 			if tc.wantID != "" {
 				if len(got) != 1 || got[0].ID != tc.wantID {
 					t.Fatalf("candidates = %v, want ID %s", got, tc.wantID)
 				}
-			} else if len(got) != 0 || (err != nil && got != nil) {
+			} else if len(got) != 0 || got == nil {
 				t.Fatalf("unexpected candidates: %v", got)
 			}
 			calls := p.CallsTo(itemList)
@@ -858,15 +865,16 @@ func TestSearchSelectiveFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, tc.replies...)
 			got, err := fakeRepo(p).Search(t.Context(), "Семёнов Саша", ports.CRMSearchOptions{Limit: 50})
-			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) {
+			partial := tc.want != nil && !tc.fallback
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSearchIncomplete) != partial || errors.Is(err, ports.ErrCRMSearchReadFailed) != partial {
 				t.Fatalf("search error = %v, want %v", err, tc.want)
 			}
-			if tc.want == nil {
+			if tc.want == nil || tc.name == "error after rows" {
 				if len(got) != 1 || got[0].ID != "42" {
 					t.Fatalf("fallback candidates = %v", got)
 				}
-			} else if got != nil {
-				t.Fatalf("results returned with error: %v", got)
+			} else if len(got) != 0 || (got != nil) != partial {
+				t.Fatalf("unexpected results: %v", got)
 			}
 			calls := p.CallsTo(itemList)
 			if len(calls) != 2 {
@@ -1076,10 +1084,10 @@ func TestSearchCursorAndBudget(t *testing.T) {
 		{"empty page", [][]byte{listPage(b24test.Ptr(50)), listPage(nil, row)}, 2, 2, nil},
 		{"zero", [][]byte{listPage(b24test.Ptr(0), row)}, 3, 1, ports.ErrCRMSourceInvalidResponse},
 		{"negative", [][]byte{listPage(b24test.Ptr(-1), row)}, 3, 1, ports.ErrCRMSourceInvalidResponse},
-		{"regression", [][]byte{listPage(b24test.Ptr(50), row), listPage(b24test.Ptr(25), row)}, 3, 2, ports.ErrCRMSourceInvalidResponse},
+		{"regression", [][]byte{listPage(b24test.Ptr(50), row), listPage(b24test.Ptr(25), map[string]any{"id": 2, "title": "Иванов"})}, 3, 2, ports.ErrCRMSourceInvalidResponse},
 		{"repeat", [][]byte{listPage(b24test.Ptr(50), row), listPage(b24test.Ptr(50), row)}, 3, 2, ports.ErrCRMSourceInvalidResponse},
 		{"late API error", [][]byte{listPage(b24test.Ptr(50), row), b24test.ErrorBody("ACCESS_DENIED", "private")}, 3, 2, ports.ErrCRMSourceUnavailable},
-		{"late invalid row", [][]byte{listPage(b24test.Ptr(50), row), listPage(nil, map[string]any{"id": 1, birthdayField: "invalid"})}, 3, 2, client.ErrInvalidSourceData},
+		{"late invalid row", [][]byte{listPage(b24test.Ptr(50), row), listPage(nil, map[string]any{"id": 2, "title": "Иванов"}, map[string]any{"id": 3, birthdayField: "invalid"})}, 3, 2, client.ErrInvalidSourceData},
 		{"null raw next", [][]byte{[]byte(`{"result":{"items":[{"id":1,"title":"Иванов"}]},"next":null}`)}, 1, 1, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1087,10 +1095,17 @@ func TestSearchCursorAndBudget(t *testing.T) {
 			r := fakeRepo(p)
 			r.policy.maxPages = tc.budget
 			got, err := r.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50})
-			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || tc.want != nil && tc.want != ports.ErrCRMSearchIncomplete && got != nil || tc.want == nil && len(got) != 1 {
+			wantRows := 1
+			if tc.name == "regression" {
+				wantRows = 2
+			}
+			if !errors.Is(err, tc.want) || len(p.Calls()) != tc.calls || len(got) != wantRows || (got == nil) != (wantRows == 0) {
 				t.Fatalf("got %+v, %v, %d calls", got, err, len(p.Calls()))
 			}
-			if tc.want == ports.ErrCRMSearchIncomplete && (!errors.Is(err, ports.ErrCRMSearchFailed) || !errors.Is(err, errPages) || len(got) != 1 || got[0].ID != "1") {
+			if tc.want != nil && tc.want != ports.ErrCRMSearchIncomplete && (!errors.Is(err, ports.ErrCRMSearchIncomplete) || !errors.Is(err, ports.ErrCRMSearchReadFailed) || errors.Is(err, ports.ErrCRMSearchFailed) || got[0].ID != "1") {
+				t.Fatalf("late failure: %v %v", got, err)
+			}
+			if tc.want == ports.ErrCRMSearchIncomplete && (!errors.Is(err, ports.ErrCRMSearchFailed) || errors.Is(err, ports.ErrCRMSearchReadFailed) || !errors.Is(err, errPages) || len(got) != 1 || got[0].ID != "1") {
 				t.Fatalf("page budget result: %v %v", got, err)
 			}
 		})

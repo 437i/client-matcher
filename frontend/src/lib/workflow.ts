@@ -269,7 +269,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
 
       if (!Array.isArray(result.candidates) || (
         !(result.search_status === 'completed' && result.search_reason === undefined) &&
-        !(result.search_status === 'partial' && result.search_reason === 'page_budget_exceeded') &&
+        !(result.search_status === 'partial' && (result.search_reason === 'page_budget_exceeded' || result.search_reason === 'read_failed')) &&
         !(result.search_status === 'not_performed' &&
           (result.search_reason === 'no_searchable_name' || result.search_reason === 'query_too_short'))
       )) {

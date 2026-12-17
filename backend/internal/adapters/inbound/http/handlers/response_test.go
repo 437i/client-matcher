@@ -37,6 +37,7 @@ func TestMapErrorSourceCategories(t *testing.T) {
 		{"CRM invalid response", ports.ErrCRMSourceInvalidResponse, http.StatusBadGateway, "crm_source_invalid_response", "Внутренняя ошибка сервера"},
 		{"CRM search failed", ports.ErrCRMSearchFailed, http.StatusBadGateway, "crm_search_failed", "Внутренняя ошибка сервера"},
 		{"invalid source client data", client.ErrInvalidSourceData, http.StatusBadGateway, "invalid_source_client_data", "Источник вернул некорректные данные клиента"},
+		{"late invalid source client data", errors.Join(client.ErrInvalidSourceData, ports.ErrCRMSearchIncomplete, ports.ErrCRMSearchReadFailed), http.StatusBadGateway, "invalid_source_client_data", "Источник вернул некорректные данные клиента"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
