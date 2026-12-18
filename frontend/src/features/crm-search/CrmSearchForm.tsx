@@ -39,7 +39,7 @@ export function CrmSearchForm({ manual, disabled, onQueryChange, onSearch, onCle
       </summary>
       <form hidden={!isOpen} className={isOpen ? 'flex flex-col gap-3 pb-4' : undefined} onSubmit={handleSubmit} noValidate>
         <div className="flex flex-col gap-2">
-          <Label htmlFor={inputId}>ФИО, ID или ссылка на карточку Bitrix</Label>
+          <Label htmlFor={inputId}>ФИО, номер карточки Bitrix или ссылка на неё</Label>
           <p id={hintId} className="text-base text-muted-foreground">
             Введите фамилию или часть имени, номер карточки Bitrix или полную ссылку на неё. Поиск по имени начнётся автоматически.
           </p>

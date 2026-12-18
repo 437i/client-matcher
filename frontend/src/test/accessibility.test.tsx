@@ -68,8 +68,10 @@ describe('доступность рабочего экрана', () => {
     expect(await screen.findByText(automaticSearchError)).toHaveAttribute('role', 'alert')
     expect(screen.getAllByText(automaticSearchError)).toHaveLength(1)
     await user.click(screen.getByText('Поиск вручную', { selector: 'summary' }))
-    const query = await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' })
-    expect(query).toHaveAccessibleDescription(/Поиск по имени начнётся автоматически/)
+    const query = await screen.findByRole('searchbox', { name: 'ФИО, номер карточки Bitrix или ссылка на неё' })
+    expect(query).toHaveAccessibleDescription(
+      'Введите фамилию или часть имени, номер карточки Bitrix или полную ссылку на неё. Поиск по имени начнётся автоматически.',
+    )
     await expectNoSeriousViolations(container)
 
     await user.type(query, '1352{Enter}')
@@ -126,7 +128,7 @@ describe('доступность рабочего экрана', () => {
     await selectFirstCandidate(user)
     const checkbox = await screen.findByRole('checkbox', { name: 'Подтверждаю, что это один и тот же человек' })
     const reason = screen.getByRole('textbox', { name: 'Причина подтверждения' })
-    const hint = 'Необязательно. Не указывайте имена и даты рождения. До 1000 символов.'
+    const hint = 'Необязательно. До 1000 символов.'
     expect(checkbox).toBeRequired()
     expect(reason).toHaveAccessibleDescription(hint)
     expect(reason).toHaveAttribute('aria-invalid', 'false')

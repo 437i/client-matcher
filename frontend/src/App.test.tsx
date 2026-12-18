@@ -188,7 +188,7 @@ describe('SITE-first', () => {
     renderApp()
     await lookupSiteRecord(user)
     await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
-    await user.type(await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' }), 'Иванов{Enter}')
+    await user.type(await screen.findByRole('searchbox', { name: 'ФИО, номер карточки Bitrix или ссылка на неё' }), 'Иванов{Enter}')
 
     const list = within(await screen.findByRole('region', { name: 'Найденные дети' }))
     expect(list.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
@@ -234,7 +234,7 @@ describe('SITE-first', () => {
     renderApp()
     await lookupSiteRecord(user)
     await user.click(await screen.findByText('Поиск вручную', { selector: 'summary' }))
-    await user.type(await screen.findByRole('searchbox', { name: 'ФИО, ID или ссылка на карточку Bitrix' }), 'Иванов{Enter}')
+    await user.type(await screen.findByRole('searchbox', { name: 'ФИО, номер карточки Bitrix или ссылка на неё' }), 'Иванов{Enter}')
 
     expect(await screen.findByText('Найдено кандидатов: 50')).toBeVisible()
     const results = within(screen.getByRole('region', { name: 'Кандидаты из Bitrix' }))

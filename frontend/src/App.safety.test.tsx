@@ -86,7 +86,7 @@ describe('выгрузка CSV', () => {
 
 
 describe('ручной поиск CRM', () => {
-  const queryLabel = 'ФИО, ID или ссылка на карточку Bitrix'
+  const queryLabel = 'ФИО, номер карточки Bitrix или ссылка на неё'
   const bitrixCard = 'https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/1352/'
   const invalidUrl = 'Неверная ссылка на карточку Bitrix. Скопируйте полный адрес карточки или введите её номер.'
   const invalidId = 'Введите положительный номер карточки Bitrix цифрами, без знака и нулей в начале.'
@@ -931,15 +931,23 @@ describe('явное сохранение пары', () => {
     const pending = deferred<Response>()
     const { user, calls } = await setupSave([saveRoute(() => pending.promise)])
     await user.click(saveButton())
+    const saving = await screen.findByRole('button', { name: 'Сохраняем связь…' })
+    expect(changeChoice()).toBeDisabled()
     // Нативное поле отключено. Синтетическое событие также проверяет гард App.
     fireEvent.change(siteInput(), { target: { value: '' } })
     await user.type(siteInput(), '9')
     await user.click(changeChoice())
+    await user.click(saving)
     expect(siteInput()).toHaveValue(siteClientB.id)
     expect(screen.getByText(crmClientA.full_name)).toBeVisible()
+    expect(screen.getByText(siteClientB.full_name)).toBeVisible()
+    expect(saving).toBeVisible()
     expect(assessmentBodies(calls)).toEqual([originalPair])
+    const expectedSave = { ...originalPair, assessment_token: 'assessment-token' }
+    expect(saveBodies(calls)).toEqual([expectedSave])
     pending.resolve(success())
     await expectStartAfterSave()
+    expect(saveBodies(calls)).toEqual([expectedSave])
   })
 
   it('игнорирует загрузку SITE кнопкой и Enter во время POST', async () => {
@@ -972,6 +980,7 @@ describe('явное сохранение пары', () => {
     await user.type(reason(), 'Сверено')
     await user.click(saveButton())
     expect(await screen.findByText(failedSaveMessage)).toHaveAttribute('role', 'alert')
+    expect(changeChoice()).toBeEnabled()
     expect(screen.queryByText(/Готово|Связь сохранена/)).not.toBeInTheDocument()
     expect(siteInput()).toHaveValue(siteClientB.id)
     expect(screen.getByText(crmSnapshot.full_name)).toBeVisible()

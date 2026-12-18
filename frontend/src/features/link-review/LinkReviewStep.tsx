@@ -185,7 +185,7 @@ export function LinkReviewStep({
                   <div className="flex flex-col gap-1">
                     <label htmlFor={reasonId} className="font-medium">Причина подтверждения</label>
                     <p id={reasonHintId} className="text-sm text-muted-foreground">
-                      Необязательно. Не указывайте имена и даты рождения. До 1000 символов.
+                      Необязательно. До 1000 символов.
                     </p>
                     <textarea
                       id={reasonId}

@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { baseRoutes, crmClientA, failedAutomaticSearch, installFetchMock, jsonResponse, manualSearchPath, manualSearchResponse, renderApp, savedLinkA } from '@/test/utils'
+import { baseRoutes, crmClientA, deferred, failedAutomaticSearch, installFetchMock, jsonResponse, manualSearchPath, manualSearchResponse, renderApp, savedLinkA } from '@/test/utils'
 
 describe('SITE-first с клавиатуры', () => {
   it('даёт перейти по Tab к таблице связей и скачиванию файла', async () => {
@@ -66,7 +66,11 @@ describe('SITE-first с клавиатуры', () => {
   })
 
   it('после сбоя автопоиска находит карточку и сохраняет пару только с клавиатуры', async () => {
-    const { calls } = installFetchMock(baseRoutes([failedAutomaticSearch]))
+    const pending = deferred<Response>()
+    const { calls } = installFetchMock(baseRoutes([
+      failedAutomaticSearch,
+      { method: 'POST', path: '/api/v1/links', handler: () => pending.promise },
+    ]))
     const user = userEvent.setup()
     renderApp()
 
@@ -98,15 +102,32 @@ describe('SITE-first с клавиатуры', () => {
     expect(within(list).getByRole('button', { name: /^выбрать:/ })).toHaveFocus()
     await user.keyboard('{Enter}')
     const save = await screen.findByRole('button', { name: 'Сохранить связь' })
-    expect(screen.getByText(crmClientA.full_name)).toHaveFocus()
+    const selectedName = screen.getByText(crmClientA.full_name)
+    const changeChoice = screen.getByRole('button', { name: 'Изменить выбор' })
+    const cardLink = screen.getByRole('link', { name: /Карточка в Bitrix № 1352/ })
+    expect(selectedName).toHaveFocus()
     await user.tab()
-    expect(screen.getByRole('button', { name: 'Изменить выбор' })).toHaveFocus()
+    expect(changeChoice).toHaveFocus()
     await user.tab()
-    expect(screen.getByRole('link', { name: /Карточка в Bitrix № 1352/ })).toHaveFocus()
+    expect(cardLink).toHaveFocus()
     await user.tab()
     expect(save).toHaveFocus()
     expect(calls.filter(({ method, pathname }) => method === 'POST' && pathname === '/api/v1/links')).toEqual([])
     await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Сохраняем связь…' })).toBe(save)
+    expect(changeChoice).toBeDisabled()
+    selectedName.focus()
+    changeChoice.focus()
+    expect(selectedName).toHaveFocus()
+    await user.keyboard('{Enter} ')
+    expect(selectedName).toHaveFocus()
+    expect(selectedName).toBeVisible()
+    await user.tab()
+    expect(cardLink).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(summary).toHaveFocus()
+
+    pending.resolve(jsonResponse(savedLinkA, 201))
     expect(await screen.findByText(/Готово\. Связь сохранена/)).toBeVisible()
     expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
   })

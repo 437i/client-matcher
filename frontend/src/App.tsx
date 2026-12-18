@@ -303,6 +303,7 @@ export default function App() {
               manual={activeManual}
               selected={displayedCrm}
               isChoosing={state.choosingCrm}
+              isSaving={isSaving}
               siteInputRef={siteInputRef}
               onSelect={(client) => {
                 if (!savingRef.current && !isSaving) dispatch({ type: 'select-crm', client })

@@ -17,6 +17,7 @@ type CrmCandidatesProps = {
   manual?: Pick<ManualSearchState, 'status' | 'candidates' | 'errorMessage' | 'searchStatus'> | undefined
   selected: SelectedCrmClient | undefined
   isChoosing: boolean
+  isSaving: boolean
   siteInputRef: RefObject<HTMLInputElement | null>
   onSelect: (client: SelectedCrmClient) => void
   onStartChanging: () => void
@@ -29,6 +30,7 @@ export function CrmCandidates({
   manual,
   selected,
   isChoosing,
+  isSaving,
   siteInputRef,
   onSelect,
   onStartChanging,
@@ -63,7 +65,7 @@ export function CrmCandidates({
     return (
       <>
         {partialNotice && <div role="status">{partialNotice}</div>}
-        <SelectedCrmCard selected={selected} onStartChanging={onStartChanging} />
+        <SelectedCrmCard selected={selected} isSaving={isSaving} onStartChanging={onStartChanging} />
       </>
     )
   }
@@ -191,8 +193,9 @@ function CandidateRow({ candidate, siteBirthday, onSelect }: {
   )
 }
 
-function SelectedCrmCard({ selected, onStartChanging }: {
+function SelectedCrmCard({ selected, isSaving, onStartChanging }: {
   selected: SelectedCrmClient
+  isSaving: boolean
   onStartChanging: () => void
 }) {
   const nameRef = useRef<HTMLParagraphElement>(null)
@@ -210,7 +213,7 @@ function SelectedCrmCard({ selected, onStartChanging }: {
         </p>
         <CrmDetails birthday={formatCalendarDate(selected.birthday)} id={selected.id} />
         <div>
-          <Button type="button" variant="outline" className="text-base" onClick={onStartChanging}>
+          <Button type="button" variant="outline" className="text-base" disabled={isSaving} onClick={onStartChanging}>
             Изменить выбор
           </Button>
         </div>
