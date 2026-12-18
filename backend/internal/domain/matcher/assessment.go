@@ -7,7 +7,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
-const RuleVersion = 4
+const RuleVersion = 5
 
 type Status string
 
@@ -36,6 +36,7 @@ const (
 	CodeProbableMatch           Code = "probable_match"
 	CodeMismatch                Code = "mismatch"
 	CodeMissing                 Code = "missing"
+	CodeUnstructuredSiteName    Code = "unstructured_site_name"
 	CodeCRMTitleUFConflict      Code = "crm_title_uf_conflict"
 	CodeCRMTitleUFRoleUncertain Code = "crm_title_uf_role_uncertain"
 )
@@ -65,16 +66,25 @@ type FullNameMismatch struct {
 
 func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 	crmNameConflicts := assessTitleUF(crm)
+	birthday := FieldCheck{FieldBirthday, compareBirthday(crm.Birthday, site.Birthday), dateValue(crm.Birthday), dateValue(site.Birthday)}
+	if site.UnstructuredName != "" {
+		return Assessment{
+			Status: StatusRequiresConfirmation,
+			Checks: []FieldCheck{
+				{Field: FieldFullName, Code: CodeUnstructuredSiteName, SiteValue: value(site.UnstructuredName)},
+				birthday,
+			},
+			ConfirmationRequired: true,
+			CRMNameConflicts:     crmNameConflicts,
+		}
+	}
 	if crm.UnstructuredName != "" {
 		crm.LastName, crm.FirstName = "", ""
-	}
-	if site.UnstructuredName != "" {
-		site.LastName, site.ShortName = "", ""
 	}
 	checks := []FieldCheck{
 		{FieldLastName, compareName(crm.LastName, site.LastName, false), value(crm.LastName), value(site.LastName)},
 		{FieldFirstName, compareName(crm.FirstName, site.ShortName, true), value(crm.FirstName), value(site.ShortName)},
-		{FieldBirthday, compareBirthday(crm.Birthday, site.Birthday), dateValue(crm.Birthday), dateValue(site.Birthday)},
+		birthday,
 	}
 	var fullNameMismatch *FullNameMismatch
 	if strings.TrimSpace(crm.SourceFullName) != "" {
@@ -85,7 +95,6 @@ func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 		fullNameMismatch = remainder
 	}
 	if fullNameMismatch != nil {
-		birthday := checks[len(checks)-1]
 		checks = append(checks[:len(checks)-1], FieldCheck{Field: FieldFullName, Code: CodeMismatch}, birthday)
 	}
 	status := StatusReady

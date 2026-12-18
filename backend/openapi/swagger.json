@@ -10,7 +10,8 @@
                             "alias_match",
                             "probable_match",
                             "mismatch",
-                            "missing"
+                            "missing",
+                            "unstructured_site_name"
                         ],
                         "type": "string"
                     },

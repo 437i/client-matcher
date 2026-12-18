@@ -10,6 +10,7 @@ components:
                         - probable_match
                         - mismatch
                         - missing
+                        - unstructured_site_name
                     type: string
                 field:
                     enum:

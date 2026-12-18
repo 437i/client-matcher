@@ -245,8 +245,8 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 		want        error
 		calls       []string
 	}{
-		{name: "previous", ruleVersion: 3, want: ErrAssessmentStale},
-		{name: "current", ruleVersion: 4, calls: []string{"crm", "site", "lookup", "create"}},
+		{name: "previous", ruleVersion: 4, want: ErrAssessmentStale},
+		{name: "current", ruleVersion: 5, calls: []string{"crm", "site", "lookup", "create"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s := setup()
@@ -269,7 +269,7 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 			}
 			if tc.want != nil {
 				assertNoCreate(t, f, result)
-			} else if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 4 || f.decision.Confirmation != nil {
+			} else if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 || f.decision.Confirmation != nil {
 				t.Fatalf("ready save: result=%+v decision=%+v", result, f.decision)
 			}
 		})
@@ -365,7 +365,7 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 			if tc.want != nil {
 				assertNoCreate(t, f, result)
 			} else {
-				if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 4 {
+				if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 {
 					t.Fatalf("save: result=%+v decision=%+v", result, f.decision)
 				}
 				audit := f.decision.Confirmation
@@ -398,7 +398,7 @@ func TestCreatePersistsTitleUFConfirmationCode(t *testing.T) {
 			f.calls = nil
 			result, err := s.CreateLink(t.Context(), f.crm.ID, f.site.ID, a.Token, true, "")
 			audit := f.decision.Confirmation
-			if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 4 || !slices.Equal(f.calls, []string{"crm", "site", "lookup", "create"}) || audit == nil || audit.Reason != "" || !audit.At.Equal(f.now) || !slices.Equal(audit.Codes, []string{tc.code}) {
+			if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 || !slices.Equal(f.calls, []string{"crm", "site", "lookup", "create"}) || audit == nil || audit.Reason != "" || !audit.At.Equal(f.now) || !slices.Equal(audit.Codes, []string{tc.code}) {
 				t.Fatalf("save: result=%+v decision=%+v audit=%+v err=%v calls=%v", result, f.decision, audit, err, f.calls)
 			}
 		})
@@ -429,7 +429,7 @@ func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
 				t.Fatalf("assessment status=%s err=%v", a.Status, err)
 			}
 			claims, err := s.tokens.Verify(t.Context(), *a.Token, f.crm.ID, f.site.ID)
-			if err != nil || claims.TokenVersion != 2 || claims.RuleVersion != 4 {
+			if err != nil || claims.TokenVersion != 2 || claims.RuleVersion != 5 {
 				t.Fatalf("token version=%d rule version=%d err=%v", claims.TokenVersion, claims.RuleVersion, err)
 			}
 			tc.change(f)
@@ -447,7 +447,7 @@ func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
 					t.Fatalf("stale save: err=%v calls=%v", err, f.calls)
 				}
 				assertNoCreate(t, f, result)
-			} else if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 4 || f.decision.Confirmation != nil {
+			} else if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 || f.decision.Confirmation != nil {
 				t.Fatalf("fresh save: result=%+v decision=%+v err=%v", result, f.decision, err)
 			}
 		})

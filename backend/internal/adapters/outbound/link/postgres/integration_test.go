@@ -81,7 +81,7 @@ func TestPostgresLinkAudit(t *testing.T) {
 	sql("INSERT INTO client_links(crm_id,site_id,manually_confirmed,confirmation_reason,confirmation_codes,confirmed_at,assessment_rule_version) VALUES ('min-c',E'\\013-9223372036854775808\\t',true,'synthetic',ARRAY['name:mismatch'],'2026-01-01 00:00:00+00',1)")
 	sql("INSERT INTO client_links(crm_id,site_id) VALUES ('max-c',' +09223372036854775807 ')")
 
-	migrate("up")
+	migrate("up-to", "20261207120000")
 	var defaults bool
 	err = pool.QueryRow(ctx, "SELECT NOT manually_confirmed AND confirmation_reason IS NULL AND confirmed_at IS NULL AND assessment_rule_version IS NULL AND cardinality(confirmation_codes)=0 FROM client_links WHERE crm_id='old-c'").Scan(&defaults)
 	if err != nil || !defaults {
@@ -218,6 +218,48 @@ func TestPostgresLinkAudit(t *testing.T) {
 			deleteAudit(t)
 		})
 	}
+	run("unstructured_site_name_migration", func(t *testing.T) {
+		const code = "name:unstructured_site_name"
+		// These values were introduced by the previous migration and must also survive.
+		if err := insertAudit("", "name:crm_title_uf_conflict"); err != nil {
+			t.Fatal(err)
+		}
+		before := auditSnapshot(t)
+		migrate("up")
+		afterUp := auditSnapshot(t)
+		if afterUp[0] != before[0] || afterUp[1] == before[1] || afterUp[2] == before[2] {
+			t.Fatal("Up must retain rows and apply the new CHECK migration")
+		}
+		deleteAudit(t)
+		if err := insertAudit("synthetic", "bad:code"); !checkViolation(err) {
+			t.Fatalf("Up must reject an unknown code: %v", err)
+		}
+		if err := insertAudit("", code); err != nil {
+			t.Fatalf("Up must accept the new code: %v", err)
+		}
+		beforeRejectedDown := auditSnapshot(t)
+		out, err := exec.CommandContext(ctx, "goose", "-dir", "../../../../../migrations", "postgres", dsn, "down").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "unstructured_site_name") {
+			t.Fatalf("expected safe Down failure: %v\n%s", err, out)
+		}
+		if after := auditSnapshot(t); after != beforeRejectedDown {
+			t.Fatal("failed Down changed rows, audit CHECKs or migration version")
+		}
+		deleteAudit(t)
+		if err := insertAudit("", "name:crm_title_uf_conflict"); err != nil {
+			t.Fatal(err)
+		}
+		beforeDown := auditSnapshot(t)
+		migrate("down")
+		afterDown := auditSnapshot(t)
+		if afterDown[0] != beforeDown[0] || afterDown[1] != before[1] {
+			t.Fatal("Down must retain rows and restore the previous audit CHECKs")
+		}
+		deleteAudit(t)
+		if err := insertAudit("synthetic", code); !checkViolation(err) {
+			t.Fatalf("restored CHECK must reject the new code: %v", err)
+		}
+	})
 	newCodes := []string{"name:crm_title_uf_conflict", "name:crm_title_uf_role_uncertain"}
 	for _, code := range newCodes {
 		run("up_"+code, func(t *testing.T) {

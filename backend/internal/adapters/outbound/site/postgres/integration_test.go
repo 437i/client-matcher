@@ -86,7 +86,7 @@ func TestSiteReaderPostgresIntegration(t *testing.T) {
 	for _, timezone := range []string{"UTC", "America/Los_Angeles"} {
 		zonePool := openReader(timezone)
 		got, err := NewSiteRepo(zonePool).GetByID(ctx, 9007199254740993)
-		if err != nil || got.ID != 9007199254740993 || got.FullName != "  Иван   Петрович Сидоров  " || got.ShortName != "Иван" || got.LastName != "Петрович Сидоров" || got.Birthday == nil || got.Birthday.String() != "2020-01-02" {
+		if err != nil || got.ID != 9007199254740993 || got.FullName != "  Иван   Петрович Сидоров  " || got.UnstructuredName != "Иван   Петрович Сидоров" || got.ShortName != "" || got.LastName != "" || got.Birthday == nil || got.Birthday.String() != "2020-01-02" {
 			t.Fatalf("read valid record at session timezone %s: %+v, %v", timezone, got, err)
 		}
 	}

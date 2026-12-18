@@ -592,6 +592,7 @@ describe('автоматическая проверка пары', () => {
         { field: 'full_name', code: 'mismatch' },
         { field: 'birthday', code: 'exact' },
         { field: 'future_field', code: 'future_code' },
+        { field: 'first_name', code: 'future_code' },
       ] as never,
       crm_name_conflicts: [],
     }))

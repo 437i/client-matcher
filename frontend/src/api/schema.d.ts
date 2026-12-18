@@ -890,7 +890,7 @@ export interface components {
     schemas: {
         "handlers.AssessmentCheckResponse": {
             /** @enum {string} */
-            code?: "exact" | "normalized_match" | "alias_match" | "probable_match" | "mismatch" | "missing";
+            code?: "exact" | "normalized_match" | "alias_match" | "probable_match" | "mismatch" | "missing" | "unstructured_site_name";
             /** @enum {string} */
             field?: "last_name" | "first_name" | "full_name" | "birthday";
         };

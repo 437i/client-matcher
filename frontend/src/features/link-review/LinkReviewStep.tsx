@@ -78,6 +78,12 @@ export function LinkReviewStep({
   const matches: string[] = []
   const differences: string[] = []
   for (const { field, code } of result?.checks ?? []) {
+    if (code === 'unstructured_site_name') {
+      if (field === 'full_name') {
+        differences.push('полное имя — на сайте записано в необычном виде. Сверьте обе записи целиком перед сохранением.')
+      }
+      continue
+    }
     if (!field || !code || !Object.hasOwn(fieldLabels, field) || !Object.hasOwn(checkMessages, code)) continue
     if (field === 'full_name' && code === 'probable_match') {
       differences.push('полное имя — похоже, имя и фамилия записаны в другом порядке. Сверьте записи.')

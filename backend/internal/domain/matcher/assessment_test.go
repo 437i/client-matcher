@@ -11,23 +11,23 @@ func TestAssess(t *testing.T) {
 	d := &client.Date{Year: 2000, Month: 1, Day: 1}
 	crm := client.CRMClient{LastName: "Семёнов", FirstName: "Александр", Patronymic: "Иванович", Birthday: d}
 	for _, tt := range []struct {
-		name, last, first, unstructured string
-		birthday                        *client.Date
-		codes                           [3]Code
-		status                          Status
+		name, last, first string
+		birthday          *client.Date
+		codes             [3]Code
+		status            Status
 	}{
-		{"exact", "Семёнов", "Александр", "", d, [3]Code{CodeExact, CodeExact, CodeExact}, StatusReady},
-		{"normalized", " СЕМЕНОВ ", "александр", "", d, [3]Code{CodeNormalizedMatch, CodeNormalizedMatch, CodeExact}, StatusReady},
-		{"alias", "Семёнов", "Саша", "", d, [3]Code{CodeExact, CodeAliasMatch, CodeExact}, StatusRequiresConfirmation},
-		{"mixed script", "Cемёнов", "Александр", "", d, [3]Code{CodeProbableMatch, CodeExact, CodeExact}, StatusRequiresConfirmation},
-		{"transpose", "Смеёнов", "Александр", "", d, [3]Code{CodeProbableMatch, CodeExact, CodeExact}, StatusRequiresConfirmation},
-		{"prefix", "Семёнов", "Алексан", "", d, [3]Code{CodeExact, CodeMismatch, CodeExact}, StatusRequiresConfirmation},
-		{"substring", "Семёнов", "лександр", "", d, [3]Code{CodeExact, CodeMismatch, CodeExact}, StatusRequiresConfirmation},
-		{"unknown roles", "", "", "Саша", nil, [3]Code{CodeMissing, CodeMissing, CodeMissing}, StatusRequiresConfirmation},
-		{"different date", "Семёнов", "Александр", "", &client.Date{Year: 2000, Month: 1, Day: 2}, [3]Code{CodeExact, CodeExact, CodeMismatch}, StatusRequiresConfirmation},
+		{"exact", "Семёнов", "Александр", d, [3]Code{CodeExact, CodeExact, CodeExact}, StatusReady},
+		{"normalized", " СЕМЕНОВ ", "александр", d, [3]Code{CodeNormalizedMatch, CodeNormalizedMatch, CodeExact}, StatusReady},
+		{"alias", "Семёнов", "Саша", d, [3]Code{CodeExact, CodeAliasMatch, CodeExact}, StatusRequiresConfirmation},
+		{"mixed script", "Cемёнов", "Александр", d, [3]Code{CodeProbableMatch, CodeExact, CodeExact}, StatusRequiresConfirmation},
+		{"transpose", "Смеёнов", "Александр", d, [3]Code{CodeProbableMatch, CodeExact, CodeExact}, StatusRequiresConfirmation},
+		{"prefix", "Семёнов", "Алексан", d, [3]Code{CodeExact, CodeMismatch, CodeExact}, StatusRequiresConfirmation},
+		{"substring", "Семёнов", "лександр", d, [3]Code{CodeExact, CodeMismatch, CodeExact}, StatusRequiresConfirmation},
+		{"absent name", "", "", nil, [3]Code{CodeMissing, CodeMissing, CodeMissing}, StatusRequiresConfirmation},
+		{"different date", "Семёнов", "Александр", &client.Date{Year: 2000, Month: 1, Day: 2}, [3]Code{CodeExact, CodeExact, CodeMismatch}, StatusRequiresConfirmation},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Assess(crm, client.SiteClient{LastName: tt.last, ShortName: tt.first, UnstructuredName: tt.unstructured, Birthday: tt.birthday})
+			got := Assess(crm, client.SiteClient{LastName: tt.last, ShortName: tt.first, Birthday: tt.birthday})
 			if got.Status != tt.status || got.ConfirmationRequired != (tt.status == StatusRequiresConfirmation) || len(got.Checks) != 3 {
 				t.Fatalf("assessment: %+v", got)
 			}
@@ -207,9 +207,6 @@ func TestAssessAuthoritativeTitle(t *testing.T) {
 		t.Run(tc.title+"/"+tc.last+"/"+tc.first+"/"+tc.patronymic+"/"+tc.siteFirst, func(t *testing.T) {
 			crm := client.CRMClient{SourceFullName: tc.title, LastName: tc.last, FirstName: tc.first, Patronymic: tc.patronymic, Birthday: &date}
 			site := client.SiteClient{LastName: tc.siteLast, ShortName: tc.siteFirst, Birthday: &date}
-			if tc.siteFirst == "" {
-				site.UnstructuredName = "Иванов Иван"
-			}
 			got := Assess(crm, site)
 			if got.Status != tc.status || got.Checks[0].Code != tc.lastCode || got.Checks[1].Code != tc.firstCode || got.ConfirmationRequired != (tc.status == StatusRequiresConfirmation) || (got.FullNameMismatch != nil) != tc.mismatch {
 				t.Fatalf("assessment = %+v; want %s, %s, %s, full mismatch %v", got, tc.status, tc.lastCode, tc.firstCode, tc.mismatch)
@@ -353,4 +350,54 @@ func btoi(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+func TestAssessUnstructuredSiteName(t *testing.T) {
+	date := &client.Date{Year: 2000, Month: 1, Day: 1}
+	const nameCode Code = "unstructured_site_name"
+	crm := client.CRMClient{
+		SourceFullName: "Иванов Иван Петрович", LastName: "Иванов", FirstName: "Иван",
+		Patronymic: "Петрович", Birthday: date,
+	}
+	for _, tc := range []struct {
+		name, title  string
+		birthday     *client.Date
+		birthdayCode Code
+	}{
+		{"three words", "Иван Петрович Иванов", date, CodeExact},
+		{"one word", "Иван", date, CodeExact},
+		{"missing date", "Иван Петрович Иванов", nil, CodeMissing},
+		{"different date", "Иван Петрович Иванов", &client.Date{Year: 2000, Month: 1, Day: 2}, CodeMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := crm
+			if tc.name == "one word" {
+				card = client.CRMClient{SourceFullName: "Иван", UnstructuredName: "Иван", Birthday: date}
+			}
+			got := Assess(card, client.SiteClient{FullName: tc.title, UnstructuredName: tc.title, Birthday: tc.birthday})
+			if got.Status != StatusRequiresConfirmation || !got.ConfirmationRequired || got.FullNameMismatch != nil || len(got.CRMNameConflicts) != 0 ||
+				len(got.Checks) != 2 || got.Checks[0].Field != FieldFullName || got.Checks[0].Code != nameCode ||
+				got.Checks[1].Field != FieldBirthday || got.Checks[1].Code != tc.birthdayCode {
+				t.Fatalf("assessment = %+v", got)
+			}
+			wantCodes := []string{"name:unstructured_site_name"}
+			if tc.birthdayCode != CodeExact {
+				wantCodes = append([]string{"birthday:" + string(tc.birthdayCode)}, wantCodes...)
+			}
+			if codes := got.ConfirmationCodes(); !slices.Equal(codes, wantCodes) {
+				t.Fatalf("audit codes = %v, want %v", codes, wantCodes)
+			}
+		})
+	}
+
+	t.Run("CRM conflict before clearing roles", func(t *testing.T) {
+		crm.UnstructuredName = crm.SourceFullName
+		crm.FirstName = "Пётр"
+		got := Assess(crm, client.SiteClient{UnstructuredName: "Иван Петрович Иванов", Birthday: date})
+		want := CRMNameConflict{Field: FieldFirstName, Code: CodeCRMTitleUFConflict}
+		if !slices.Equal(got.CRMNameConflicts, []CRMNameConflict{want}) || got.Status != StatusRequiresConfirmation ||
+			len(got.Checks) != 2 || got.Checks[0].Code != nameCode || got.Checks[1].Code != CodeExact {
+			t.Fatalf("assessment = %+v, want conflict %+v", got, want)
+		}
+	})
 }

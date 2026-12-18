@@ -52,7 +52,7 @@ func writeCSV(t *testing.T, content string) string {
 func TestSiteRepo(t *testing.T) {
 	repo, err := NewCSVSiteRepo(writeCSV(t, "id,title,birthday\n"+
 		"3586,Ваня Иванов,1982-04-15\n"+
-		"3587,Алим Бек кызы,1972-11-04\n"+ // фамилия из двух слов
+		"3587,Алим Бек кызы,1972-11-04\n"+
 		"3588,Одиночка,\n"+
 		"0, ,\n"+
 		"8,Имя Фамилия,2020-02-30\n"))
@@ -70,7 +70,7 @@ func TestSiteRepo(t *testing.T) {
 	}
 
 	multi, err := repo.GetByID(ctx, 3587)
-	if err != nil || multi.LastName != "Бек кызы" {
+	if err != nil || multi.FullName != "Алим Бек кызы" || multi.UnstructuredName != "Алим Бек кызы" || multi.ShortName != "" || multi.LastName != "" {
 		t.Errorf("unexpected record: %+v, err %v", multi, err)
 	}
 
@@ -93,9 +93,9 @@ func TestSiteRepo(t *testing.T) {
 }
 
 func TestSiteRepoPreservesFullName(t *testing.T) {
-	const title = "  Иван   Иванов  "
+	const title = "  Иван   Иванов-Сидоров  "
 	repo, err := NewCSVSiteRepo(writeCSV(t, "id,title,birthday\n"+
-		" 1 ,"+title+", 2010-01-01 \n2,,\n3,   ,\n4,Одиночка,\n"))
+		" 1 ,"+title+", 2010-01-01 \n2,,\n3,   ,\n4,  Одиночка ,\n5,  Иван   Петрович Сидоров  ,\n6,Иван  Петрович Сидоров Орлов,\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,12 +104,14 @@ func TestSiteRepoPreservesFullName(t *testing.T) {
 		want client.SiteClient
 	}{
 		{"structured", client.SiteClient{
-			ID: 1, FullName: title, ShortName: "Иван", LastName: "Иванов",
+			ID: 1, FullName: title, ShortName: "Иван", LastName: "Иванов-Сидоров",
 			Birthday: &client.Date{Year: 2010, Month: 1, Day: 1},
 		}},
 		{"empty", client.SiteClient{ID: 2}},
 		{"spaces", client.SiteClient{ID: 3, FullName: "   "}},
-		{"unstructured", client.SiteClient{ID: 4, FullName: "Одиночка", UnstructuredName: "Одиночка"}},
+		{"unstructured", client.SiteClient{ID: 4, FullName: "  Одиночка ", UnstructuredName: "Одиночка"}},
+		{"three words", client.SiteClient{ID: 5, FullName: "  Иван   Петрович Сидоров  ", UnstructuredName: "Иван   Петрович Сидоров"}},
+		{"four words", client.SiteClient{ID: 6, FullName: "Иван  Петрович Сидоров Орлов", UnstructuredName: "Иван  Петрович Сидоров Орлов"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := repo.GetByID(t.Context(), tc.want.ID)

@@ -50,7 +50,7 @@ type AssessmentRequest struct {
 }
 type AssessmentCheckResponse struct {
 	Field string `json:"field" enums:"last_name,first_name,full_name,birthday"`
-	Code  string `json:"code" enums:"exact,normalized_match,alias_match,probable_match,mismatch,missing"`
+	Code  string `json:"code" enums:"exact,normalized_match,alias_match,probable_match,mismatch,missing,unstructured_site_name"`
 }
 
 type AssessmentConflictResponse struct {

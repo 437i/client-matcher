@@ -313,7 +313,7 @@ func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			claims.RuleVersion = 2
+			claims.RuleVersion = 4
 			*token, err = codec.Issue(t.Context(), claims)
 			if err != nil {
 				t.Fatal(err)
@@ -361,7 +361,7 @@ func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
 				t.Fatalf("writes: %d", len(links.decisions))
 			}
 			decision := links.decisions[0]
-			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 4 {
+			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 5 {
 				t.Fatalf("decision: %+v", decision)
 			}
 			audit := decision.Confirmation
@@ -373,5 +373,26 @@ func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
 				t.Fatalf("unexpected ready audit: %+v", audit)
 			}
 		})
+	}
+}
+
+func TestCreateLinkWithUnstructuredSiteName(t *testing.T) {
+	crm := &stubCRM{found: validCRM}
+	site := &stubSite{found: unstructuredAssessmentSite()}
+	links := &stubLink{}
+	srv := newParityServer(t, crm, site, links, nil)
+	token := requireAssessmentToken(t, srv, pairJSON)
+	body := withAssessmentToken(t, pairJSON, token)
+	rejected := do(t, srv, http.MethodPost, linksPath, body)
+	if rejected.Code != http.StatusUnprocessableEntity || errCode(t, rejected) != "confirmation_required" || len(links.decisions) != 0 {
+		t.Fatalf("unconfirmed save = %d %s, decisions = %v", rejected.Code, rejected.Body, links.decisions)
+	}
+	confirmed := do(t, srv, http.MethodPost, linksPath, strings.TrimSuffix(body, "}")+`,"confirmed":true}`)
+	if confirmed.Code != http.StatusCreated || len(links.decisions) != 1 {
+		t.Fatalf("confirmed save = %d %s, decisions = %v", confirmed.Code, confirmed.Body, links.decisions)
+	}
+	decision := links.decisions[0]
+	if decision.RuleVersion != 5 || decision.Confirmation == nil || !slices.Equal(decision.Confirmation.Codes, []string{"name:unstructured_site_name"}) {
+		t.Fatalf("decision = %+v, confirmation = %+v", decision, decision.Confirmation)
 	}
 }

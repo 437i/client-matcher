@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
+  assessmentPath, automaticSearchError, baseRoutes, confirmationAssessment, failedAutomaticSearch, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
   manualSearchPath, manualSearchResponse, renderApp, savedLinkA, selectFirstCandidate,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
@@ -73,6 +73,47 @@ describe('SITE-first', () => {
     expect(screen.getByText('Найдено кандидатов: 2').closest('[role="status"]')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
     expect(calls.filter(call => call.pathname !== '/api/v1/links').map(call => call.pathname)).toEqual([path])
+  })
+
+  it('сохраняет полное имя из трёх слов при проверке и ручном подтверждении пары', async () => {
+    const site = { ...siteClientB, full_name: 'Иван  Петрович Иванов' }
+    const { calls } = installFetchMock(baseRoutes([
+      { method: 'GET', path, handler: () => siteCandidatesResponse({ site_client: site }) },
+      { method: 'POST', path: assessmentPath, handler: () => confirmationAssessment({
+        site_client: site,
+        checks: [
+          { field: 'full_name', code: 'unstructured_site_name' },
+          { field: 'birthday', code: 'exact' },
+        ],
+        crm_name_conflicts: [],
+      }) },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user)
+    expect(await screen.findByText(site.full_name, { normalizer: (text) => text })).toBeVisible()
+    await selectFirstCandidate(user)
+    await screen.findByRole('heading', { name: 'Требуется подтверждение' })
+
+    expect(screen.getByText(site.full_name, { normalizer: (text) => text })).toBeVisible()
+    const review = within(screen.getByRole('region', { name: 'Проверка выбранной пары' }))
+    expect(review.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'дата рождения — совпадает.',
+      'полное имя — на сайте записано в необычном виде. Сверьте обе записи целиком перед сохранением.',
+    ])
+    const save = review.getByRole('button', { name: 'Сохранить связь' })
+    expect(save).toBeDisabled()
+    expect(review.getByRole('textbox')).toHaveValue('')
+    const checkbox = review.getByRole('checkbox')
+    expect(checkbox).not.toBeChecked()
+    await user.click(checkbox)
+    expect(save).toBeEnabled()
+    await user.click(save)
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname === '/api/v1/links')).toEqual([
+      expect.objectContaining({ body: {
+        crm_id: crmClientA.id, site_id: site.id, assessment_token: 'assessment-token', confirmed: true,
+      } }),
+    ])
   })
 
   it('различает похожих кандидатов и восстанавливает выдачу без повторного запроса', async () => {

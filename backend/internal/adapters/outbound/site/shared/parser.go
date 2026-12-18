@@ -6,8 +6,8 @@ import "strings"
 func ParseTitle(title string) (unstructured, shortName, lastName string) {
 	title = strings.TrimSpace(title)
 	parts := strings.Fields(title)
-	if len(parts) < 2 {
+	if len(parts) != 2 {
 		return title, "", ""
 	}
-	return "", parts[0], strings.Join(parts[1:], " ")
+	return "", parts[0], parts[1]
 }

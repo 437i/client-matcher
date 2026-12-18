@@ -644,6 +644,14 @@ func TestSpecDocumentsAssessmentSourceUnavailable(t *testing.T) {
 	}
 }
 
+func unstructuredAssessmentSite() client.SiteClient {
+	site := validSite
+	site.FullName = "Иван Петрович Иванов"
+	site.UnstructuredName = site.FullName
+	site.ShortName, site.LastName = "", ""
+	return site
+}
+
 func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 	doc := loadOpenAPIDoc(t)
 	for _, tc := range []struct {
@@ -672,6 +680,9 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 			site.found.LastName = "Дарья"
 			site.found.ShortName = "Егорова"
 		}},
+		{"unstructured_site_name", func(_ *stubCRM, site *stubSite, _ *stubLink) {
+			site.found = unstructuredAssessmentSite()
+		}},
 		{"full_name_remainder", func(crm *stubCRM, site *stubSite, _ *stubLink) {
 			crm.found.SourceFullName = "Егорова Дарья Лишнее"
 			crm.found.LastName = "Егорова"
@@ -698,7 +709,7 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 			}
 			assertKeys(t, response, []string{"status", "checks", "confirmation_required", "blocked_reasons", "token", "expires_at", "site_client", "crm_client", "crm_name_conflicts"})
 			wantStatus := tc.name
-			if tc.name == "conflict" || tc.name == "swapped_roles" || tc.name == "full_name_remainder" {
+			if tc.name == "conflict" || tc.name == "swapped_roles" || tc.name == "full_name_remainder" || tc.name == "unstructured_site_name" {
 				wantStatus = "requires_confirmation"
 			}
 			if string(response["status"]) != strconv.Quote(wantStatus) {
@@ -726,6 +737,21 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 				}
 				if checks[0]["code"] != "probable_match" || tc.name == "full_name_remainder" && checks[1]["code"] != "mismatch" {
 					t.Fatalf("unexpected checks: %v", checks)
+				}
+			}
+			if tc.name == "unstructured_site_name" {
+				if len(checks) != 2 || len(checks[0]) != 2 || len(checks[1]) != 2 ||
+					checks[0]["field"] != "full_name" || checks[0]["code"] != "unstructured_site_name" ||
+					checks[1]["field"] != "birthday" || checks[1]["code"] != "exact" ||
+					string(response["confirmation_required"]) != "true" {
+					t.Fatalf("assessment = %s", rec.Body)
+				}
+				assertJSONKeys(t, response["site_client"], []string{"id", "full_name", "birthday"})
+				var siteSnapshot struct {
+					FullName string `json:"full_name"`
+				}
+				if err := json.Unmarshal(response["site_client"], &siteSnapshot); err != nil || siteSnapshot.FullName != site.found.FullName {
+					t.Fatalf("site snapshot = %s, error = %v", response["site_client"], err)
 				}
 			}
 			if tc.name != "blocked" && len(checks) == 0 {
