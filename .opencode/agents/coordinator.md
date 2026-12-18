@@ -21,6 +21,7 @@ permission:
   task:
     "*": deny
     reviewer: allow
+    frontend-reviewer: allow
     architect: ask
     scout: allow
   external_directory: ask
@@ -241,7 +242,7 @@ permission:
 
 ## 10. Работа с reviewer
 
-Для независимого ревью используй subagent `reviewer` на GLM 5.4. Для frontend используется `frontend-reviewer` на GLM 5.4, но по сохранённым permissions координатора `task` разрешает только `reviewer` (и `architect` через ask), поэтому координатор не вызывает `frontend-reviewer` через `task`: он готовит самодостаточный материал (`make review-pack`) и просит владельца запустить `/audit-frontend` (или отдельную сессию с агентом `frontend-reviewer`). Не заявляй, что frontend-ревью выполнено, пока нет отчёта. Оба reviewer настроены с reasoning effort medium по умолчанию и работают только read-only: не редактируют файлы, не запускают вложенных агентов, не читают репозиторий, не выполняют git, тесты и команды. Весь материал они получают из задания.
+Для независимого ревью используй subagent `reviewer` на GLM 5.4 для backend/API/domain и subagent `frontend-reviewer` на GLM 5.4 для frontend: оба разрешены через `task`. Владелец также может запустить `/audit-frontend` или отдельную сессию с агентом `frontend-reviewer`. Перед вызовом подготовь самодостаточный материал (`make review-pack` или вручную). Не заявляй, что frontend-ревью выполнено, пока нет отчёта. Оба reviewer настроены с reasoning effort medium по умолчанию и работают только read-only: не редактируют файлы, не запускают вложенных агентов, не читают репозиторий, не выполняют git, тесты и команды. Весь материал они получают из задания.
 
 Поэтому в задание кладёшь сам ты:
 

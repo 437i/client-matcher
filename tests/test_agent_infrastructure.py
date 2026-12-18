@@ -68,6 +68,13 @@ class AgentInfrastructureTests(unittest.TestCase):
         self.assertIn("Статус: COMPLETE / PARTIAL / BLOCKED", body)
         self.assertIn("read-only", body)
 
+    def test_coordinator_can_invoke_both_reviewers(self):
+        fm, _ = self.frontmatter(".opencode/agents/coordinator.md")
+        permissions = {line.strip() for line in fm.splitlines()}
+        self.assertIn('"*": deny', permissions)
+        self.assertIn("reviewer: allow", permissions)
+        self.assertIn("frontend-reviewer: allow", permissions)
+
     def test_modern_web_guidance_and_one_off_script_removed(self):
         self.assertFalse((ROOT / ".agents/skills/modern-web-guidance").exists())
         self.assertFalse((ROOT / "skills-lock.json").exists())
