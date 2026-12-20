@@ -77,11 +77,14 @@
 
 ## 8. AI-команда и процесс
 
+- Idea-analyst — глобальный primary-агент OpenCode `idea-analyst` на Claude Opus 5.5 (`wellflow-claude-standart/claude-opus-5-5`). Владелец вручную выбирает замену `wellflow-openai-standart/gpt-6.2-sol` или резерв второго уровня `wellflow-china/glm-5.4`. GPT-6.3 Astra исключён из основных замен. Промпт, протокол и формат brief сохраняются при переключении.
+
 Роли и границы: Coordinator — DeepSeek V4.1 Flash 1017 (OpenCode); Executor — GPT-6.2 Sol (Codex CLI, ручной запуск владельцем, без автоматического моста); независимый reviewer — GLM 5.4 (`reviewer`/`frontend-reviewer`, read-only только по переданному diff); Architect — GPT-6.3 Astra (`architect`). Проектные определения — `.opencode/agents/`. Подробный контракт и процедура — [docs/agent-workflow.md](agent-workflow.md).
 
+- До Preflight владелец может пройти этап «идея → approved brief». Путь по умолчанию — `docs/ideas/<YYYY-MM-DD>-<slug>.md`. Координатор принимает только `approved` в новой сессии по пути к файлу. Судьбу черновиков `draft` решает владелец.
 - Пакеты реализации последовательны; один активный пакет и одно независимое ревью; пересечение файлов между исполнителями не допускается.
 - Review получает самодостаточный материал; `make review-pack` собирает детерминированный пакет локально и не заменяет независимое суждение.
-- Sync specs, Archive, commit и push — отдельные действия по решению владельца, не автоматические. Все завершённые OpenSpec changes и AI-спеки заархивированы/синхронизированы 2026-12-15; активных changes нет.
+- Sync specs, Archive, commit и push — отдельные действия по решению владельца, не автоматические. Состояние на 2026-12-15: завершённые к этой дате OpenSpec changes заархивированы, AI-спеки синхронизированы.
 - Машинные проверки и CI — в `Makefile` и `.github/workflows/ci.yml`; они не заменяют продуктовые и архитектурные gates.
 
 ## 9. Чего не делать
