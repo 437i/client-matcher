@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -29,6 +30,22 @@ type Config struct {
 	DB                 DBConfig
 	Server             ServerConfig
 	CSV                CSVConfig
+	Discovery          DiscoveryConfig
+}
+
+type DiscoveryConfig struct {
+	Enabled                bool
+	Interval               time.Duration
+	BatchSize              int
+	Overlap                time.Duration
+	ReconciliationInterval time.Duration
+	WorkerConcurrency      int
+	MaxAttempts            int
+	BackoffBase            time.Duration
+	BackoffMax             time.Duration
+	VerificationMaxPages   int
+	Lease                  time.Duration
+	Timeout                time.Duration
 }
 
 type DBConfig struct {
@@ -127,6 +144,7 @@ func Load() (Config, error) {
 	default:
 		r.errs = append(r.errs, errors.New("DB_TRANSPORT must be direct or production-direct"))
 	}
+	cfg.Discovery = r.discovery(source)
 	if err := errors.Join(r.errs...); err != nil {
 		return Config{}, err
 	}
@@ -160,6 +178,56 @@ func ValidateBitrix24WebhookURL(raw string) error {
 		return invalid
 	}
 	return nil
+}
+
+func (r *envReader) discovery(siteSource string) DiscoveryConfig {
+	cfg := DiscoveryConfig{}
+	if raw, present := os.LookupEnv("DISCOVERY_ENABLED"); present {
+		switch raw {
+		case "true":
+			cfg.Enabled = true
+		case "false":
+		default:
+			r.errs = append(r.errs, errors.New("DISCOVERY_ENABLED must be true or false"))
+		}
+	}
+	cfg.Interval = r.positiveDuration("DISCOVERY_INTERVAL", "5m")
+	cfg.BatchSize = r.boundedInt("DISCOVERY_BATCH_SIZE", 100, 1, 1000)
+	cfg.Overlap = r.positiveDuration("DISCOVERY_OVERLAP", "24h")
+	cfg.ReconciliationInterval = r.positiveDuration("RECONCILIATION_INTERVAL", "24h")
+	cfg.WorkerConcurrency = r.boundedInt("WORKER_CONCURRENCY", 1, 1, 8)
+	cfg.MaxAttempts = r.boundedInt("MAX_ATTEMPTS", 3, 1, 10)
+	cfg.BackoffBase = r.positiveDuration("DISCOVERY_BACKOFF_BASE", "5m")
+	cfg.BackoffMax = r.positiveDuration("DISCOVERY_BACKOFF_MAX", "20m")
+	if cfg.BackoffBase > 0 && cfg.BackoffMax > 0 && cfg.BackoffBase > cfg.BackoffMax {
+		r.errs = append(r.errs, errors.New("DISCOVERY_BACKOFF_BASE must not exceed DISCOVERY_BACKOFF_MAX"))
+	}
+	cfg.VerificationMaxPages = r.boundedInt("VERIFICATION_MAX_PAGES", 20, 1, 100)
+	cfg.Lease = r.positiveDuration("DISCOVERY_LEASE", "2m")
+	cfg.Timeout = r.positiveDuration("DISCOVERY_TIMEOUT", "30s")
+	if cfg.Enabled && siteSource != SitePostgres {
+		r.errs = append(r.errs, errors.New("DISCOVERY_ENABLED=true requires SITE_SOURCE=postgres"))
+	}
+	return cfg
+}
+
+func (r *envReader) positiveDuration(key, def string) time.Duration {
+	v, err := time.ParseDuration(r.optional(key, def))
+	if err != nil || v <= 0 {
+		r.errs = append(r.errs, fmt.Errorf("%s must be a positive duration", key))
+		return 0
+	}
+	return v
+}
+
+func (r *envReader) boundedInt(key string, def, min, max int) int {
+	raw := r.optional(key, strconv.Itoa(def))
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < min || v > max {
+		r.errs = append(r.errs, fmt.Errorf("%s must be an integer from %d to %d", key, min, max))
+		return 0
+	}
+	return v
 }
 
 func (r *envReader) database(prefix string) DBConfig {

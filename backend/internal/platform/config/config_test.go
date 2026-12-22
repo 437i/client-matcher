@@ -1,11 +1,27 @@
 package config
 
 import (
+	"fmt"
 	"os"
-
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestMain(m *testing.M) {
+	for _, key := range []string{
+		"DISCOVERY_ENABLED", "DISCOVERY_INTERVAL", "DISCOVERY_BATCH_SIZE", "DISCOVERY_OVERLAP",
+		"RECONCILIATION_INTERVAL", "WORKER_CONCURRENCY", "MAX_ATTEMPTS",
+		"DISCOVERY_BACKOFF_BASE", "DISCOVERY_BACKOFF_MAX", "VERIFICATION_MAX_PAGES",
+		"DISCOVERY_LEASE", "DISCOVERY_TIMEOUT",
+	} {
+		if err := os.Unsetenv(key); err != nil {
+			fmt.Fprintf(os.Stderr, "unset %s: %v\n", key, err)
+			os.Exit(1)
+		}
+	}
+	os.Exit(m.Run())
+}
 
 func TestLoadSiteSource(t *testing.T) {
 	t.Setenv("CRM_SOURCE", "csv")
@@ -195,6 +211,223 @@ func TestLoadProduction(t *testing.T) {
 				t.Fatalf("validation error = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func setDirectCSVEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("CRM_SOURCE", CRMCSV)
+	t.Setenv("SITE_SOURCE", SiteCSV)
+	t.Setenv("DB_TRANSPORT", TransportDirect)
+	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "CRM_PATH", "SITE_PATH"} {
+		t.Setenv(key, "synthetic")
+	}
+}
+
+func setDirectPostgresEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("CRM_SOURCE", CRMCSV)
+	t.Setenv("SITE_SOURCE", SitePostgres)
+	t.Setenv("DB_TRANSPORT", TransportDirect)
+	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "CRM_PATH"} {
+		t.Setenv(key, "synthetic")
+	}
+	for _, key := range []string{"SITE_DB_HOST", "SITE_DB_PORT", "SITE_DB_USER", "SITE_DB_PASSWORD", "SITE_DB_NAME", "SITE_DB_SSLMODE"} {
+		t.Setenv(key, "synthetic")
+	}
+}
+
+func setProductionEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("DB_TRANSPORT", TransportProduction)
+	t.Setenv("SITE_SOURCE", SitePostgres)
+	t.Setenv("CRM_SOURCE", CRMBitrix24)
+	keys := map[string]string{
+		"WEBHOOK_URL": "https://example.invalid/rest/1/synthetic/",
+		"SITE_HOST":   "site.example.invalid", "SITE_PORT": "1234", "SITE_NAME": "synthetic-site", "SITE_USER": "site-role", "SITE_PASSWORD": "site-marker",
+		"OD_HOST": "::1", "OD_PORT": "4321", "OD_NAME": "synthetic-od", "OD_USER": "od-role", "OD_PASSWORD": "od-marker",
+	}
+	for key, value := range keys {
+		t.Setenv(key, value)
+	}
+}
+
+func TestDiscoveryDefaults(t *testing.T) {
+	setDirectCSVEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("default discovery config: %v", err)
+	}
+	want := DiscoveryConfig{
+		Interval:               5 * time.Minute,
+		BatchSize:              100,
+		Overlap:                24 * time.Hour,
+		ReconciliationInterval: 24 * time.Hour,
+		WorkerConcurrency:      1,
+		MaxAttempts:            3,
+		BackoffBase:            5 * time.Minute,
+		BackoffMax:             20 * time.Minute,
+		VerificationMaxPages:   20,
+		Lease:                  2 * time.Minute,
+		Timeout:                30 * time.Second,
+	}
+	if cfg.Discovery != want {
+		t.Fatalf("discovery defaults = %+v, want %+v", cfg.Discovery, want)
+	}
+}
+
+func TestDiscoveryOverrides(t *testing.T) {
+	setDirectPostgresEnv(t)
+	t.Setenv("DISCOVERY_ENABLED", "true")
+	t.Setenv("DISCOVERY_INTERVAL", "15s")
+	t.Setenv("DISCOVERY_BATCH_SIZE", "1000")
+	t.Setenv("DISCOVERY_OVERLAP", "48h")
+	t.Setenv("RECONCILIATION_INTERVAL", "12h")
+	t.Setenv("WORKER_CONCURRENCY", "8")
+	t.Setenv("MAX_ATTEMPTS", "10")
+	t.Setenv("DISCOVERY_BACKOFF_BASE", "1m")
+	t.Setenv("DISCOVERY_BACKOFF_MAX", "10m")
+	t.Setenv("VERIFICATION_MAX_PAGES", "100")
+	t.Setenv("DISCOVERY_LEASE", "5m")
+	t.Setenv("DISCOVERY_TIMEOUT", "45s")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("custom discovery config: %v", err)
+	}
+	want := DiscoveryConfig{
+		Enabled:                true,
+		Interval:               15 * time.Second,
+		BatchSize:              1000,
+		Overlap:                48 * time.Hour,
+		ReconciliationInterval: 12 * time.Hour,
+		WorkerConcurrency:      8,
+		MaxAttempts:            10,
+		BackoffBase:            time.Minute,
+		BackoffMax:             10 * time.Minute,
+		VerificationMaxPages:   100,
+		Lease:                  5 * time.Minute,
+		Timeout:                45 * time.Second,
+	}
+	if cfg.Discovery != want {
+		t.Fatalf("discovery overrides = %+v, want %+v", cfg.Discovery, want)
+	}
+}
+
+func TestDiscoveryInvalidValues(t *testing.T) {
+	cases := []struct {
+		key, value string
+	}{
+		{"DISCOVERY_ENABLED", "maybe"},
+		{"DISCOVERY_ENABLED", "TRUE"},
+		{"DISCOVERY_ENABLED", ""},
+		{"DISCOVERY_ENABLED", "1"},
+		{"DISCOVERY_ENABLED", "maybe-marker"},
+		{"DISCOVERY_INTERVAL", "bad-marker"},
+		{"DISCOVERY_INTERVAL", "0"},
+		{"DISCOVERY_INTERVAL", "0s"},
+		{"DISCOVERY_INTERVAL", "-5m"},
+		{"DISCOVERY_BATCH_SIZE", "bad-marker"},
+		{"DISCOVERY_BATCH_SIZE", "0"},
+		{"DISCOVERY_BATCH_SIZE", "-1"},
+		{"DISCOVERY_BATCH_SIZE", "1001"},
+		{"DISCOVERY_OVERLAP", "bad-marker"},
+		{"DISCOVERY_OVERLAP", "0"},
+		{"DISCOVERY_OVERLAP", "-24h"},
+		{"RECONCILIATION_INTERVAL", "bad-marker"},
+		{"RECONCILIATION_INTERVAL", "0"},
+		{"RECONCILIATION_INTERVAL", "-24h"},
+		{"WORKER_CONCURRENCY", "bad-marker"},
+		{"WORKER_CONCURRENCY", "0"},
+		{"WORKER_CONCURRENCY", "-1"},
+		{"WORKER_CONCURRENCY", "9"},
+		{"MAX_ATTEMPTS", "bad-marker"},
+		{"MAX_ATTEMPTS", "0"},
+		{"MAX_ATTEMPTS", "-1"},
+		{"MAX_ATTEMPTS", "11"},
+		{"DISCOVERY_BACKOFF_BASE", "bad-marker"},
+		{"DISCOVERY_BACKOFF_BASE", "0"},
+		{"DISCOVERY_BACKOFF_BASE", "-5m"},
+		{"DISCOVERY_BACKOFF_MAX", "bad-marker"},
+		{"DISCOVERY_BACKOFF_MAX", "0"},
+		{"DISCOVERY_BACKOFF_MAX", "-20m"},
+		{"VERIFICATION_MAX_PAGES", "bad-marker"},
+		{"VERIFICATION_MAX_PAGES", "0"},
+		{"VERIFICATION_MAX_PAGES", "-1"},
+		{"VERIFICATION_MAX_PAGES", "101"},
+		{"DISCOVERY_LEASE", "bad-marker"},
+		{"DISCOVERY_LEASE", "0"},
+		{"DISCOVERY_LEASE", "-2m"},
+		{"DISCOVERY_TIMEOUT", "bad-marker"},
+		{"DISCOVERY_TIMEOUT", "0"},
+		{"DISCOVERY_TIMEOUT", "-30s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			setDirectCSVEnv(t)
+			t.Setenv(tc.key, tc.value)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("invalid %s accepted: %v", tc.key, err)
+			}
+			if strings.Contains(err.Error(), "marker") {
+				t.Fatalf("error leaks value: %v", err)
+			}
+		})
+	}
+}
+
+func TestDiscoveryBackoffOrder(t *testing.T) {
+	setDirectCSVEnv(t)
+	t.Setenv("DISCOVERY_BACKOFF_BASE", "20m")
+	t.Setenv("DISCOVERY_BACKOFF_MAX", "5m")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "DISCOVERY_BACKOFF_BASE") || !strings.Contains(err.Error(), "DISCOVERY_BACKOFF_MAX") {
+		t.Fatalf("backoff order validation: %v", err)
+	}
+	t.Setenv("DISCOVERY_BACKOFF_BASE", "5m")
+	t.Setenv("DISCOVERY_BACKOFF_MAX", "5m")
+	if _, err := Load(); err != nil {
+		t.Fatalf("equal backoff bounds rejected: %v", err)
+	}
+}
+
+func TestDiscoveryEnabledRequiresSitePostgres(t *testing.T) {
+	setDirectCSVEnv(t)
+	t.Setenv("DISCOVERY_ENABLED", "true")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DISCOVERY_ENABLED") || !strings.Contains(err.Error(), "SITE_SOURCE") {
+		t.Fatalf("enabled discovery with CSV site: %v", err)
+	}
+
+	setDirectPostgresEnv(t)
+	t.Setenv("DISCOVERY_ENABLED", "true")
+	cfg, err := Load()
+	if err != nil || !cfg.Discovery.Enabled {
+		t.Fatalf("enabled discovery with direct postgres: %v", err)
+	}
+}
+
+func TestDiscoveryProductionDirect(t *testing.T) {
+	setProductionEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("production config without discovery: %v", err)
+	}
+	if cfg.Discovery.Enabled || cfg.Discovery != (DiscoveryConfig{
+		Interval: 5 * time.Minute, BatchSize: 100, Overlap: 24 * time.Hour,
+		ReconciliationInterval: 24 * time.Hour, WorkerConcurrency: 1, MaxAttempts: 3,
+		BackoffBase: 5 * time.Minute, BackoffMax: 20 * time.Minute,
+		VerificationMaxPages: 20, Lease: 2 * time.Minute, Timeout: 30 * time.Second,
+	}) {
+		t.Fatalf("production discovery defaults = %+v", cfg.Discovery)
+	}
+	t.Setenv("DISCOVERY_ENABLED", "true")
+	cfg, err = Load()
+	if err != nil || !cfg.Discovery.Enabled {
+		t.Fatalf("enabled discovery with production-direct: %v", err)
+	}
+	t.Setenv("DISCOVERY_ENABLED", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DISCOVERY_ENABLED") {
+		t.Fatalf("invalid discovery flag in production: %v", err)
 	}
 }
 
