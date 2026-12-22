@@ -10,7 +10,7 @@ import (
 
 func TestMain(m *testing.M) {
 	for _, key := range []string{
-		"DISCOVERY_ENABLED", "DISCOVERY_INTERVAL", "DISCOVERY_BATCH_SIZE", "DISCOVERY_OVERLAP",
+		"DISCOVERY_ENABLED", "DISCOVERY_INTERVAL", "DISCOVERY_BATCH_SIZE", "DISCOVERY_MAX_BASELINE_IDS", "DISCOVERY_OVERLAP",
 		"RECONCILIATION_INTERVAL", "WORKER_CONCURRENCY", "MAX_ATTEMPTS",
 		"DISCOVERY_BACKOFF_BASE", "DISCOVERY_BACKOFF_MAX", "VERIFICATION_MAX_PAGES",
 		"DISCOVERY_LEASE", "DISCOVERY_TIMEOUT",
@@ -261,6 +261,7 @@ func TestDiscoveryDefaults(t *testing.T) {
 	want := DiscoveryConfig{
 		Interval:               5 * time.Minute,
 		BatchSize:              100,
+		MaxBaselineIDs:         500000,
 		Overlap:                24 * time.Hour,
 		ReconciliationInterval: 24 * time.Hour,
 		WorkerConcurrency:      1,
@@ -281,6 +282,7 @@ func TestDiscoveryOverrides(t *testing.T) {
 	t.Setenv("DISCOVERY_ENABLED", "true")
 	t.Setenv("DISCOVERY_INTERVAL", "15s")
 	t.Setenv("DISCOVERY_BATCH_SIZE", "1000")
+	t.Setenv("DISCOVERY_MAX_BASELINE_IDS", "250000")
 	t.Setenv("DISCOVERY_OVERLAP", "48h")
 	t.Setenv("RECONCILIATION_INTERVAL", "12h")
 	t.Setenv("WORKER_CONCURRENCY", "8")
@@ -298,6 +300,7 @@ func TestDiscoveryOverrides(t *testing.T) {
 		Enabled:                true,
 		Interval:               15 * time.Second,
 		BatchSize:              1000,
+		MaxBaselineIDs:         250000,
 		Overlap:                48 * time.Hour,
 		ReconciliationInterval: 12 * time.Hour,
 		WorkerConcurrency:      8,
@@ -310,6 +313,21 @@ func TestDiscoveryOverrides(t *testing.T) {
 	}
 	if cfg.Discovery != want {
 		t.Fatalf("discovery overrides = %+v, want %+v", cfg.Discovery, want)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{
+		{"1", 1},
+		{"10000000", 10000000},
+	} {
+		t.Run("max_baseline_ids="+tc.raw, func(t *testing.T) {
+			t.Setenv("DISCOVERY_MAX_BASELINE_IDS", tc.raw)
+			cfg, err := Load()
+			if err != nil || cfg.Discovery.MaxBaselineIDs != tc.want {
+				t.Fatalf("max baseline ids = %d, err = %v, want %d", cfg.Discovery.MaxBaselineIDs, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -330,6 +348,10 @@ func TestDiscoveryInvalidValues(t *testing.T) {
 		{"DISCOVERY_BATCH_SIZE", "0"},
 		{"DISCOVERY_BATCH_SIZE", "-1"},
 		{"DISCOVERY_BATCH_SIZE", "1001"},
+		{"DISCOVERY_MAX_BASELINE_IDS", "bad-marker"},
+		{"DISCOVERY_MAX_BASELINE_IDS", "0"},
+		{"DISCOVERY_MAX_BASELINE_IDS", "-1"},
+		{"DISCOVERY_MAX_BASELINE_IDS", "10000001"},
 		{"DISCOVERY_OVERLAP", "bad-marker"},
 		{"DISCOVERY_OVERLAP", "0"},
 		{"DISCOVERY_OVERLAP", "-24h"},
@@ -376,6 +398,34 @@ func TestDiscoveryInvalidValues(t *testing.T) {
 	}
 }
 
+func TestDiscoveryInvalidValueHasNoInvariantError(t *testing.T) {
+	for _, tc := range []struct {
+		key, value, wantErr, invariant string
+	}{
+		{"DISCOVERY_OVERLAP", "bad-marker", "DISCOVERY_OVERLAP must be a positive duration", "DISCOVERY_OVERLAP must be at least DISCOVERY_INTERVAL"},
+		{"DISCOVERY_LEASE", "bad-marker", "DISCOVERY_LEASE must be a positive duration", "DISCOVERY_LEASE must exceed DISCOVERY_TIMEOUT"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			setDirectCSVEnv(t)
+			t.Setenv(tc.key, tc.value)
+			_, err := Load()
+			if err == nil || err.Error() != tc.wantErr || strings.Contains(err.Error(), tc.invariant) {
+				t.Fatalf("invalid %s error = %v, want %q without invariant", tc.key, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestDiscoveryInvariantsApplyWhenDisabled(t *testing.T) {
+	setDirectCSVEnv(t)
+	t.Setenv("DISCOVERY_ENABLED", "false")
+	t.Setenv("DISCOVERY_INTERVAL", "5m")
+	t.Setenv("DISCOVERY_OVERLAP", "4m")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DISCOVERY_OVERLAP must be at least DISCOVERY_INTERVAL") {
+		t.Fatalf("disabled discovery invariant error = %v", err)
+	}
+}
+
 func TestDiscoveryBackoffOrder(t *testing.T) {
 	setDirectCSVEnv(t)
 	t.Setenv("DISCOVERY_BACKOFF_BASE", "20m")
@@ -389,6 +439,45 @@ func TestDiscoveryBackoffOrder(t *testing.T) {
 	if _, err := Load(); err != nil {
 		t.Fatalf("equal backoff bounds rejected: %v", err)
 	}
+}
+
+func TestDiscoveryParameterInvariants(t *testing.T) {
+	t.Run("lease must exceed timeout", func(t *testing.T) {
+		setDirectCSVEnv(t)
+		t.Setenv("DISCOVERY_LEASE", "30s")
+		t.Setenv("DISCOVERY_TIMEOUT", "30s")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DISCOVERY_LEASE must exceed DISCOVERY_TIMEOUT") {
+			t.Fatalf("equal lease and timeout accepted: %v", err)
+		}
+		t.Setenv("DISCOVERY_LEASE", "31s")
+		if _, err := Load(); err != nil {
+			t.Fatalf("lease exceeding timeout rejected: %v", err)
+		}
+	})
+	t.Run("overlap must cover interval", func(t *testing.T) {
+		setDirectCSVEnv(t)
+		t.Setenv("DISCOVERY_INTERVAL", "5m")
+		t.Setenv("DISCOVERY_OVERLAP", "4m")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DISCOVERY_OVERLAP must be at least DISCOVERY_INTERVAL") {
+			t.Fatalf("overlap below interval accepted: %v", err)
+		}
+		t.Setenv("DISCOVERY_OVERLAP", "5m")
+		if _, err := Load(); err != nil {
+			t.Fatalf("overlap equal to interval rejected: %v", err)
+		}
+	})
+	t.Run("reconciliation must cover interval", func(t *testing.T) {
+		setDirectCSVEnv(t)
+		t.Setenv("DISCOVERY_INTERVAL", "5m")
+		t.Setenv("RECONCILIATION_INTERVAL", "4m")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "RECONCILIATION_INTERVAL must be at least DISCOVERY_INTERVAL") {
+			t.Fatalf("reconciliation below interval accepted: %v", err)
+		}
+		t.Setenv("RECONCILIATION_INTERVAL", "5m")
+		if _, err := Load(); err != nil {
+			t.Fatalf("reconciliation equal to interval rejected: %v", err)
+		}
+	})
 }
 
 func TestDiscoveryEnabledRequiresSitePostgres(t *testing.T) {
@@ -413,7 +502,7 @@ func TestDiscoveryProductionDirect(t *testing.T) {
 		t.Fatalf("production config without discovery: %v", err)
 	}
 	if cfg.Discovery.Enabled || cfg.Discovery != (DiscoveryConfig{
-		Interval: 5 * time.Minute, BatchSize: 100, Overlap: 24 * time.Hour,
+		Interval: 5 * time.Minute, BatchSize: 100, MaxBaselineIDs: 500000, Overlap: 24 * time.Hour,
 		ReconciliationInterval: 24 * time.Hour, WorkerConcurrency: 1, MaxAttempts: 3,
 		BackoffBase: 5 * time.Minute, BackoffMax: 20 * time.Minute,
 		VerificationMaxPages: 20, Lease: 2 * time.Minute, Timeout: 30 * time.Second,

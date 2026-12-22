@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	ErrLeaseLost        = errors.New("matching lease or revision lost")
-	ErrAutomaticBlocked = errors.New("automatic linking blocked")
-	ErrRevokedPair      = errors.New("pair previously revoked")
+	ErrLeaseLost             = errors.New("matching lease or revision lost")
+	ErrAutomaticBlocked      = errors.New("automatic linking blocked")
+	ErrRevokedPair           = errors.New("pair previously revoked")
+	ErrDiscoveryStateMissing = errors.New("discovery state not initialized")
 )
 
 type Lease struct {
@@ -51,6 +52,8 @@ type DiscoveredSite struct {
 }
 type DiscoveryRepo interface {
 	AcquireDiscovery(context.Context, string, string, time.Duration) (Lease, error)
+	// ReadDiscovery возвращает ErrDiscoveryStateMissing, если строка состояния ещё не создана;
+	// прочие ошибки хранилища возвращаются как есть.
 	ReadDiscovery(context.Context, string) (DiscoveryState, error)
 	InitializeDiscovery(context.Context, string, Lease, Baseline) error
 	AcceptPage(context.Context, string, Lease, []DiscoveredSite, DiscoveryProgress) error

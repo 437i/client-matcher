@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,9 @@ func (r *PGLinkRepo) AcquireDiscovery(ctx context.Context, key, owner string, du
 func (r *PGLinkRepo) ReadDiscovery(ctx context.Context, key string) (ports.DiscoveryState, error) {
 	var s ports.DiscoveryState
 	err := r.pool.QueryRow(ctx, "SELECT source_key,initial_boundary_at,initial_max_id,initial_max_created_at,cursor_created_at,cursor_id,reconcile_cursor_id,reconcile_upper_id,initialized_at,last_success_at,last_reconciled_at,auto_write_paused,last_error_category FROM site_discovery WHERE source_key=$1", key).Scan(&s.SourceKey, &s.InitialBoundaryAt, &s.InitialMaxID, &s.InitialMaxCreatedAt, &s.CursorCreatedAt, &s.CursorID, &s.ReconcileCursorID, &s.ReconcileUpperID, &s.InitializedAt, &s.LastSuccessAt, &s.LastReconciledAt, &s.AutoWritePaused, &s.LastErrorCategory)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ports.DiscoveryState{}, ports.ErrDiscoveryStateMissing
+	}
 	return s, err
 }
 func (r *PGLinkRepo) InitializeDiscovery(ctx context.Context, key string, l ports.Lease, b ports.Baseline) error {

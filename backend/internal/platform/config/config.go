@@ -37,6 +37,7 @@ type DiscoveryConfig struct {
 	Enabled                bool
 	Interval               time.Duration
 	BatchSize              int
+	MaxBaselineIDs         int
 	Overlap                time.Duration
 	ReconciliationInterval time.Duration
 	WorkerConcurrency      int
@@ -193,6 +194,7 @@ func (r *envReader) discovery(siteSource string) DiscoveryConfig {
 	}
 	cfg.Interval = r.positiveDuration("DISCOVERY_INTERVAL", "5m")
 	cfg.BatchSize = r.boundedInt("DISCOVERY_BATCH_SIZE", 100, 1, 1000)
+	cfg.MaxBaselineIDs = r.boundedInt("DISCOVERY_MAX_BASELINE_IDS", 500000, 1, 10000000)
 	cfg.Overlap = r.positiveDuration("DISCOVERY_OVERLAP", "24h")
 	cfg.ReconciliationInterval = r.positiveDuration("RECONCILIATION_INTERVAL", "24h")
 	cfg.WorkerConcurrency = r.boundedInt("WORKER_CONCURRENCY", 1, 1, 8)
@@ -205,6 +207,15 @@ func (r *envReader) discovery(siteSource string) DiscoveryConfig {
 	cfg.VerificationMaxPages = r.boundedInt("VERIFICATION_MAX_PAGES", 20, 1, 100)
 	cfg.Lease = r.positiveDuration("DISCOVERY_LEASE", "2m")
 	cfg.Timeout = r.positiveDuration("DISCOVERY_TIMEOUT", "30s")
+	if cfg.Lease > 0 && cfg.Timeout > 0 && cfg.Lease <= cfg.Timeout {
+		r.errs = append(r.errs, errors.New("DISCOVERY_LEASE must exceed DISCOVERY_TIMEOUT"))
+	}
+	if cfg.Overlap > 0 && cfg.Interval > 0 && cfg.Overlap < cfg.Interval {
+		r.errs = append(r.errs, errors.New("DISCOVERY_OVERLAP must be at least DISCOVERY_INTERVAL"))
+	}
+	if cfg.ReconciliationInterval > 0 && cfg.Interval > 0 && cfg.ReconciliationInterval < cfg.Interval {
+		r.errs = append(r.errs, errors.New("RECONCILIATION_INTERVAL must be at least DISCOVERY_INTERVAL"))
+	}
 	if cfg.Enabled && siteSource != SitePostgres {
 		r.errs = append(r.errs, errors.New("DISCOVERY_ENABLED=true requires SITE_SOURCE=postgres"))
 	}
