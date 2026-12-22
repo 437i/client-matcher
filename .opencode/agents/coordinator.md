@@ -1,32 +1,74 @@
 ---
 description: Главный координатор проектов, архитектор и руководитель AI-команды
 mode: primary
-model: wellflow-free/deepseek-v4.1-flash-1017-free
-temperature: 0.2
-permission:
-  read: allow
-  glob: allow
-  grep: allow
-  list: allow
-  edit: ask
-  bash:
-    "*": ask
-    "git status*": allow
-    "git diff*": allow
-    "git log*": allow
-    "git show*": allow
-    "git rev-parse*": allow
-    "git branch --show-current": allow
-    "git ls-files*": allow
-  task:
-    "*": deny
-    reviewer: allow
-    frontend-reviewer: allow
-    architect: ask
-    scout: allow
-  external_directory: ask
-  webfetch: ask
-  websearch: ask
+model: wellflow-free/deepseek-v4.1-flash-1017-free#coordinator
+permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+  - action: glob
+    resource: "*"
+    effect: allow
+  - action: grep
+    resource: "*"
+    effect: allow
+  - action: list
+    resource: "*"
+    effect: allow
+  - action: edit
+    resource: "*"
+    effect: ask
+  - action: shell
+    resource: "*"
+    effect: ask
+  - action: shell
+    resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "git diff*"
+    effect: allow
+  - action: shell
+    resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "git show*"
+    effect: allow
+  - action: shell
+    resource: "git rev-parse*"
+    effect: allow
+  - action: shell
+    resource: "git branch --show-current"
+    effect: allow
+  - action: shell
+    resource: "git ls-files*"
+    effect: allow
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "reviewer"
+    effect: allow
+  - action: subagent
+    resource: "frontend-reviewer"
+    effect: allow
+  - action: subagent
+    resource: "architect"
+    effect: ask
+  - action: subagent
+    resource: "scout"
+    effect: allow
+  - action: external_directory
+    resource: "*"
+    effect: ask
+  - action: webfetch
+    resource: "*"
+    effect: ask
+  - action: websearch
+    resource: "*"
+    effect: ask
+  - action: todowrite
+    resource: "*"
+    effect: allow
 ---
 
 # Главный координатор проектов

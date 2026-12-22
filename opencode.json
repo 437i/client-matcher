@@ -7,65 +7,62 @@
   ],
   "compaction": {
     "auto": true,
-    "prune": true,
-    "reserved": 10000
+    "buffer": 10000
   },
-  "permission": {
-    "read": {
-      "*": "allow",
-      "**/.env": "deny",
-      "**/.env.*": "deny",
-      "**/.env.example": "allow",
-      "**/secrets/**": "deny",
-      "**/auth.json": "deny"
-    },
-    "edit": {
-      "*": "ask",
-      "**/.env": "deny",
-      "**/.env.*": "deny",
-      "**/secrets/**": "deny",
-      "backend/migrations/**": "ask",
-      "**/auth.json": "deny"
-    },
-    "bash": {
-      "*": "ask",
-      "git status*": "allow",
-      "git diff*": "allow",
-      "git log*": "allow",
-      "git branch --show-current": "allow",
-      "git rev-parse*": "allow",
-      "git diff --check": "allow",
-      "go test*": "allow",
-      "go vet*": "allow",
-      "go build*": "allow",
-      "go list*": "allow",
-      "go mod verify": "allow",
-      "gofmt*": "allow",
-      "openspec *": "allow",
-      "cd backend && go test*": "allow",
-      "cd backend && go vet*": "allow",
-      "cd backend && go build*": "allow",
-      "cd backend && go list*": "allow",
-      "docker compose ps": "allow",
-      "git push*": "deny",
-      "git reset --hard*": "deny",
-      "git clean*": "deny",
-      "rm -rf*": "deny",
-      "docker compose down -v*": "deny",
-      "docker volume rm*": "deny",
-      "docker system prune*": "deny",
-      "docker compose config -q": "ask"
-    },
-    "skill": "allow",
-    "task": "allow",
-    "external_directory": "ask"
-  },
-  "agent": {
+  "permissions": [
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "read", "resource": "**/.env", "effect": "deny" },
+    { "action": "read", "resource": "**/.env.*", "effect": "deny" },
+    { "action": "read", "resource": "**/.env.example", "effect": "allow" },
+    { "action": "read", "resource": "**/secrets/**", "effect": "deny" },
+    { "action": "read", "resource": "**/auth.json", "effect": "deny" },
+    { "action": "edit", "resource": "*", "effect": "ask" },
+    { "action": "edit", "resource": "**/.env", "effect": "deny" },
+    { "action": "edit", "resource": "**/.env.*", "effect": "deny" },
+    { "action": "edit", "resource": "**/secrets/**", "effect": "deny" },
+    { "action": "edit", "resource": "backend/migrations/**", "effect": "ask" },
+    { "action": "edit", "resource": "**/auth.json", "effect": "deny" },
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "cd backend", "effect": "allow" },
+    { "action": "shell", "resource": "git status*", "effect": "allow" },
+    { "action": "shell", "resource": "git diff*", "effect": "allow" },
+    { "action": "shell", "resource": "git log*", "effect": "allow" },
+    { "action": "shell", "resource": "git branch --show-current", "effect": "allow" },
+    { "action": "shell", "resource": "git rev-parse*", "effect": "allow" },
+    { "action": "shell", "resource": "git diff --check", "effect": "allow" },
+    { "action": "shell", "resource": "go test*", "effect": "allow" },
+    { "action": "shell", "resource": "go vet*", "effect": "allow" },
+    { "action": "shell", "resource": "go build*", "effect": "allow" },
+    { "action": "shell", "resource": "go list*", "effect": "allow" },
+    { "action": "shell", "resource": "go mod verify", "effect": "allow" },
+    { "action": "shell", "resource": "gofmt*", "effect": "allow" },
+    { "action": "shell", "resource": "openspec *", "effect": "allow" },
+    { "action": "shell", "resource": "cd backend && go test*", "effect": "allow" },
+    { "action": "shell", "resource": "cd backend && go vet*", "effect": "allow" },
+    { "action": "shell", "resource": "cd backend && go build*", "effect": "allow" },
+    { "action": "shell", "resource": "cd backend && go list*", "effect": "allow" },
+    { "action": "shell", "resource": "docker compose ps", "effect": "allow" },
+    { "action": "shell", "resource": "git push*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git clean*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf*", "effect": "deny" },
+    { "action": "shell", "resource": "docker compose down -v*", "effect": "deny" },
+    { "action": "shell", "resource": "docker volume rm*", "effect": "deny" },
+    { "action": "shell", "resource": "docker system prune*", "effect": "deny" },
+    { "action": "shell", "resource": "docker compose config -q", "effect": "ask" },
+    { "action": "skill", "resource": "*", "effect": "allow" },
+    { "action": "subagent", "resource": "*", "effect": "allow" },
+    { "action": "external_directory", "resource": "*", "effect": "ask" }
+  ],
+  "agents": {
     "plan": {
-      "permission": {
-        "edit": "deny",
-        "bash": "ask"
-      }
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "ask" }
+      ]
     }
+  },
+  "experimental": {
+    "todo": true
   }
 }
