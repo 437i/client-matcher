@@ -57,6 +57,12 @@ permissions:
   - action: subagent
     resource: "scout"
     effect: allow
+  - action: subagent
+    resource: "executor"
+    effect: allow
+  - action: subagent
+    resource: "executor-fallback"
+    effect: allow
   - action: external_directory
     resource: "*"
     effect: ask
