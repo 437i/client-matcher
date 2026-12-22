@@ -120,6 +120,7 @@ const (
 	shutdownODPoolClose   shutdownStage = "od_pool_close"
 
 	shutdownDiscoveryWorker shutdownStage = "discovery_worker"
+	shutdownCaseWorker      shutdownStage = "case_worker"
 )
 
 type shutdownStageResult struct {

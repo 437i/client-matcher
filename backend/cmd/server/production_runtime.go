@@ -44,7 +44,8 @@ type productionRuntime struct {
 	server      *http.Server
 	cancel      context.CancelFunc
 	serve       <-chan shutdownStageResult
-	worker      *discoveryWorker
+	worker      *serviceWorker
+	caseWorker  *serviceWorker
 	site, od    runtimePool
 }
 
@@ -124,12 +125,19 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 	r.site = runtimePool{abort: p.siteOwner.Close, close: p.site.Close}
 	r.od = runtimePool{abort: p.odOwner.Close, close: p.od.Close}
 	if cfg.Discovery.Enabled {
-		discoveryService, err := newDiscoveryService(startup, cfg.Discovery, sitePG.NewSiteDiscoveryRepo(p.site), linkPG.NewPGLinkRepo(p.od))
+		linkRepo := linkPG.NewPGLinkRepo(p.od)
+		discoveryService, err := newDiscoveryService(startup, cfg.Discovery, sitePG.NewSiteDiscoveryRepo(p.site), linkRepo)
+		if err != nil {
+			p.close()
+			return err
+		}
+		caseService, err := newCaseService(cfg.Discovery, crm, sitePG.NewSiteRepo(p.site), linkRepo)
 		if err != nil {
 			p.close()
 			return err
 		}
 		r.worker = startDiscoveryWorker(discoveryService)
+		r.caseWorker = startCaseWorker(caseService)
 	}
 	return r.run(cfg.Server.Addr, deps.listen, func() (http.Handler, error) {
 		return newServerRouter(crm, sitePG.NewSiteRepo(p.site), p.od, cfg.CorrectionEnabled)
@@ -274,7 +282,7 @@ func (r *productionRuntime) shutdown(cause error, served *shutdownStageResult) (
 	if r.cancel != nil {
 		r.cancel()
 	}
-	cause = r.stopDiscoveryWorker(cause)
+	cause = r.stopBackgroundWorkers(cause)
 	// Each pool has its own owner -> pool chain. Start both before observing HTTP or handlers.
 	results := make(chan shutdownStageResult, 8)
 	pending := make([]shutdownStage, 0, cap(results))
@@ -325,16 +333,29 @@ func (r *productionRuntime) shutdown(cause error, served *shutdownStageResult) (
 	return budget.exitDeadline(tCleanup), nil
 }
 
-func (r *productionRuntime) stopDiscoveryWorker(cause error) error {
-	if r.worker == nil {
-		return cause
+func (r *productionRuntime) stopBackgroundWorkers(cause error) error {
+	if r.worker != nil {
+		r.worker.stop()
 	}
-	r.worker.stop()
+	if r.caseWorker != nil {
+		r.caseWorker.stop()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := r.worker.wait(ctx); err != nil {
-		r.reportFailure("shutdown", context.DeadlineExceeded)
-		return errors.Join(cause, fmt.Errorf("%s: %w", shutdownDiscoveryWorker, context.DeadlineExceeded))
+	for _, worker := range []struct {
+		svc   *serviceWorker
+		stage shutdownStage
+	}{
+		{r.worker, shutdownDiscoveryWorker},
+		{r.caseWorker, shutdownCaseWorker},
+	} {
+		if worker.svc == nil {
+			continue
+		}
+		if err := worker.svc.wait(ctx); err != nil {
+			r.reportFailure("shutdown", context.DeadlineExceeded)
+			cause = errors.Join(cause, fmt.Errorf("%s: %w", worker.stage, context.DeadlineExceeded))
+		}
 	}
 	return cause
 }

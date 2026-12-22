@@ -33,35 +33,61 @@ const shutdownTimeout = 10 * time.Second
 
 const discoverySourceKey = "site"
 
-type discoveryWorker struct {
+type serviceWorker struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-func startDiscoveryWorker(svc *services.DiscoveryService) *discoveryWorker {
+func startServiceWorker(name string, run func(context.Context)) *serviceWorker {
 	ctx, cancel := context.WithCancel(context.Background())
-	worker := &discoveryWorker{cancel: cancel, done: make(chan struct{})}
+	worker := &serviceWorker{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(worker.done)
 		defer func() {
 			if recover() != nil {
-				slog.Error("discovery worker stopped", "category", "panic")
+				slog.Error(name+" stopped", "category", "panic")
 			}
 		}()
-		svc.Run(ctx)
+		run(ctx)
 	}()
 	return worker
 }
 
-func (w *discoveryWorker) stop() { w.cancel() }
+func startDiscoveryWorker(svc *services.DiscoveryService) *serviceWorker {
+	return startServiceWorker("discovery worker", svc.Run)
+}
 
-func (w *discoveryWorker) wait(ctx context.Context) error {
+func startCaseWorker(svc *services.CaseService) *serviceWorker {
+	return startServiceWorker("case worker", svc.Run)
+}
+
+func (w *serviceWorker) stop() { w.cancel() }
+
+func (w *serviceWorker) wait(ctx context.Context) error {
 	select {
 	case <-w.done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo) (*services.CaseService, error) {
+	return services.NewCaseService(
+		services.NewClientSearchService(crmRepo, siteRepo),
+		repo,
+		ports.SystemClock{},
+		slog.Default(),
+		services.CaseOptions{
+			Owner:       discoveryOwner(),
+			Lease:       cfg.Lease,
+			Timeout:     cfg.Timeout,
+			MaxAttempts: cfg.MaxAttempts,
+			BackoffBase: cfg.BackoffBase,
+			BackoffMax:  cfg.BackoffMax,
+			IdleWait:    0,
+		},
+	)
 }
 
 func newDiscoveryService(ctx context.Context, cfg config.DiscoveryConfig, reader ports.SiteDiscoveryReader, repo ports.DiscoveryRepo) (*services.DiscoveryService, error) {
@@ -166,17 +192,27 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		if sitePool == nil {
 			return errors.New("discovery requires PostgreSQL site source")
 		}
-		discoveryService, err := newDiscoveryService(ctx, cfg.Discovery, sitePG.NewSiteDiscoveryRepo(sitePool), linkPG.NewPGLinkRepo(pool))
+		linkRepo := linkPG.NewPGLinkRepo(pool)
+		discoveryService, err := newDiscoveryService(ctx, cfg.Discovery, sitePG.NewSiteDiscoveryRepo(sitePool), linkRepo)
 		if err != nil {
 			return err
 		}
-		worker := startDiscoveryWorker(discoveryService)
+		caseService, err := newCaseService(cfg.Discovery, crmRepo, siteRepo, linkRepo)
+		if err != nil {
+			return err
+		}
+		discoveryWorker := startDiscoveryWorker(discoveryService)
+		caseWorker := startCaseWorker(caseService)
 		defer func() {
-			worker.stop()
+			discoveryWorker.stop()
+			caseWorker.stop()
 			waitCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 			defer cancel()
-			if err := worker.wait(waitCtx); err != nil {
+			if err := discoveryWorker.wait(waitCtx); err != nil {
 				slog.Warn("discovery worker did not stop in time")
+			}
+			if err := caseWorker.wait(waitCtx); err != nil {
+				slog.Warn("case worker did not stop in time")
 			}
 		}()
 	}

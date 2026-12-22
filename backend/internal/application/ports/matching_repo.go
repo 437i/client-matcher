@@ -11,6 +11,7 @@ import (
 
 var (
 	ErrLeaseLost             = errors.New("matching lease or revision lost")
+	ErrCaseNotFound          = errors.New("matching case not found")
 	ErrAutomaticBlocked      = errors.New("automatic linking blocked")
 	ErrRevokedPair           = errors.New("pair previously revoked")
 	ErrDiscoveryStateMissing = errors.New("discovery state not initialized")
