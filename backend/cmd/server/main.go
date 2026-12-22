@@ -31,6 +31,69 @@ import (
 
 const shutdownTimeout = 10 * time.Second
 
+const discoverySourceKey = "site"
+
+type discoveryWorker struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func startDiscoveryWorker(svc *services.DiscoveryService) *discoveryWorker {
+	ctx, cancel := context.WithCancel(context.Background())
+	worker := &discoveryWorker{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(worker.done)
+		defer func() {
+			if recover() != nil {
+				slog.Error("discovery worker stopped", "category", "panic")
+			}
+		}()
+		svc.Run(ctx)
+	}()
+	return worker
+}
+
+func (w *discoveryWorker) stop() { w.cancel() }
+
+func (w *discoveryWorker) wait(ctx context.Context) error {
+	select {
+	case <-w.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func newDiscoveryService(ctx context.Context, cfg config.DiscoveryConfig, reader ports.SiteDiscoveryReader, repo ports.DiscoveryRepo) (*services.DiscoveryService, error) {
+	svc, err := services.NewDiscoveryService(reader, repo, ports.SystemClock{}, slog.Default(), services.DiscoveryOptions{
+		SourceKey:              discoverySourceKey,
+		Owner:                  discoveryOwner(),
+		BatchSize:              cfg.BatchSize,
+		MaxBaselineIDs:         cfg.MaxBaselineIDs,
+		MaxPagesPerPass:        services.DiscoveryMaxPagesPerPass,
+		Interval:               cfg.Interval,
+		Overlap:                cfg.Overlap,
+		ReconciliationInterval: cfg.ReconciliationInterval,
+		Lease:                  cfg.Lease,
+		Timeout:                cfg.Timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := repo.ReadDiscovery(ctx, discoverySourceKey); err != nil && !errors.Is(err, ports.ErrDiscoveryStateMissing) {
+		return nil, fmt.Errorf("discovery state unavailable: %w", err)
+	}
+	return svc, nil
+}
+
+func discoveryOwner() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown"
+	}
+	return fmt.Sprintf("%s:%d:%d", host, os.Getpid(), time.Now().UnixNano())
+}
+
 func main() {
 	if err := runWith(loadServerConfig, runtimeDeps{}); err != nil {
 		reportServerFailure(err, os.Exit)
@@ -74,7 +137,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	var siteRepo ports.SiteReader
-	var pool *pgxpool.Pool
+	var sitePool, pool *pgxpool.Pool
 	if cfg.DBTransport == config.TransportProduction {
 		production, err := openProduction(ctx, cfg)
 		if err != nil {
@@ -82,9 +145,9 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		}
 		defer production.close()
 		siteRepo = sitePG.NewSiteRepo(production.site)
+		sitePool = production.site
 		pool = production.od
 	} else {
-		var sitePool *pgxpool.Pool
 		siteRepo, sitePool, err = openSite(ctx, cfg)
 		if err != nil {
 			return err
@@ -97,6 +160,25 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		defer pool.Close()
+	}
+
+	if cfg.Discovery.Enabled {
+		if sitePool == nil {
+			return errors.New("discovery requires PostgreSQL site source")
+		}
+		discoveryService, err := newDiscoveryService(ctx, cfg.Discovery, sitePG.NewSiteDiscoveryRepo(sitePool), linkPG.NewPGLinkRepo(pool))
+		if err != nil {
+			return err
+		}
+		worker := startDiscoveryWorker(discoveryService)
+		defer func() {
+			worker.stop()
+			waitCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer cancel()
+			if err := worker.wait(waitCtx); err != nil {
+				slog.Warn("discovery worker did not stop in time")
+			}
+		}()
 	}
 
 	router, err := newServerRouter(crmRepo, siteRepo, pool, cfg.CorrectionEnabled)

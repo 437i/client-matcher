@@ -118,6 +118,8 @@ const (
 	shutdownODAbort       shutdownStage = "od_owner_abort"
 	shutdownSITEPoolClose shutdownStage = "site_pool_close"
 	shutdownODPoolClose   shutdownStage = "od_pool_close"
+
+	shutdownDiscoveryWorker shutdownStage = "discovery_worker"
 )
 
 type shutdownStageResult struct {

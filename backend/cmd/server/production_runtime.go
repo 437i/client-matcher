@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	linkPG "github.com/437i/client-matcher/backend/internal/adapters/outbound/link/postgres"
 	sitePG "github.com/437i/client-matcher/backend/internal/adapters/outbound/site/postgres"
 	"github.com/437i/client-matcher/backend/internal/platform/config"
 )
@@ -43,6 +44,7 @@ type productionRuntime struct {
 	server      *http.Server
 	cancel      context.CancelFunc
 	serve       <-chan shutdownStageResult
+	worker      *discoveryWorker
 	site, od    runtimePool
 }
 
@@ -121,6 +123,14 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 	// The signal goroutine records stopping but never reads or closes the pools.
 	r.site = runtimePool{abort: p.siteOwner.Close, close: p.site.Close}
 	r.od = runtimePool{abort: p.odOwner.Close, close: p.od.Close}
+	if cfg.Discovery.Enabled {
+		discoveryService, err := newDiscoveryService(startup, cfg.Discovery, sitePG.NewSiteDiscoveryRepo(p.site), linkPG.NewPGLinkRepo(p.od))
+		if err != nil {
+			p.close()
+			return err
+		}
+		r.worker = startDiscoveryWorker(discoveryService)
+	}
 	return r.run(cfg.Server.Addr, deps.listen, func() (http.Handler, error) {
 		return newServerRouter(crm, sitePG.NewSiteRepo(p.site), p.od, cfg.CorrectionEnabled)
 	})
@@ -264,6 +274,7 @@ func (r *productionRuntime) shutdown(cause error, served *shutdownStageResult) (
 	if r.cancel != nil {
 		r.cancel()
 	}
+	cause = r.stopDiscoveryWorker(cause)
 	// Each pool has its own owner -> pool chain. Start both before observing HTTP or handlers.
 	results := make(chan shutdownStageResult, 8)
 	pending := make([]shutdownStage, 0, cap(results))
@@ -312,6 +323,20 @@ func (r *productionRuntime) shutdown(cause error, served *shutdownStageResult) (
 	}
 	r.diagnostics.publish("shutdown finished")
 	return budget.exitDeadline(tCleanup), nil
+}
+
+func (r *productionRuntime) stopDiscoveryWorker(cause error) error {
+	if r.worker == nil {
+		return cause
+	}
+	r.worker.stop()
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := r.worker.wait(ctx); err != nil {
+		r.reportFailure("shutdown", context.DeadlineExceeded)
+		return errors.Join(cause, fmt.Errorf("%s: %w", shutdownDiscoveryWorker, context.DeadlineExceeded))
+	}
+	return cause
 }
 
 func (r *productionRuntime) collectShutdown(results <-chan shutdownStageResult, stages []shutdownStage, deadline time.Time) (bool, error) {
