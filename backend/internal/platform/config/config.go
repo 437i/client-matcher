@@ -20,6 +20,7 @@ const (
 )
 
 type Config struct {
+	CorrectionEnabled  bool
 	CRMSource          string
 	Bitrix24WebhookURL string
 	SiteSource         string
@@ -76,6 +77,15 @@ func Load() (Config, error) {
 		SiteSource:  source,
 		DBTransport: r.optional("DB_TRANSPORT", TransportDirect),
 		Server:      ServerConfig{Addr: ":" + r.optional("PORT", "8080")},
+	}
+	if raw, present := os.LookupEnv("CORRECTION_ENABLED"); present {
+		switch raw {
+		case "true":
+			cfg.CorrectionEnabled = true
+		case "false":
+		default:
+			r.errs = append(r.errs, errors.New("CORRECTION_ENABLED must be true or false"))
+		}
 	}
 	switch cfg.CRMSource {
 	case CRMCSV:

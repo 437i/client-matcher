@@ -50,6 +50,8 @@ COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.prod.yml ps -a
 
 ## 5. Проверка приложения
 
+До успешного завершения read-only диагностики SITE и подтверждения покрытия CRM (Gates 1–2) фоновое обнаружение и автозапись в рабочем контуре не включаются. Автозапись также требует прохождения Gates 3–4. [Диагностика SITE](site-discovery-diagnostics.md) · [Проверка покрытия CRM](crm-verification-protocol.md)
+
 Выполните на сервере следующие команды.
 
 ```bash

@@ -121,8 +121,8 @@ func newTestServerWithSiteCSV(t *testing.T, linkRepo *memLinkRepo, siteCSVData s
 	svc := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenOutbound.NewHMACToken([32]byte{1}, clock), clock)
 	router, err := web.NewRouter(
 		handlers.NewClientHandler(services.NewClientSearchService(crmRepo, siteRepo)),
-		handlers.NewLinkHandler(svc),
-		handlers.NewAssessmentHandler(svc),
+		handlers.NewLinkHandler(svc, true),
+		handlers.NewAssessmentHandler(svc, true),
 		handlers.NewHealthHandler(func(context.Context) error { return nil }),
 	)
 	if err != nil {
@@ -280,9 +280,9 @@ func TestSearchSiteCandidatesHTTP(t *testing.T) {
 		_ = json.Unmarshal(candidate["id"], &id)
 		_ = json.Unmarshal(candidate["full_name"], &fullName)
 		_ = json.Unmarshal(candidate["bitrix_url"], &bitrixURL)
-		wantID := []string{"1352", "26176"}[i]
-		wantName := []string{"Иванов Иван Бек кызы", "Иванов Иван"}[i]
-		wantBirthday := []string{`"1982-04-15"`, "null"}[i]
+		wantID := []string{"26176", "1352"}[i]
+		wantName := []string{"Иванов Иван", "Иванов Иван Бек кызы"}[i]
+		wantBirthday := []string{"null", `"1982-04-15"`}[i]
 		if bitrixURL != "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/"+wantID+"/" || id != wantID || fullName != wantName || string(candidate["birthday"]) != wantBirthday {
 			t.Fatalf("unexpected CRM card: %s", candidate)
 		}
@@ -402,8 +402,8 @@ func newSiteCandidateTestServer(t *testing.T, crm ports.CRMReader, site ports.Si
 	linkService := services.NewClientLinkService(crm, site, &memLinkRepo{}, tokenOutbound.NewHMACToken([32]byte{1}, clock), clock)
 	router, err := web.NewRouter(
 		handlers.NewClientHandler(services.NewClientSearchService(crm, site)),
-		handlers.NewLinkHandler(linkService),
-		handlers.NewAssessmentHandler(linkService),
+		handlers.NewLinkHandler(linkService, true),
+		handlers.NewAssessmentHandler(linkService, true),
 		handlers.NewHealthHandler(func(context.Context) error { return nil }),
 	)
 	if err != nil {
@@ -593,6 +593,9 @@ func TestCreateLinkErrors(t *testing.T) {
 				body = withAssessmentToken(t, body, tokenForFailedSourceRead(t, ports.SystemClock{}, pair.CRMID, siteID))
 			case http.StatusUnprocessableEntity, http.StatusConflict, http.StatusInternalServerError:
 				body = withAssessmentToken(t, body, requireAssessmentToken(t, srv, body))
+				if tc.createErr != nil {
+					body = strings.TrimSuffix(body, "}") + `,"confirmed":true}`
+				}
 			}
 			rec := do(t, srv, http.MethodPost, linksPath, body)
 			if rec.Code != tc.wantStatus || errCode(t, rec) != tc.wantCode {
@@ -616,6 +619,9 @@ func TestCreateListAndExport(t *testing.T) {
 		`{"crm_id":" 1354 ","site_id":" 3588 "}`,
 	} {
 		req := withAssessmentToken(t, body, requireAssessmentToken(t, srv, body))
+		if strings.Contains(body, "1352") {
+			req = strings.TrimSuffix(req, "}") + `,"confirmed":true}`
+		}
 		rec := do(t, srv, http.MethodPost, linksPath, req)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create %s: %d %s", body, rec.Code, rec.Body)
@@ -725,10 +731,10 @@ func TestSiteIDHTTP(t *testing.T) {
 			}
 			rec = do(t, srv, http.MethodPost, assessmentPath, string(pair))
 			var assessment handlers.AssessmentResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &assessment); err != nil || rec.Code != 200 || assessment.Status != "ready" || assessment.Token == nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), &assessment); err != nil || rec.Code != 200 || assessment.Status != "requires_confirmation" || assessment.Token == nil {
 				t.Fatalf("assessment: %d %s", rec.Code, rec.Body)
 			}
-			req, err := json.Marshal(handlers.CreateRequest{CRMID: "1352", SiteID: tc.canonical, AssessmentToken: assessment.Token})
+			req, err := json.Marshal(handlers.CreateRequest{CRMID: "1352", SiteID: tc.canonical, AssessmentToken: assessment.Token, Confirmed: new(true)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1039,4 +1045,18 @@ func TestManualSearchIncomingContext(t *testing.T) {
 			}
 		}
 	}
+}
+
+func (*memLinkRepo) RevokeLink(context.Context, uuid.UUID, string, string) error {
+	panic("unexpected revoke")
+}
+func (*memLinkRepo) ReplaceLink(context.Context, uuid.UUID, ports.LinkWrite, string) (link.ClientLink, error) {
+	panic("unexpected replace")
+}
+
+func (*memLinkRepo) LinkByID(context.Context, uuid.UUID) (link.ClientLink, error) {
+	panic("unexpected link lookup")
+}
+func (*memLinkRepo) LookupExcluding(context.Context, uuid.UUID, string, int64) (bool, bool, error) {
+	panic("unexpected excluding lookup")
 }

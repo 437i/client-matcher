@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,8 +25,8 @@ import (
 
 const weakQuery = "Миша Петров"
 
-var weakRow = map[string]any{"id": 1, titleField: "Петров Михаилов", lastField: "Петров", firstField: "Михаилов"}
-var targetRow = map[string]any{"id": 2, titleField: "Петроов Михаил", lastField: "Петроов", firstField: "Михаил"}
+var weakRow = map[string]any{"id": 1, titleField: "Петров Михаилов", testLastUF: "Петров", testFirstUF: "Михаилов"}
+var targetRow = map[string]any{"id": 2, titleField: "Петроов Михаил", testLastUF: "Петроов", testFirstUF: "Михаил"}
 
 type weakSearchRequest struct {
 	Start  int
@@ -53,7 +54,7 @@ func weakSearchRepo(t *testing.T, reply func(*http.Request, weakSearchRequest) (
 func TestSearchWeakRankReserve(t *testing.T) {
 	for _, limit := range []int{50, 200} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
-			duplicate := map[string]any{"id": 1, titleField: "Петров Миша", firstField: "Миша"}
+			duplicate := map[string]any{"id": 1, titleField: "Петров Миша", testFirstUF: "Миша"}
 			var groups []int
 			repo := weakSearchRepo(t, func(_ *http.Request, params weakSearchRequest) ([]byte, error) {
 				groups = append(groups, len(params.Filter))
@@ -83,9 +84,9 @@ func TestSearchWeakRankReserve(t *testing.T) {
 
 func TestSearchStrongRankCriterion(t *testing.T) {
 	row := func(last, first, patronymic string) map[string]any {
-		return map[string]any{"id": 1, lastField: last, firstField: first, patronymicField: patronymic}
+		return map[string]any{"id": 1, titleField: strings.TrimSpace(strings.Join([]string{last, first, patronymic}, " "))}
 	}
-	mixedStrong := row("", "Иван Михаил", "")
+	mixedStrong := row("Миша", "Иван", "")
 	mixedStrong["id"] = 2
 	for _, tc := range []struct {
 		name, query string
@@ -99,10 +100,10 @@ func TestSearchStrongRankCriterion(t *testing.T) {
 		{"prefix", "Петров Мих", []map[string]any{row("Петров", "Михаил", "")}, []string{"1"}, true},
 		{"alias prefix", weakQuery, []map[string]any{weakRow}, []string{"1"}, true},
 		{"substring and fuzzy", "Петров Мария", []map[string]any{row("Петроов", "Аннамария", "")}, []string{"1"}, true},
-		{"strong ranks second", "Миша Ваня", []map[string]any{row("Миша", "Ваняев", ""), mixedStrong}, []string{"1", "2"}, false},
+		{"strong candidate skips reserve", "Миша Ваня", []map[string]any{row("Миша", "Ваняев", ""), mixedStrong}, []string{"2", "1"}, false},
 		{"one word for two", "Миша Михаил", []map[string]any{row("", "Михаил", "")}, nil, true},
 		{"alias in surname", "Миша Иван", []map[string]any{row("Михаил", "Иван", "")}, nil, true},
-		{"alias in patronymic", "Миша Иван", []map[string]any{row("", "Иван", "Михаил")}, nil, true},
+		{"alias in patronymic", "Миша Иван", []map[string]any{row("Иван", "Иванов", "Михаил")}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var groups []int
@@ -273,14 +274,14 @@ func TestSearchWeakRankReserveSafeLog(t *testing.T) {
 	}
 }
 
-func TestSearchStrongUFMatchSkipsWideReserve(t *testing.T) {
-	row := map[string]any{"id": 1, titleField: "Иванов Иван", lastField: "Петров", firstField: "Пётр"}
+func TestSearchIgnoresConflictingUFAndUsesWideReserve(t *testing.T) {
+	row := map[string]any{"id": 1, titleField: "Иванов Иван", testLastUF: "Петров", testFirstUF: "Пётр"}
 	var groups []int
 	repo := weakSearchRepo(t, func(_ *http.Request, params weakSearchRequest) ([]byte, error) {
 		groups = append(groups, len(params.Filter))
 		if len(params.Filter) == 2 {
 			for i, word := range []string{"петров", "пётр"} {
-				field := []string{lastField, firstField}[i]
+				field := titleField
 				found := false
 				for _, condition := range params.Filter[strconv.Itoa(i)] {
 					var leaf map[string]string
@@ -296,7 +297,7 @@ func TestSearchStrongUFMatchSkipsWideReserve(t *testing.T) {
 		return listPage(nil, row), nil
 	})
 	got, err := repo.Search(t.Context(), "Петров Пётр", ports.CRMSearchOptions{Limit: 50})
-	if err != nil || len(got) != 1 || got[0].ID != "1" || !slices.Equal(groups, []int{2}) {
-		t.Fatalf("search = %v, %v, filter groups = %v, want CRM 1 and one selective call", got, err, groups)
+	if err != nil || len(got) != 0 || !slices.Equal(groups, []int{2, 1}) {
+		t.Fatalf("search = %v, %v, filter groups = %v, want no matches, with selective and reserve calls", got, err, groups)
 	}
 }

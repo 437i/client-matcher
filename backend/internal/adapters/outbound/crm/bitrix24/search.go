@@ -26,24 +26,14 @@ var (
 	errTokenAlignment = errors.New("bitrix24 search token alignment invariant violated")
 )
 
-var nameFields = [...]string{titleField, lastField, firstField, patronymicField}
-
-type predicate struct{ field, value string }
-
-func predicates(tokens []client.SearchToken) []predicate {
-	var conditions []predicate
-	seen := make(map[predicate]bool)
+func predicates(tokens []client.SearchToken) []string {
+	var conditions []string
+	seen := make(map[string]bool)
 	for _, token := range tokens {
 		for _, form := range token.Forms {
-			for _, field := range nameFields {
-				if form.Kind == client.SearchFormAlias && field != firstField && field != titleField {
-					continue
-				}
-				condition := predicate{field, form.Value}
-				if !seen[condition] {
-					conditions = append(conditions, condition)
-					seen[condition] = true
-				}
+			if !seen[form.Value] {
+				conditions = append(conditions, form.Value)
+				seen[form.Value] = true
 			}
 		}
 	}
@@ -274,7 +264,7 @@ func safeCategory(err error) string {
 	}
 }
 
-func typoPredicates(tokens []client.SearchToken) []predicate {
+func typoPredicates(tokens []client.SearchToken) []string {
 	var longest []rune
 	for _, token := range tokens {
 		word := []rune(token.Forms[0].Value)
@@ -289,7 +279,7 @@ func typoPredicates(tokens []client.SearchToken) []predicate {
 	return predicates(client.TokenizeName(string(longest[:mid]) + " " + string(longest[mid:])))
 }
 
-func (r *Repo) collect(ctx context.Context, records map[string]client.CRMClient, remaining *int, groups ...[]predicate) error {
+func (r *Repo) collect(ctx context.Context, records map[string]client.CRMClient, remaining *int, groups ...[]string) error {
 	leaves := 0
 	for _, conditions := range groups {
 		leaves += len(conditions)
@@ -301,13 +291,13 @@ func (r *Repo) collect(ctx context.Context, records map[string]client.CRMClient,
 	for i, conditions := range groups {
 		or := map[string]any{"logic": "OR"}
 		for j, condition := range conditions {
-			or[strconv.Itoa(j)] = map[string]string{"%" + condition.field: condition.value}
+			or[strconv.Itoa(j)] = map[string]string{"%" + titleField: condition}
 		}
 		filter[strconv.Itoa(i)] = or
 	}
 	params := map[string]any{
 		"entityTypeId": entityTypeID,
-		"select":       []string{"id", titleField, lastField, firstField, patronymicField, birthdayField},
+		"select":       []string{"id", titleField, birthdayField},
 		"order":        map[string]string{"id": "ASC"},
 		"filter":       filter,
 	}
@@ -386,7 +376,7 @@ func rank(ctx context.Context, query []client.SearchToken, records map[string]cl
 		if score := client.MatchCRMNameTokens(query, client.CRMNameSearchRepresentations(record)); score > 0 {
 			ranked = append(ranked, rankedRecord{
 				record:        record,
-				name:          client.NormalizeName(record.FullName()),
+				name:          client.NormalizeName(record.SourceFullName),
 				score:         score,
 				birthdayMatch: client.SameBirthday(birthday, record.Birthday),
 			})

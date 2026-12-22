@@ -163,10 +163,10 @@ func TestBitrixManualSearchConditionBudget(t *testing.T) {
 	})
 	sdk := b24.NewClient("https://example.invalid/rest/1/synthetic/", b24.WithHTTPClient(&http.Client{Transport: transport}))
 	srv := newSiteCandidateTestServer(t, bitrix24.NewWithClient(sdk), &siteCandidateSite{})
-	// 33 distinct tokens produce 132 predicates over the four name fields.
-	words := make([]string, 33)
+	// Each distinct token produces one title predicate.
+	words := make([]string, 129)
 	for i := range words {
-		words[i] = "Синтетика" + strconv.Itoa(i)
+		words[i] = strconv.FormatInt(int64(i), 36)
 	}
 	body, err := json.Marshal(map[string]string{"mode": "name", "query": strings.Join(words, " ")})
 	if err != nil {
@@ -373,18 +373,17 @@ func TestBitrixWorkflow(t *testing.T) {
 	}
 }
 
-func TestBitrixWorkflowAssessmentNameConflicts(t *testing.T) {
+func TestBitrixAssessmentIgnoresNameUF(t *testing.T) {
 	const rawUF = "СинтетическаяФамилияUF"
 	for _, tc := range []struct {
-		title string
-		code  string
+		name string
 	}{
-		{"Тестов Иван", "crm_title_uf_conflict"},
-		{"Тестов Иван", "crm_title_uf_role_uncertain"},
+		{"populated name UF"},
+		{"missing name UF"},
 	} {
-		t.Run(tc.code, func(t *testing.T) {
-			row := map[string]any{"id": 1, "title": tc.title, "ufCrm7_1657182997586": rawUF}
-			if tc.code == "crm_title_uf_conflict" {
+		t.Run(tc.name, func(t *testing.T) {
+			row := map[string]any{"id": 1, "title": "Иванов Иван", "ufCrm7_1657182997586": rawUF, "ufCrm7_1656048422": validSite.Birthday.String()}
+			if tc.name == "populated name UF" {
 				row["ufCrm7_1656048402"] = "Иван"
 			}
 			portal := b24test.NewPortal(t).On("crm.item.get", b24test.Result(map[string]any{"item": row}))
@@ -400,21 +399,16 @@ func TestBitrixWorkflowAssessmentNameConflicts(t *testing.T) {
 				"site_client", "crm_client", "crm_name_conflicts",
 			})
 			assertAssessmentChecks(t, body["checks"])
-			var conflicts []map[string]json.RawMessage
-			if err := json.Unmarshal(body["crm_name_conflicts"], &conflicts); err != nil || len(conflicts) != 1 {
-				t.Fatalf("CRM conflicts: %s (%v)", body["crm_name_conflicts"], err)
-			}
-			assertKeys(t, conflicts[0], []string{"field", "code"})
-			if string(conflicts[0]["field"]) != `"last_name"` || string(conflicts[0]["code"]) != `"`+tc.code+`"` {
-				t.Fatalf("CRM conflict: %s", body["crm_name_conflicts"])
+			if string(body["crm_name_conflicts"]) != "[]" {
+				t.Fatalf("CRM conflicts: %s", body["crm_name_conflicts"])
 			}
 			var a handlers.AssessmentResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || a.Status != "requires_confirmation" || !a.ConfirmationRequired || a.Token == nil || *a.Token == "" || a.ExpiresAt == nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || a.Status != "ready" || a.ConfirmationRequired || a.Token == nil || *a.Token == "" || a.ExpiresAt == nil {
 				t.Fatalf("confirmation: %s (%v)", rec.Body, err)
 			}
 			assertJSONKeys(t, body["crm_client"], []string{"id", "full_name", "birthday", "bitrix_url"})
 			assertJSONKeys(t, body["site_client"], []string{"id", "full_name", "birthday"})
-			if strings.Contains(rec.Body.String(), rawUF) || strings.Count(rec.Body.String(), "Тестов") != 1 {
+			if strings.Contains(rec.Body.String(), rawUF) {
 				t.Fatalf("CRM source values outside full_name: %s", rec.Body)
 			}
 			if len(portal.CallsTo("crm.item.get")) != 1 {
@@ -489,12 +483,12 @@ func TestManualSearchBitrixTechnicalErrors(t *testing.T) {
 func TestBitrixSearchConflictingTitleAndUF(t *testing.T) {
 	const title = "Иванов Иван"
 	for _, tc := range []struct {
-		query, first, conflictCode string
+		query, first string
 	}{
-		{"Петров Иван", "Иван", "crm_title_uf_conflict"},
-		{"Петров Пётр", "Пётр", "crm_title_uf_role_uncertain"},
+		{"Петров Иван", "Иван"},
+		{"Петров Пётр", "Пётр"},
 	} {
-		t.Run(tc.conflictCode, func(t *testing.T) {
+		t.Run(tc.query, func(t *testing.T) {
 			row := map[string]any{
 				"id": 1, "title": title, "ufCrm7_1657182997586": "Петров", "ufCrm7_1656048402": tc.first,
 			}
@@ -535,7 +529,7 @@ func TestBitrixSearchConflictingTitleAndUF(t *testing.T) {
 							t.Fatal(err)
 						}
 					} else if route.name == "manual POST" {
-						cards = assertManualSearchSuccess(t, rec, "completed", 1)
+						cards = assertManualSearchSuccess(t, rec, "completed", 0)
 					} else {
 						var result map[string]json.RawMessage
 						if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
@@ -549,13 +543,8 @@ func TestBitrixSearchConflictingTitleAndUF(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if len(cards) != 1 || listCalls-before != 1 {
-						t.Fatalf("cards = %s, Bitrix calls = %d, want one card and one call", cards, listCalls-before)
-					}
-					assertJSONKeys(t, cards[0], []string{"id", "full_name", "birthday", "bitrix_url"})
-					var card handlers.CRMClientResponse
-					if err := json.Unmarshal(cards[0], &card); err != nil || card.ID != "1" || card.FullName != title {
-						t.Fatalf("candidate: %+v (%v)", card, err)
+					if len(cards) != 0 || listCalls-before != 2 {
+						t.Fatalf("cards = %s, Bitrix calls = %d, want empty search after reserve", cards, listCalls-before)
 					}
 				})
 			}
@@ -564,8 +553,15 @@ func TestBitrixSearchConflictingTitleAndUF(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.Status != "requires_confirmation" || !result.ConfirmationRequired {
 				t.Fatalf("assessment: %d %s (%v)", rec.Code, rec.Body, err)
 			}
-			if !slices.ContainsFunc(result.CRMNameConflicts, func(conflict handlers.AssessmentConflictResponse) bool { return conflict.Code == tc.conflictCode }) {
-				t.Fatalf("assessment conflicts: %+v, want %s", result.CRMNameConflicts, tc.conflictCode)
+			if len(result.CRMNameConflicts) != 0 {
+				t.Fatalf("assessment conflicts: %+v", result.CRMNameConflicts)
+			}
+			before := listCalls
+			cards := assertManualSearchSuccess(t, do(t, srv, http.MethodPost, manualSearchPath, `{"mode":"id","id":"1"}`), "completed", 1)
+			var card handlers.CRMClientResponse
+			if err := json.Unmarshal(cards[0], &card); err != nil || card.ID != "1" || card.FullName != title || listCalls != before ||
+				card.BitrixURL != "https://bitrix.podari-zhizn.ru/page/children_database/deti/type/135/details/1/" {
+				t.Fatalf("direct candidate: %+v (%v)", card, err)
 			}
 		})
 	}

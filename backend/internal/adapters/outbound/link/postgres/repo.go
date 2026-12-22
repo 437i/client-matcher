@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -125,5 +126,27 @@ func (r *PGLinkRepo) List(ctx context.Context) ([]link.ClientLink, error) {
 func (r *PGLinkRepo) LookupBySourceIDs(ctx context.Context, crmID string, siteID int64) (bool, bool, error) {
 	var crm, site bool
 	err := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM client_links WHERE crm_id=$1), EXISTS (SELECT 1 FROM client_links WHERE site_id=$2)", crmID, siteID).Scan(&crm, &site)
+	return crm, site, err
+}
+
+func (r *PGLinkRepo) LinkByID(ctx context.Context, id uuid.UUID) (link.ClientLink, error) {
+	sql, args, err := r.queryBuilder.Select(linkColumns...).From(table).Where(sq.Eq{idCol: id}).ToSql()
+	if err != nil {
+		return link.ClientLink{}, fmt.Errorf("build link query: %w", err)
+	}
+	var result link.ClientLink
+	err = r.pool.QueryRow(ctx, sql, args...).Scan(&result.ID, &result.CRMID, &result.SiteID, &result.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return link.ClientLink{}, link.ErrNotFound
+	}
+	if err != nil {
+		return link.ClientLink{}, fmt.Errorf("read link: %w", err)
+	}
+	return result, nil
+}
+
+func (r *PGLinkRepo) LookupExcluding(ctx context.Context, excludeLinkID uuid.UUID, crmID string, siteID int64) (bool, bool, error) {
+	var crm, site bool
+	err := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM client_links WHERE crm_id=$1 AND id<>$3), EXISTS (SELECT 1 FROM client_links WHERE site_id=$2 AND id<>$3)", crmID, siteID, excludeLinkID).Scan(&crm, &site)
 	return crm, site, err
 }

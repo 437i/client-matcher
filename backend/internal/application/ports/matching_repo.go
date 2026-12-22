@@ -1,0 +1,119 @@
+package ports
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/437i/client-matcher/backend/internal/domain/link"
+	"github.com/google/uuid"
+)
+
+var (
+	ErrLeaseLost        = errors.New("matching lease or revision lost")
+	ErrAutomaticBlocked = errors.New("automatic linking blocked")
+	ErrRevokedPair      = errors.New("pair previously revoked")
+)
+
+type Lease struct {
+	Owner      string
+	Generation int64
+	Revision   int64
+}
+type DiscoveryProgress struct {
+	CursorCreatedAt   *time.Time
+	CursorID          *int64
+	ReconcileCursorID *int64
+	ReconcileUpperID  *int64
+	LastReconciledAt  *time.Time
+}
+type DiscoveryState struct {
+	SourceKey           string
+	InitialBoundaryAt   *time.Time
+	InitialMaxID        *int64
+	InitialMaxCreatedAt *time.Time
+	DiscoveryProgress
+	InitializedAt     *time.Time
+	LastSuccessAt     *time.Time
+	AutoWritePaused   bool
+	LastErrorCategory *string
+}
+type Baseline struct {
+	BoundaryAt   time.Time
+	MaxID        *int64
+	MaxCreatedAt *time.Time
+	IDs          []int64
+	CursorID     *int64 // ID paired with MaxCreatedAt; may differ from MaxID
+}
+type DiscoveredSite struct {
+	SiteID    int64
+	CreatedAt *time.Time
+}
+type DiscoveryRepo interface {
+	AcquireDiscovery(context.Context, string, string, time.Duration) (Lease, error)
+	ReadDiscovery(context.Context, string) (DiscoveryState, error)
+	InitializeDiscovery(context.Context, string, Lease, Baseline) error
+	AcceptPage(context.Context, string, Lease, []DiscoveredSite, DiscoveryProgress) error
+	SetAutoWritePaused(context.Context, string, bool) error
+	ReleaseDiscovery(context.Context, string, Lease) error
+	RecordDiscoveryError(context.Context, string, Lease, string) error
+}
+
+type MatchingCase struct {
+	SiteID                   int64
+	SourceCreatedAt          *time.Time
+	DiscoveredAt             time.Time
+	State                    string
+	ReasonCode               *string
+	ManualOnly               bool
+	SearchStatus             *string
+	SearchCompletedAt        *time.Time
+	CandidateIDs             []string
+	CandidateCount           int
+	VerificationStatus       *string
+	VerificationCheckedCount int
+	EligibleCount            int
+	AttemptCount             int
+	NextAttemptAt            *time.Time
+	Revision                 int64
+	LinkedLinkID             *uuid.UUID
+	LinkedCRMID              *string
+	FirstOpenedAt            *time.Time
+	UpdatedAt                time.Time
+}
+type CaseResult struct {
+	State                    string
+	ReasonCode               *string
+	SearchStatus             *string
+	SearchCompletedAt        *time.Time
+	CandidateIDs             []string // nil preserves previous candidates
+	CandidateCount           int
+	VerificationStatus       *string
+	VerificationCheckedCount int
+	EligibleCount            int
+	NextAttemptAt            *time.Time
+}
+type CaseFilter struct {
+	States          []string
+	BeforeUpdatedAt *time.Time
+	BeforeSiteID    int64
+	Limit           int
+}
+type CaseRepo interface {
+	ClaimCase(context.Context, string, time.Duration) (MatchingCase, Lease, error)
+	FinishCase(context.Context, int64, Lease, CaseResult) error
+	GetCase(context.Context, int64) (MatchingCase, error)
+	ListCases(context.Context, CaseFilter) ([]MatchingCase, error)
+}
+type LinkWrite struct {
+	Decision link.Decision
+	ActorRef string
+	// Automatic writes require a live case lease and source key.
+	AutomaticLease *Lease
+	SourceKey      string
+}
+type MatchingLinkRepo interface {
+	ClientLinkRepo
+	SaveLink(context.Context, LinkWrite) (link.ClientLink, error)
+	WasPairRevoked(context.Context, int64, string) (bool, error)
+}

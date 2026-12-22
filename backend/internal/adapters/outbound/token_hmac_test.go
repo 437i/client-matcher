@@ -3,7 +3,6 @@ package outbound
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
+	"github.com/google/uuid"
 )
 
 type testClock struct{ now time.Time }
@@ -28,7 +28,7 @@ func TestAssessmentToken(t *testing.T) {
 	key := [32]byte{1}
 	codec := NewHMACToken(key, clock)
 	other := NewHMACToken([32]byte{2}, clock)
-	crm := client.CRMClient{ID: "crm", FirstName: "Синтетическое Имя", Birthday: &client.Date{Year: 2001, Month: 2, Day: 3}}
+	crm := client.CRMClient{ID: "crm", SourceFullName: "Синтетическое Имя", Birthday: &client.Date{Year: 2001, Month: 2, Day: 3}}
 	site := client.SiteClient{ID: 9007199254740993}
 	fp := codec.Fingerprint(crm, site)
 	if codec.signingKey == codec.fingerprintKey || fp == other.Fingerprint(crm, site) || fp != digest(codec.fingerprintKey, sourceBytes(crm, site)) {
@@ -40,8 +40,8 @@ func TestAssessmentToken(t *testing.T) {
 		t.Fatal("nil date must differ")
 	}
 	left, right := crm, crm
-	left.FirstName, left.LastName = "аб", "в"
-	right.FirstName, right.LastName = "а", "бв"
+	left.SourceFullName, left.ID = "аб", "в"
+	right.SourceFullName, right.ID = "а", "бв"
 	if bytes.Equal(sourceBytes(left, site), sourceBytes(right, site)) {
 		t.Fatal("ambiguous encoding")
 	}
@@ -55,7 +55,7 @@ func TestAssessmentToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(payload, []byte(crm.FirstName)) || bytes.Contains(payload, []byte(crm.Birthday.String())) {
+	if bytes.Contains(payload, []byte(crm.SourceFullName)) || bytes.Contains(payload, []byte(crm.Birthday.String())) {
 		t.Fatal("source fields in claims")
 	}
 	got, err := codec.Verify(ctx, token, crm.ID, site.ID)
@@ -144,31 +144,17 @@ func TestPreviousCSVSnapshotTokenIsStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	site := client.SiteClient{ID: 1, ShortName: record.FirstName, LastName: record.LastName, Birthday: record.Birthday}
+	site := client.SiteClient{ID: 1, Birthday: record.Birthday}
 	links := &snapshotLinks{}
 	svc := services.NewClientLinkService(crm, snapshotSite{site}, links, codec, clock)
-	newSnapshot := sourceBytes(record, site)
-	var emptyTitle []byte
-	emptyTitle = binary.BigEndian.AppendUint64(emptyTitle, uint64(len("crm.source_full_name")))
-	emptyTitle = append(emptyTitle, "crm.source_full_name"...)
-	emptyTitle = append(emptyTitle, 1)
-	emptyTitle = binary.BigEndian.AppendUint64(emptyTitle, 0)
-	if bytes.Count(newSnapshot, emptyTitle) != 1 {
-		t.Fatal("missing length-prefixed empty title")
-	}
-	previous := bytes.Replace(newSnapshot, emptyTitle, nil, 1)
-	oldFingerprint := digest(codec.fingerprintKey, previous)
-	if oldFingerprint == codec.Fingerprint(record, site) {
-		t.Fatal("CSV snapshots must change")
-	}
-	old, err := codec.Issue(t.Context(), ports.TokenClaims{CRMID: record.ID, SiteID: 1, Fingerprint: oldFingerprint, IssuedAt: clock.now, ExpiresAt: clock.now.Add(ports.TokenTTL), TokenVersion: ports.TokenVersion, RuleVersion: 1})
+	old, err := codec.Issue(t.Context(), ports.TokenClaims{CRMID: record.ID, SiteID: 1, Fingerprint: codec.Fingerprint(record, site), IssuedAt: clock.now, ExpiresAt: clock.now.Add(ports.TokenTTL), TokenVersion: ports.TokenVersion, RuleVersion: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CreateLink(t.Context(), record.ID, 1, &old, false, ""); !errors.Is(err, services.ErrAssessmentStale) || links.created != 0 {
 		t.Fatalf("old token: %v, writes %d", err, links.created)
 	}
-	fresh, err := svc.Assess(t.Context(), record.ID, 1)
+	fresh, err := svc.Assess(t.Context(), record.ID, 1, nil)
 	if err != nil || fresh.Token == nil {
 		t.Fatalf("fresh assessment: %v", err)
 	}
@@ -231,12 +217,16 @@ func TestAssessmentTokenIgnoresSitePublished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	site := &publishedSiteRow{id: 1, title: record.FirstName + " " + record.LastName, birthday: record.Birthday, published: true}
+	parts := strings.Fields(record.SourceFullName)
+	if len(parts) < 2 {
+		t.Fatalf("invalid fixture title: %q", record.SourceFullName)
+	}
+	site := &publishedSiteRow{id: 1, title: parts[1] + " " + parts[0], birthday: record.Birthday, published: true}
 	clock := &testClock{now: time.Unix(1000, 0).UTC()}
 	codec := NewHMACToken([32]byte{1}, clock)
 	links := &snapshotLinks{}
 	svc := services.NewClientLinkService(crm, site, links, codec, clock)
-	a, err := svc.Assess(t.Context(), record.ID, site.id)
+	a, err := svc.Assess(t.Context(), record.ID, site.id, nil)
 	if err != nil || a.Token == nil || a.Status != matcher.StatusReady {
 		t.Fatalf("assessment status=%s err=%v", a.Status, err)
 	}
@@ -252,4 +242,18 @@ func TestAssessmentTokenIgnoresSitePublished(t *testing.T) {
 	if _, err := svc.CreateLink(t.Context(), record.ID, site.id, a.Token, false, ""); err != nil || links.created != 1 {
 		t.Fatalf("save after changing SITE published: %v, writes=%d", err, links.created)
 	}
+}
+
+func (*snapshotLinks) RevokeLink(context.Context, uuid.UUID, string, string) error {
+	panic("unexpected revoke")
+}
+func (*snapshotLinks) ReplaceLink(context.Context, uuid.UUID, ports.LinkWrite, string) (link.ClientLink, error) {
+	panic("unexpected replace")
+}
+
+func (*snapshotLinks) LinkByID(context.Context, uuid.UUID) (link.ClientLink, error) {
+	panic("unexpected link lookup")
+}
+func (*snapshotLinks) LookupExcluding(context.Context, uuid.UUID, string, int64) (bool, bool, error) {
+	panic("unexpected excluding lookup")
 }

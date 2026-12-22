@@ -27,6 +27,12 @@ import (
 	"github.com/bitrix24/b24gosdk/b24test"
 )
 
+const (
+	testLastUF       = "ufCrm7_1657182997586"
+	testFirstUF      = "ufCrm7_1656048402"
+	testPatronymicUF = "ufCrm7_1656048409"
+)
+
 func fakeRepo(p *b24test.Portal) *Repo {
 	return NewWithClient(p.Client(b24.WithRetry(b24.RetryConfig{MaxAttempts: 1})))
 }
@@ -35,7 +41,7 @@ func TestDecodeItem(t *testing.T) {
 	for _, id := range []string{"42", `"42"`, `"0042"`} {
 		row := fmt.Sprintf(`{"id":%s,"title":" Иванов Иван ","ufCrm7_1657182997586":"Петров","ufCrm7_1656048402":"Иван","ufCrm7_1656048409":"Петрович","clinic":"ignored"}`, id)
 		got, err := decodeItem(json.RawMessage(row))
-		if err != nil || got.ID != "42" || got.SourceFullName != " Иванов Иван " || got.LastName != "Петров" || got.FirstName != "Иван" || got.Patronymic != "Петрович" || got.Clinic != "" {
+		if err != nil || got.ID != "42" || got.SourceFullName != " Иванов Иван " || got.LastName != "" || got.FirstName != "" || got.Patronymic != "" || got.Clinic != "" {
 			t.Fatalf("mapped card: %+v, %v", got, err)
 		}
 	}
@@ -336,7 +342,7 @@ func TestSearchWirePaginationCompletesAllPages(t *testing.T) {
 		case 1:
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"result":{"items":[{"id":1,"title":"Иванов Иван","ufCrm7_1656048402":"Иван"}]},"next":50,"total":100}`))}, nil
 		case 2:
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(listPage(nil, map[string]any{"id": 2, "title": "Иванов Иван", firstField: "Иван"}))))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(listPage(nil, map[string]any{"id": 2, "title": "Иванов Иван", testFirstUF: "Иван"}))))}, nil
 		default:
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(listPage(nil))))}, nil
 		}
@@ -383,7 +389,7 @@ func TestSearchLatePaginationFailureReturnsPartial(t *testing.T) {
 	var calls atomic.Int32
 	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
 		if calls.Add(1) == 1 {
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Иванов Иван", firstField: "Иван"}))))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Иванов Иван", testFirstUF: "Иван"}))))}, nil
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"result":{"items":[]},"next":"bad"}`))}, nil
 	})
@@ -688,8 +694,8 @@ func TestSDKSearchDeadlines(t *testing.T) {
 
 func TestSearchWireAndRanking(t *testing.T) {
 	p := b24test.NewPortal(t).On(itemList,
-		listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Семёнов Сашенька", firstField: "Сашенька"}, map[string]any{"id": 2, "title": "Другой", firstField: "Саша"}),
-		listPage(nil, map[string]any{"id": "001", "title": "Переопределение"}, map[string]any{"id": 9, "title": "Саша Семёнов"}, map[string]any{"id": 10, "title": "Саша Семёнов"}, map[string]any{"id": 3, "title": "Семёнов Александр", firstField: "Александр"}))
+		listPage(b24test.Ptr(50), map[string]any{"id": 1, "title": "Семёнов Сашенька", testFirstUF: "Сашенька"}, map[string]any{"id": 2, "title": "Другой", testFirstUF: "Саша"}),
+		listPage(nil, map[string]any{"id": "001", "title": "Переопределение"}, map[string]any{"id": 9, "title": "Саша Семёнов"}, map[string]any{"id": 10, "title": "Саша Семёнов"}, map[string]any{"id": 3, "title": "Семёнов Александр", testFirstUF: "Александр"}))
 	r := fakeRepo(p)
 	for _, query := range []string{"", " — "} {
 		if got, err := r.Search(t.Context(), query, ports.CRMSearchOptions{Limit: 3}); err != nil || len(got) != 0 {
@@ -708,7 +714,7 @@ func TestSearchWireAndRanking(t *testing.T) {
 		t.Fatalf("paging: %#v", calls)
 	}
 	params := calls[0].Params
-	if len(params) != 4 || params["entityTypeId"] != float64(135) || !reflect.DeepEqual(params["order"], map[string]any{"id": "ASC"}) || !reflect.DeepEqual(params["select"], []any{"id", titleField, lastField, firstField, patronymicField, birthdayField}) {
+	if len(params) != 4 || params["entityTypeId"] != float64(135) || !reflect.DeepEqual(params["order"], map[string]any{"id": "ASC"}) || !reflect.DeepEqual(params["select"], []any{"id", titleField, birthdayField}) {
 		t.Fatalf("list params: %#v", params)
 	}
 	if !reflect.DeepEqual(params["filter"], wantSearchFilter(wantYoGroup(), wantAliasGroup())) {
@@ -717,10 +723,7 @@ func TestSearchWireAndRanking(t *testing.T) {
 }
 
 func wantNameLeaves(word string) []map[string]any {
-	return []map[string]any{
-		{"%title": word}, {"%ufCrm7_1657182997586": word},
-		{"%ufCrm7_1656048402": word}, {"%ufCrm7_1656048409": word},
-	}
+	return []map[string]any{{"%title": word}}
 }
 
 func wantYoGroup() []map[string]any {
@@ -734,7 +737,7 @@ func wantAliasGroup() []map[string]any {
 func wantGivenNameLeaves(word string, aliases ...string) []map[string]any {
 	leaves := wantNameLeaves(word)
 	for _, alias := range aliases {
-		leaves = append(leaves, map[string]any{"%title": alias}, map[string]any{"%ufCrm7_1656048402": alias})
+		leaves = append(leaves, map[string]any{"%title": alias})
 	}
 	return leaves
 }
@@ -1046,9 +1049,9 @@ func TestSearchConditionLimitCountsLeaves(t *testing.T) {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList, listPage(nil))
 			repo := fakeRepo(p)
-			leaves := make([]predicate, count)
+			leaves := make([]string, count)
 			for i := range leaves {
-				leaves[i] = predicate{titleField, strconv.Itoa(i)}
+				leaves[i] = strconv.Itoa(i)
 			}
 			remaining := repo.policy.maxPages
 			err := repo.collect(t.Context(), nil, &remaining, leaves[:32], leaves[32:])
@@ -1063,8 +1066,8 @@ func TestSearchConditionLimitCountsLeaves(t *testing.T) {
 	}
 	p := b24test.NewPortal(t)
 	repo := fakeRepo(p)
-	// The selective filter has 16 leaves, while the deduplicated wide one has 8.
-	repo.policy.maxConditions = 8
+	// The selective filter has 4 leaves, while the deduplicated wide one has 2.
+	repo.policy.maxConditions = 2
 	got, err := repo.Search(t.Context(), "Семёнов Семёнов", ports.CRMSearchOptions{Limit: 50})
 	if got != nil || !errors.Is(err, errConditions) || len(p.Calls()) != 0 {
 		t.Fatalf("condition limit triggered fallback: %v, %v, %d calls", got, err, len(p.Calls()))
@@ -1112,8 +1115,8 @@ func TestSearchCursorAndBudget(t *testing.T) {
 	}
 	p := b24test.NewPortal(t)
 	r := fakeRepo(p)
-	r.policy.maxConditions = 3
-	if got, err := r.Search(t.Context(), "Иванов", ports.CRMSearchOptions{Limit: 50}); got != nil || !errors.Is(err, errConditions) || !errors.Is(err, ports.ErrCRMSearchFailed) || len(p.Calls()) != 0 {
+	r.policy.maxConditions = 1
+	if got, err := r.Search(t.Context(), "Иванов Пётр", ports.CRMSearchOptions{Limit: 50}); got != nil || !errors.Is(err, errConditions) || !errors.Is(err, ports.ErrCRMSearchFailed) || len(p.Calls()) != 0 {
 		t.Fatalf("condition budget: %v %v", got, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

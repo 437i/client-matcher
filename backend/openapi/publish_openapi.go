@@ -164,6 +164,12 @@ func checkContentTypes(doc *openapi3.T) error {
 					return fmt.Errorf("%s %s: ответ %s без описания", method, path, status)
 				}
 
+				if status == "204" {
+					if len(resp.Value.Content) != 0 {
+						return fmt.Errorf("%s %s: ответ 204 должен быть без тела", method, path)
+					}
+					continue
+				}
 				want := jsonMediaType
 				if path == exportPath && status == "200" {
 					want = csvMediaType

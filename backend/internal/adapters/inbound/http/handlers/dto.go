@@ -43,8 +43,20 @@ type CreateRequest struct {
 	Reason string `json:"reason,omitempty" extensions:"x-nullable"`
 }
 
+type RevokeLinkRequest struct {
+	// Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов.
+	Comment string `json:"comment,omitempty" extensions:"x-nullable"`
+}
+
+type ReplaceLinkRequest struct {
+	CreateRequest
+	Comment string `json:"comment,omitempty" extensions:"x-nullable"`
+}
+
 type AssessmentRequest struct {
-	CRMID string `json:"crm_id" binding:"required"`
+	// ReplaceLinkID — UUID действующей связи, занятость которой исключается при оценке пары.
+	ReplaceLinkID *string `json:"replace_link_id,omitempty" extensions:"x-nullable"`
+	CRMID         string  `json:"crm_id" binding:"required"`
 	// SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
 	SiteID string `json:"site_id" binding:"required"`
 }
@@ -59,15 +71,16 @@ type AssessmentConflictResponse struct {
 }
 
 type AssessmentResponse struct {
-	BlockedReasons       []string                     `json:"blocked_reasons"`
-	Status               string                       `json:"status" enums:"ready,requires_confirmation,blocked"`
-	Checks               []AssessmentCheckResponse    `json:"checks"`
-	ConfirmationRequired bool                         `json:"confirmation_required"`
-	Token                *string                      `json:"token" extensions:"x-nullable"`
-	ExpiresAt            *time.Time                   `json:"expires_at" extensions:"x-nullable"`
-	SiteClient           *SiteClientResponse          `json:"site_client" extensions:"x-nullable"`
-	CRMClient            *CRMClientResponse           `json:"crm_client" extensions:"x-nullable"`
-	CRMNameConflicts     []AssessmentConflictResponse `json:"crm_name_conflicts"`
+	BlockedReasons       []string                  `json:"blocked_reasons"`
+	Status               string                    `json:"status" enums:"ready,requires_confirmation,blocked"`
+	Checks               []AssessmentCheckResponse `json:"checks"`
+	ConfirmationRequired bool                      `json:"confirmation_required"`
+	Token                *string                   `json:"token" extensions:"x-nullable"`
+	ExpiresAt            *time.Time                `json:"expires_at" extensions:"x-nullable"`
+	SiteClient           *SiteClientResponse       `json:"site_client" extensions:"x-nullable"`
+	CRMClient            *CRMClientResponse        `json:"crm_client" extensions:"x-nullable"`
+	// Always an empty array. The legacy conflict schema is retained for compatibility.
+	CRMNameConflicts []AssessmentConflictResponse `json:"crm_name_conflicts"`
 }
 
 type CRMClientResponse struct {

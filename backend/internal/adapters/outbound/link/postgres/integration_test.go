@@ -225,7 +225,7 @@ func TestPostgresLinkAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := auditSnapshot(t)
-		migrate("up")
+		migrate("up-to", "20261218120000")
 		afterUp := auditSnapshot(t)
 		if afterUp[0] != before[0] || afterUp[1] == before[1] || afterUp[2] == before[2] {
 			t.Fatal("Up must retain rows and apply the new CHECK migration")

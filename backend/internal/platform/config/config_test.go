@@ -197,3 +197,33 @@ func TestLoadProduction(t *testing.T) {
 		})
 	}
 }
+
+func TestCorrectionEnabled(t *testing.T) {
+	t.Setenv("CRM_SOURCE", "csv")
+	t.Setenv("SITE_SOURCE", "csv")
+	t.Setenv("DB_TRANSPORT", "direct")
+	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "CRM_PATH", "SITE_PATH"} {
+		t.Setenv(key, "synthetic")
+	}
+	t.Setenv("CORRECTION_ENABLED", "false")
+	if err := os.Unsetenv("CORRECTION_ENABLED"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil || cfg.CorrectionEnabled {
+		t.Fatalf("default flag: %v", err)
+	}
+	for _, value := range []string{"true", "false", "TRUE", "1", "", " true "} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("CORRECTION_ENABLED", value)
+			cfg, err := Load()
+			if value == "true" || value == "false" {
+				if err != nil || cfg.CorrectionEnabled != (value == "true") {
+					t.Fatalf("flag = %v, err = %v", cfg.CorrectionEnabled, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "CORRECTION_ENABLED") {
+				t.Fatalf("invalid flag accepted: %v", err)
+			}
+		})
+	}
+}

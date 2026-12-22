@@ -82,7 +82,7 @@ func TestGetByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cl.LastName != "Иванов" || cl.FirstName != "Иван" || cl.Patronymic != "Бек кызы" {
+	if cl.SourceFullName != "Иванов Иван Бек кызы" {
 		t.Errorf("unexpected name: %+v", cl)
 	}
 	if cl.Birthday == nil || *cl.Birthday != (client.Date{Day: 15, Month: 4, Year: 1982}) {
@@ -259,7 +259,7 @@ func TestIncompleteRows(t *testing.T) {
 	ctx := context.Background()
 	for _, id := range []string{"one", "empty"} {
 		c, err := repo.GetByID(ctx, id)
-		if err != nil || c.FirstName != "" || c.LastName != "" || c.Patronymic != "" || c.Birthday != nil || (id == "one" && c.UnstructuredName != "Саша") {
+		if err != nil || c.FirstName != "" || c.LastName != "" || c.Patronymic != "" || c.Birthday != nil || (id == "one" && c.SourceFullName != "Саша") {
 			t.Fatalf("unknown roles: %+v, %v", c, err)
 		}
 	}
@@ -328,5 +328,18 @@ func TestSearchNameScoreTakesPrecedenceOverBirthday(t *testing.T) {
 	}
 	if got[0].Birthday != nil || got[1].Birthday == nil || *got[1].Birthday != birthday {
 		t.Fatalf("search birthdays = [%v %v], want [nil %v]", got[0].Birthday, got[1].Birthday, birthday)
+	}
+}
+
+func TestCRMTitlePreservesCSVWhitespace(t *testing.T) {
+	const title = " Иванов   Иван "
+	repo := newRepo(t, "id,title,birthday,clinic\n42,\""+title+"\",2000-01-01,Fixture\n")
+	card, err := repo.GetByID(t.Context(), "42")
+	if err != nil || card.SourceFullName != title {
+		t.Fatalf("title = %q, error = %v", card.SourceFullName, err)
+	}
+	results, err := repo.Search(t.Context(), "Ваня Иванов", ports.CRMSearchOptions{Limit: 50})
+	if err != nil || len(results) != 1 || results[0].ID != card.ID {
+		t.Fatalf("search = %v, error = %v", results, err)
 	}
 }

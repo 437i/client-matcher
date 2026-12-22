@@ -7,6 +7,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
+	"github.com/google/uuid"
 	"testing"
 )
 
@@ -297,4 +298,18 @@ func (m *mockReader) GetByID(ctx context.Context, id string) (client.CRMClient, 
 		return m.getByID(ctx, id)
 	}
 	return client.CRMClient{}, nil
+}
+
+func (*mockLinkRepo) RevokeLink(context.Context, uuid.UUID, string, string) error {
+	panic("unexpected revoke")
+}
+func (*mockLinkRepo) ReplaceLink(context.Context, uuid.UUID, ports.LinkWrite, string) (link.ClientLink, error) {
+	panic("unexpected replace")
+}
+
+func (*mockLinkRepo) LinkByID(context.Context, uuid.UUID) (link.ClientLink, error) {
+	panic("unexpected link lookup")
+}
+func (*mockLinkRepo) LookupExcluding(context.Context, uuid.UUID, string, int64) (bool, bool, error) {
+	panic("unexpected excluding lookup")
 }

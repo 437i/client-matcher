@@ -19,21 +19,16 @@ func TestExpandedAliasPredicates(t *testing.T) {
 			if len(conditions) > repo.policy.maxConditions {
 				t.Fatalf("%d predicates exceed %d", len(conditions), repo.policy.maxConditions)
 			}
-			seen := map[predicate]bool{}
-			for _, p := range conditions {
-				if seen[p] {
-					t.Fatalf("duplicate predicate %+v", p)
+			seen := map[string]bool{}
+			for _, value := range conditions {
+				if seen[value] {
+					t.Fatalf("duplicate predicate %s", value)
 				}
-				seen[p] = true
-				if p.value != tokens[0].Forms[0].Value && p.field != titleField && p.field != firstField {
-					t.Fatalf("alias in field %s", p.field)
-				}
+				seen[value] = true
 			}
 			for _, form := range tokens[0].Forms {
-				for _, field := range []string{titleField, firstField} {
-					if !seen[predicate{field, form.Value}] {
-						t.Fatalf("missing %s/%s", field, form.Value)
-					}
+				if !seen[form.Value] {
+					t.Fatalf("missing title predicate %s", form.Value)
 				}
 			}
 			t.Logf("%d predicates", len(conditions))
@@ -45,7 +40,7 @@ func TestExpandedAliasSelectiveFallback(t *testing.T) {
 	for _, limit := range []int{50, 200} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			p := b24test.NewPortal(t).On(itemList,
-				listPage(nil, map[string]any{"id": 1, "title": "Петров Борис", firstField: "Михаил"}),
+				listPage(nil, map[string]any{"id": 1, "title": "Петров Борис", testFirstUF: "Михаил"}),
 				listPage(nil, map[string]any{"id": 2, "title": "Петроов Михаил"}))
 			got, err := fakeRepo(p).Search(t.Context(), "Миша Петров", ports.CRMSearchOptions{Limit: limit})
 			calls := p.CallsTo(itemList)
@@ -64,7 +59,7 @@ func TestExpandedAliasSelectiveFallback(t *testing.T) {
 
 func TestAlexanderAlexandraCandidateUsesWeakReserve(t *testing.T) {
 	portal := b24test.NewPortal(t).On(itemList, listPage(nil), listPage(nil, map[string]any{
-		"id": 1, titleField: "Ким Александр", lastField: "Ким", firstField: "Александр",
+		"id": 1, titleField: "Ким Александр", testLastUF: "Ким", testFirstUF: "Александр",
 	}))
 	got, err := fakeRepo(portal).Search(t.Context(), "Александра Ким", ports.CRMSearchOptions{Limit: 200})
 	if err != nil {

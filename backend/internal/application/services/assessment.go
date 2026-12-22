@@ -10,6 +10,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
+	"github.com/google/uuid"
 )
 
 type AssessmentResult struct {
@@ -21,10 +22,19 @@ type AssessmentResult struct {
 	Site           client.SiteClient
 }
 
-func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int64) (AssessmentResult, error) {
+func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int64, replaceLinkID *uuid.UUID) (AssessmentResult, error) {
 	crmID = strings.TrimSpace(crmID)
 	if crmID == "" {
 		return AssessmentResult{}, ErrInvalidID
+	}
+	if replaceLinkID != nil {
+		_, err := s.linkRepo.LinkByID(ctx, *replaceLinkID)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return AssessmentResult{}, ctxErr
+		}
+		if err != nil {
+			return AssessmentResult{}, fmt.Errorf("read replacement link: %w", err)
+		}
 	}
 	crm, crmErr := s.readCRM(ctx, crmID)
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -48,7 +58,13 @@ func (s *ClientLinkService) Assess(ctx context.Context, crmID string, siteID int
 		reasons = append(reasons, "site_not_found")
 	}
 	if len(reasons) == 0 {
-		crmOccupied, siteOccupied, err := s.linkRepo.LookupBySourceIDs(ctx, crmID, siteID)
+		var crmOccupied, siteOccupied bool
+		var err error
+		if replaceLinkID == nil {
+			crmOccupied, siteOccupied, err = s.linkRepo.LookupBySourceIDs(ctx, crmID, siteID)
+		} else {
+			crmOccupied, siteOccupied, err = s.linkRepo.LookupExcluding(ctx, *replaceLinkID, crmID, siteID)
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return AssessmentResult{}, ctxErr
 		}

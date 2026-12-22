@@ -16,11 +16,7 @@ type NameWord struct {
 
 type NameSpan struct{ Start, End int }
 
-func (s NameSpan) Present() bool       { return s.End > s.Start }
-func (s NameSpan) Contains(i int) bool { return s.Start <= i && i < s.End }
-func (s NameSpan) Overlaps(other NameSpan) bool {
-	return s.Present() && other.Present() && s.Start < other.End && other.Start < s.End
-}
+func (s NameSpan) Present() bool { return s.End > s.Start }
 
 func TitleWords(raw string) []NameWord {
 	var words []NameWord
@@ -79,17 +75,29 @@ func UniqueNameSpan(words []NameWord, role string) NameSpan {
 	return found
 }
 
-func ConfirmedTitleRoles(words []NameWord, crm CRMClient) (last, first, patronymic NameSpan) {
-	roles := [...]NameSpan{UniqueNameSpan(words, crm.LastName), UniqueNameSpan(words, crm.FirstName), UniqueNameSpan(words, crm.Patronymic)}
-	confirmed := roles
-	for i, role := range roles {
-		for j := i + 1; j < len(roles); j++ {
-			if role.Overlaps(roles[j]) {
-				confirmed[i], confirmed[j] = NameSpan{}, NameSpan{}
+// HasCRMTitleRoles reports whether surname and given name have unambiguous
+// positions in a two- or three-word CRM title.
+func HasCRMTitleRoles(raw string, words []NameWord) bool {
+	if len(words) < 2 || len(words) > 3 || strings.TrimSpace(raw[:words[0].Start]) != "" || strings.TrimSpace(raw[words[len(words)-1].End:]) != "" {
+		return false
+	}
+	for i, word := range words {
+		if !word.HasSpaceBoundaries(raw) || strings.ContainsFunc(raw[word.Start:word.End], unicode.IsNumber) {
+			return false
+		}
+		if i > 0 && strings.TrimSpace(raw[words[i-1].End:word.Start]) != "" {
+			return false
+		}
+		if word.Primary == "и" || word.Primary == "and" {
+			return false
+		}
+		for _, previous := range words[:i] {
+			if previous.Primary == word.Primary {
+				return false
 			}
 		}
 	}
-	return confirmed[0], confirmed[1], confirmed[2]
+	return true
 }
 
 func (w NameWord) HasSpaceBoundaries(raw string) bool {

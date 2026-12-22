@@ -24,6 +24,8 @@ type ErrorResponse struct {
 // 499 — нестандартный, но общепринятый статус «клиент закрыл соединение».
 const statusClientClosedRequest = 499
 
+var ErrCorrectionForbidden = errors.New("correction forbidden")
+
 type apiError struct {
 	status  int
 	code    string
@@ -32,6 +34,10 @@ type apiError struct {
 
 func mapError(err error) apiError {
 	switch {
+	case errors.Is(err, ErrCorrectionForbidden):
+		return apiError{http.StatusForbidden, "correction_forbidden", "Действие недоступно"}
+	case errors.Is(err, services.ErrInvalidComment):
+		return apiError{http.StatusBadRequest, "invalid_comment", "Проверьте комментарий (от 0 до 1000 символов)"}
 	case errors.Is(err, services.ErrQueryEmpty):
 		return apiError{http.StatusBadRequest, "query_empty", "Введите имя клиента"}
 	case errors.Is(err, services.ErrInvalidID):

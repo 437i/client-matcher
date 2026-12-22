@@ -25,37 +25,33 @@ func TestSyntheticSearchProfile(t *testing.T) {
 	const population = 25121
 	rows := make([]map[string]any, 0, population)
 	for i := 1; i <= population; i++ {
-		rows = append(rows, map[string]any{"id": i, titleField: "Смирнов Борис", lastField: "Смирнов", firstField: "Борис", patronymicField: "Олегович"})
+		rows = append(rows, map[string]any{"id": i, titleField: "Смирнов Борис", testLastUF: "Смирнов", testFirstUF: "Борис", testPatronymicUF: "Олегович"})
 	}
 	for i := range 575 {
-		rows[i][nameFields[i%len(nameFields)]] = "Иванов"
+		rows[i][titleField] = "Иванов"
 	}
 	for i := 575; i < 625; i++ {
-		rows[i][nameFields[i%len(nameFields)]] = "Иванова"
+		rows[i][titleField] = "Иванова"
 	}
 	for i, name := range []string{"Малинов", "Голубева", "Корнеев", "Березина"} {
 		rows[population-1-i][titleField] = name
 	}
 	// The target is beyond the first 20 pages of cards sharing the first name.
 	for i := 625; i < 1725; i++ {
-		rows[i][firstField] = "Александр"
+		rows[i][titleField] = "Смирнов Александр"
 	}
-	rows[population-5] = map[string]any{"id": population - 4, titleField: "", lastField: "Александр", firstField: "Зайцев", patronymicField: ""}
-	rows[population-6] = map[string]any{"id": population - 5, titleField: "", lastField: "Белова", firstField: "Анна-Мария", patronymicField: ""}
-	rows[population-7] = map[string]any{"id": population - 6, titleField: "Орлова Ирина", lastField: "Орлова", firstField: "Ирина", patronymicField: ""}
+	rows[population-5] = map[string]any{"id": population - 4, titleField: "Зайцев Александр", testLastUF: "Александр", testFirstUF: "Зайцев", testPatronymicUF: ""}
+	rows[population-6] = map[string]any{"id": population - 5, titleField: "Белова Анна-Мария", testLastUF: "Белова", testFirstUF: "Анна-Мария", testPatronymicUF: ""}
+	rows[population-7] = map[string]any{"id": population - 6, titleField: "Орлова Ирина", testLastUF: "Орлова", testFirstUF: "Ирина", testPatronymicUF: ""}
 	rows[population-8] = maps.Clone(weakRow)
 	rows[population-8]["id"] = population - 7
-	rows[population-8][patronymicField] = ""
+	rows[population-8][testPatronymicUF] = ""
 	rows[population-9] = maps.Clone(targetRow)
 	rows[population-9]["id"] = population - 8
-	rows[population-9][patronymicField] = ""
-	normalized := make(map[string][]string, len(nameFields))
-	for _, field := range nameFields {
-		values := make([]string, len(rows))
-		for i, row := range rows {
-			values[i] = strings.ToLower(row[field].(string))
-		}
-		normalized[field] = values
+	rows[population-9][testPatronymicUF] = ""
+	normalized := make([]string, len(rows))
+	for i, row := range rows {
+		normalized[i] = strings.ToLower(row[titleField].(string))
 	}
 	var calls, matched, selectiveMatched atomic.Int32
 	var serverTime atomic.Int64
@@ -94,13 +90,17 @@ func TestSyntheticSearchProfile(t *testing.T) {
 					return
 				}
 				for field, word := range leaf {
-					term := predicate{strings.TrimPrefix(field, "%"), word}
+					if field != "%title" {
+						http.Error(w, "invalid filter field", 400)
+						return
+					}
+					term := word
 					// The fixture is immutable. Reuse matches across pages and samples.
 					cached, ok := matchesByTerm.Load(term)
 					if !ok {
 						var matches []int
-						for i, value := range normalized[term.field] {
-							if strings.Contains(value, term.value) {
+						for i, value := range normalized {
+							if strings.Contains(value, term) {
 								matches = append(matches, i)
 							}
 						}

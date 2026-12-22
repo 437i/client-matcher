@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
@@ -14,6 +16,7 @@ import (
 )
 
 var (
+	ErrInvalidComment          = errors.New("invalid comment")
 	ErrInvalidID               = errors.New("invalid id")
 	ErrConfirmationRequired    = errors.New("confirmation required")
 	ErrInvalidConfirmation     = errors.New("invalid confirmation")
@@ -40,29 +43,9 @@ type LinkDetails struct {
 
 func (s *ClientLinkService) CreateLinkDetails(ctx context.Context, crmID string, siteID int64, token *string, confirmed bool, reason string) (LinkDetails, error) {
 	crmID = strings.TrimSpace(crmID)
-	if crmID == "" {
-		return LinkDetails{}, ErrInvalidID
-	}
-	if token == nil || strings.TrimSpace(*token) == "" {
-		return LinkDetails{}, ErrAssessmentTokenRequired
-	}
-	claims, err := s.tokens.Verify(ctx, *token, crmID, siteID)
+	crm, site, err := s.readAssessedPair(ctx, crmID, siteID, token)
 	if err != nil {
 		return LinkDetails{}, err
-	}
-	if claims.RuleVersion != matcher.RuleVersion {
-		return LinkDetails{}, ErrAssessmentStale
-	}
-	crm, err := s.readCRM(ctx, crmID)
-	if err != nil {
-		return LinkDetails{}, err
-	}
-	site, err := s.readSite(ctx, siteID)
-	if err != nil {
-		return LinkDetails{}, err
-	}
-	if claims.Fingerprint != s.tokens.Fingerprint(crm, site) {
-		return LinkDetails{}, ErrAssessmentStale
 	}
 	crmOccupied, siteOccupied, err := s.linkRepo.LookupBySourceIDs(ctx, crmID, siteID)
 	if err != nil {
@@ -74,20 +57,9 @@ func (s *ClientLinkService) CreateLinkDetails(ctx context.Context, crmID string,
 	if siteOccupied {
 		return LinkDetails{}, link.ErrSiteAlreadyLinked
 	}
-	assessment := matcher.Assess(crm, site)
-	reason = strings.TrimSpace(reason)
-	decision := link.Decision{CRMID: crmID, SiteID: siteID, RuleVersion: matcher.RuleVersion}
-	if assessment.ConfirmationRequired {
-		if !confirmed {
-			return LinkDetails{}, ErrConfirmationRequired
-		}
-		if utf8.RuneCountInString(reason) > 1000 || strings.ContainsRune(reason, 0) {
-			return LinkDetails{}, ErrInvalidConfirmation
-		}
-		now := s.clock.Now().UTC()
-		decision.Confirmation = &link.Confirmation{Reason: reason, Codes: assessment.ConfirmationCodes(), At: now}
-	} else if confirmed || reason != "" {
-		return LinkDetails{}, ErrInvalidConfirmation
+	decision, err := s.manualDecision(crmID, siteID, crm, site, confirmed, reason)
+	if err != nil {
+		return LinkDetails{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return LinkDetails{}, err
@@ -97,6 +69,106 @@ func (s *ClientLinkService) CreateLinkDetails(ctx context.Context, crmID string,
 		return LinkDetails{}, err
 	}
 	return LinkDetails{Link: createdLink, CRM: &crm}, nil
+}
+
+func (s *ClientLinkService) readAssessedPair(ctx context.Context, crmID string, siteID int64, token *string) (client.CRMClient, client.SiteClient, error) {
+	if crmID == "" {
+		return client.CRMClient{}, client.SiteClient{}, ErrInvalidID
+	}
+	if token == nil || strings.TrimSpace(*token) == "" {
+		return client.CRMClient{}, client.SiteClient{}, ErrAssessmentTokenRequired
+	}
+	claims, err := s.tokens.Verify(ctx, *token, crmID, siteID)
+	if err != nil {
+		return client.CRMClient{}, client.SiteClient{}, err
+	}
+	if claims.RuleVersion != matcher.RuleVersion {
+		return client.CRMClient{}, client.SiteClient{}, ErrAssessmentStale
+	}
+	crm, err := s.readCRM(ctx, crmID)
+	if err != nil {
+		return client.CRMClient{}, client.SiteClient{}, err
+	}
+	site, err := s.readSite(ctx, siteID)
+	if err != nil {
+		return client.CRMClient{}, client.SiteClient{}, err
+	}
+	if claims.Fingerprint != s.tokens.Fingerprint(crm, site) {
+		return client.CRMClient{}, client.SiteClient{}, ErrAssessmentStale
+	}
+	return crm, site, nil
+}
+
+func (s *ClientLinkService) manualDecision(crmID string, siteID int64, crm client.CRMClient, site client.SiteClient, confirmed bool, reason string) (link.Decision, error) {
+	assessment := matcher.Assess(crm, site)
+	reason = strings.TrimSpace(reason)
+	decision := link.Decision{CRMID: crmID, SiteID: siteID, RuleVersion: matcher.RuleVersion}
+	if assessment.ConfirmationRequired {
+		if !confirmed {
+			return link.Decision{}, ErrConfirmationRequired
+		}
+		if !validComment(reason) {
+			return link.Decision{}, ErrInvalidConfirmation
+		}
+		now := s.clock.Now().UTC()
+		decision.Confirmation = &link.Confirmation{Reason: reason, Codes: assessment.ConfirmationCodes(), At: now}
+	} else if confirmed || reason != "" {
+		return link.Decision{}, ErrInvalidConfirmation
+	}
+	return decision, nil
+}
+
+func validComment(comment string) bool {
+	return utf8.RuneCountInString(comment) <= 1000 && !strings.ContainsRune(comment, 0)
+}
+
+func (s *ClientLinkService) RevokeLink(ctx context.Context, id uuid.UUID, comment string) error {
+	if id == uuid.Nil {
+		return ErrInvalidID
+	}
+	comment = strings.TrimSpace(comment)
+	if !validComment(comment) {
+		return ErrInvalidComment
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.linkRepo.RevokeLink(ctx, id, "", comment)
+}
+
+func (s *ClientLinkService) ReplaceLinkDetails(ctx context.Context, oldID uuid.UUID, crmID string, siteID int64, token *string, confirmed bool, reason, comment string) (LinkDetails, error) {
+	if oldID == uuid.Nil {
+		return LinkDetails{}, ErrInvalidID
+	}
+	crmID = strings.TrimSpace(crmID)
+	crm, site, err := s.readAssessedPair(ctx, crmID, siteID, token)
+	if err != nil {
+		return LinkDetails{}, err
+	}
+	decision, err := s.manualDecision(crmID, siteID, crm, site, confirmed, reason)
+	if err != nil {
+		return LinkDetails{}, err
+	}
+	comment = strings.TrimSpace(comment)
+	if !validComment(comment) {
+		return LinkDetails{}, ErrInvalidComment
+	}
+	if err := ctx.Err(); err != nil {
+		return LinkDetails{}, err
+	}
+	created, err := s.linkRepo.ReplaceLink(ctx, oldID, ports.LinkWrite{Decision: decision, ActorRef: ""}, comment)
+	if err != nil {
+		return LinkDetails{}, err
+	}
+	return LinkDetails{Link: created, CRM: &crm}, nil
+}
+
+func (s *ClientLinkService) ReplaceLink(ctx context.Context, oldID uuid.UUID, crmID string, siteID int64, token *string, confirmed bool, reason, comment string) (link.ClientLink, error) {
+	details, err := s.ReplaceLinkDetails(ctx, oldID, crmID, siteID, token, confirmed, reason, comment)
+	if err != nil {
+		return link.ClientLink{}, err
+	}
+	return details.Link, nil
 }
 
 func (s *ClientLinkService) CreateLink(ctx context.Context, crmID string, siteID int64, token *string, confirmed bool, reason string) (link.ClientLink, error) {

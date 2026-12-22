@@ -35,7 +35,7 @@ var _ ports.CRMReader = (*CSVCRMRepo)(nil)
 var _ ports.CRMReaderBatch = (*CSVCRMRepo)(nil)
 
 func NewCSVCRMRepo(path string) (*CSVCRMRepo, error) {
-	rows, err := csvutil.ReadFile(path, crmHeader)
+	rows, err := csvutil.ReadFileRaw(path, crmHeader)
 	if err != nil {
 		return nil, fmt.Errorf("load crm csv: %w", err)
 	}
@@ -66,21 +66,15 @@ func NewCSVCRMRepo(path string) (*CSVCRMRepo, error) {
 }
 
 func parseRow(f []string) (client.CRMClient, error) {
-	if f[0] == "" {
+	id := strings.TrimSpace(f[0])
+	if id == "" {
 		return client.CRMClient{}, errors.New("empty id")
 	}
-	birthday, err := client.ParseOptionalDate(f[2])
+	birthday, err := client.ParseOptionalDate(strings.TrimSpace(f[2]))
 	if err != nil {
 		return client.CRMClient{}, err
 	}
-	parts := strings.Fields(f[1])
-	cl := client.CRMClient{ID: f[0], Birthday: birthday, Clinic: f[3]}
-	if len(parts) < 2 {
-		cl.UnstructuredName = f[1]
-	} else {
-		cl.LastName, cl.FirstName, cl.Patronymic = parts[0], parts[1], strings.Join(parts[2:], " ")
-	}
-	return cl, nil
+	return client.CRMClient{ID: id, SourceFullName: f[1], Birthday: birthday, Clinic: strings.TrimSpace(f[3])}, nil
 }
 
 // Search ищет по любым словам ФИО, независимо от их порядка. Сначала идут

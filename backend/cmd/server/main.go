@@ -99,7 +99,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		defer pool.Close()
 	}
 
-	router, err := newServerRouter(crmRepo, siteRepo, pool)
+	router, err := newServerRouter(crmRepo, siteRepo, pool, cfg.CorrectionEnabled)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
-func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *pgxpool.Pool) (http.Handler, error) {
+func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *pgxpool.Pool, correctionEnabled bool) (http.Handler, error) {
 	linkRepo := linkPG.NewPGLinkRepo(pool)
 	searchService := services.NewClientSearchService(crmRepo, siteRepo)
 	tokenKey, err := tokenOutbound.GenerateTokenKey()
@@ -147,8 +147,8 @@ func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *p
 	linkService := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenCodec, ports.SystemClock{})
 	return web.NewRouter(
 		handlers.NewClientHandler(searchService),
-		handlers.NewLinkHandler(linkService),
-		handlers.NewAssessmentHandler(linkService),
+		handlers.NewLinkHandler(linkService, correctionEnabled),
+		handlers.NewAssessmentHandler(linkService, correctionEnabled),
 		handlers.NewHealthHandler(pool.Ping),
 	)
 }

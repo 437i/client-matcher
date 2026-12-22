@@ -41,11 +41,11 @@ func TestStage0RankingAndOriginalRecords(t *testing.T) {
 		}
 	}
 	repo := newRepo(t, header+"x,Ёлкин Пётр-Амин Бек кызы,2000-01-01,Синтетическая организация\n")
-	got, err := repo.Search(context.Background(), "амин петя елкин", ports.CRMSearchOptions{Limit: 10})
+	got, err := repo.Search(context.Background(), "амин пётр елкин", ports.CRMSearchOptions{Limit: 10})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("original record search: %v, %v", got, err)
 	}
-	if got[0].FullName() != "Ёлкин Пётр-Амин Бек кызы" || got[0].FirstName != "Пётр-Амин" || got[0].Clinic != "Синтетическая организация" {
+	if got[0].FullName() != "Ёлкин Пётр-Амин Бек кызы" || got[0].SourceFullName != "Ёлкин Пётр-Амин Бек кызы" || got[0].Clinic != "Синтетическая организация" {
 		t.Fatalf("search changed source fields: %+v", got[0])
 	}
 }
@@ -129,7 +129,7 @@ func TestStage0ExtendedSyntheticCandidates(t *testing.T) {
 		fmt.Fprintf(&content, "%03d,Синтетиков Александр Бек кызы,2000-01-01,Fixture\n", i)
 	}
 	repo := newRepo(t, content.String())
-	got, err := repo.Search(context.Background(), "кызы саша синтетиков", ports.CRMSearchOptions{Limit: 50})
+	got, err := repo.Search(context.Background(), "кызы александр синтетиков", ports.CRMSearchOptions{Limit: 50})
 	if err != nil || len(got) != 50 {
 		t.Fatalf("extended fixture: %d, %v", len(got), err)
 	}

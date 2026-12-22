@@ -12,10 +12,10 @@ func TestStage0Aliases(t *testing.T) {
 		for _, q := range g {
 			for _, name := range g {
 				t.Run(q+"/"+name, func(t *testing.T) {
-					if got := MatchNameTokens(TokenizeSearchQuery(q), TokenizeCRMName(CRMClient{FirstName: name})); got < 820 {
+					if got := MatchNameTokens(TokenizeSearchQuery(q), TokenizeCRMName(CRMClient{SourceFullName: "Иванов " + name})); got < 820 {
 						t.Errorf("alias score %d", got)
 					}
-					for _, c := range []CRMClient{{LastName: name}, {Patronymic: name}} {
+					for _, c := range []CRMClient{{SourceFullName: name + " Ольга"}, {SourceFullName: "Иванов Ольга " + name}} {
 						got := MatchNameTokens(TokenizeSearchQuery(q), TokenizeCRMName(c))
 						literal := MatchNameTokens(TokenizeName(q), TokenizeCRMName(c))
 						if got != literal {
@@ -51,7 +51,7 @@ func TestStage0SearchScores(t *testing.T) {
 }
 
 func TestStage0UnicodeAndSeparators(t *testing.T) {
-	c := CRMClient{LastName: "Ёлкин", FirstName: "Пётр-Амин", Patronymic: "Бек кызы"}
+	c := CRMClient{SourceFullName: "Ёлкин Пётр-Амин Бек кызы"}
 	for _, q := range []string{"кызы;амин,бек/петр—елкин", "ЁЛКИН ПЁТР", "петр амин", "амин петр", "бек кызы"} {
 		if got := MatchNameTokens(TokenizeSearchQuery(q), TokenizeCRMName(c)); got == 0 {
 			t.Errorf("no match for %q", q)
@@ -101,7 +101,7 @@ func TestStage0ConcurrentNormalization(t *testing.T) {
 				if got := NormalizeName("Ёлкин ПЁТР"); got != "елкин петр" {
 					t.Errorf("normalization: %q", got)
 				}
-				MatchNameTokens(TokenizeSearchQuery("петя"), TokenizeCRMName(CRMClient{FirstName: "Пётр"}))
+				MatchNameTokens(TokenizeSearchQuery("петя"), TokenizeCRMName(CRMClient{SourceFullName: "Иванов Пётр"}))
 			}
 		}()
 	}
@@ -148,7 +148,7 @@ func TestStage0AssignmentMatchesExhaustiveSearch(t *testing.T) {
 			query[i] = TokenizeSearchQuery(aliases[(seed+i*3)%len(aliases)])[0]
 		}
 		for j := range candidate {
-			candidate[j] = TokenizeCRMName(CRMClient{FirstName: aliases[(seed/7+j*5)%len(aliases)]})[0]
+			candidate[j] = TokenizeCRMName(CRMClient{SourceFullName: "Иванов " + aliases[(seed/7+j*5)%len(aliases)]})[1]
 		}
 		checkExhaustiveNameAssignment(t, seed, query, candidate)
 	}

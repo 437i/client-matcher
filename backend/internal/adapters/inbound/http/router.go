@@ -38,6 +38,8 @@ func NewRouter(
 	links := v1.Group("/links")
 	{
 		links.POST("", linkHandler.CreateLink)
+		links.POST("/:id/revoke", linkHandler.RevokeLink)
+		links.POST("/:id/replace", linkHandler.ReplaceLink)
 		links.GET("", linkHandler.GetList)
 		links.GET("/export.csv", linkHandler.ExportCSV)
 	}

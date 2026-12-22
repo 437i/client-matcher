@@ -15,6 +15,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
+	"github.com/google/uuid"
 )
 
 type wrappedSourceCause struct{ label string }
@@ -22,6 +23,7 @@ type wrappedSourceCause struct{ label string }
 func (e *wrappedSourceCause) Error() string { return e.label }
 
 type fixture struct {
+	links                      []link.ClientLink
 	crm                        client.CRMClient
 	site                       client.SiteClient
 	crmErr, siteErr, lookupErr error
@@ -62,7 +64,7 @@ func (f *fixture) Create(_ context.Context, d link.Decision) (link.ClientLink, e
 func (f *fixture) List(context.Context) ([]link.ClientLink, error) { panic("unexpected list") }
 func setup() (*fixture, *ClientLinkService) {
 	d := &client.Date{Year: 2001, Month: 2, Day: 3}
-	f := &fixture{crm: client.CRMClient{ID: "c", FirstName: "Иван", LastName: "Тестов", Birthday: d}, site: client.SiteClient{ID: 9007199254740993, ShortName: "Иван", LastName: "Тестов", Birthday: d}, now: time.Unix(1000, 0)}
+	f := &fixture{crm: client.CRMClient{ID: "c", SourceFullName: "Тестов Иван", FirstName: "Иван", LastName: "Тестов", Birthday: d}, site: client.SiteClient{ID: 9007199254740993, ShortName: "Иван", LastName: "Тестов", Birthday: d}, now: time.Unix(1000, 0)}
 	return f, NewClientLinkService(f, fixtureSite{f}, f, outbound.NewHMACToken([32]byte{42}, f), f)
 }
 func TestAssessmentPriorities(t *testing.T) {
@@ -87,7 +89,7 @@ func TestAssessmentPriorities(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s := setup()
 			tc.setup(f)
-			r, err := s.Assess(context.Background(), " c ", 9007199254740993)
+			r, err := s.Assess(context.Background(), " c ", 9007199254740993, nil)
 			if !errors.Is(err, tc.want) || !slices.Equal(f.calls, tc.calls) || !slices.Equal(r.BlockedReasons, tc.reasons) {
 				t.Fatalf("assessment %+v err=%v calls=%v", r, err, f.calls)
 			}
@@ -142,7 +144,7 @@ func TestAssessmentContextAfterLookup(t *testing.T) {
 			f.lookupErr = tc.err
 			tokens := &countingAssessmentToken{AssessmentToken: s.tokens}
 			s.tokens = tokens
-			result, err := s.Assess(ctx, "c", f.site.ID)
+			result, err := s.Assess(ctx, "c", f.site.ID, nil)
 			if !slices.Equal(f.calls, []string{"crm", "site", "lookup"}) {
 				t.Fatalf("assessment did not reach lookup after source reads: %v", f.calls)
 			}
@@ -183,7 +185,7 @@ func TestAssessmentPropagatesTypedSourceErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s := setup()
 			tc.set(f)
-			result, err := s.Assess(context.Background(), "c", f.site.ID)
+			result, err := s.Assess(context.Background(), "c", f.site.ID, nil)
 			if !errors.Is(err, tc.want) || errors.Is(err, tc.forbidden) {
 				t.Fatalf("error %v: want %v and not %v", err, tc.want, tc.forbidden)
 			}
@@ -221,7 +223,7 @@ func TestAssessmentIncomingContextTakesPrecedence(t *testing.T) {
 			defer cancel()
 			f, s := setup()
 			f.crmErr = ports.ErrCRMSourceUnavailable
-			_, err := s.Assess(ctx, "c", f.site.ID)
+			_, err := s.Assess(ctx, "c", f.site.ID, nil)
 			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrCRMSourceUnavailable) {
 				t.Fatalf("error %v: want incoming context %v only", err, tc.want)
 			}
@@ -233,7 +235,7 @@ func TestAssessmentInternalCRMTimeoutRemainsSourceUnavailable(t *testing.T) {
 	f, s := setup()
 	f.crmErr = errors.Join(ports.ErrCRMSourceUnavailable, context.DeadlineExceeded)
 	ctx := context.Background()
-	_, err := s.Assess(ctx, "c", f.site.ID)
+	_, err := s.Assess(ctx, "c", f.site.ID, nil)
 	if !errors.Is(err, ports.ErrCRMSourceUnavailable) || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || errors.Is(err, client.ErrCRMNotFound) {
 		t.Fatalf("error %v, context error %v", err, ctx.Err())
 	}
@@ -245,8 +247,8 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 		want        error
 		calls       []string
 	}{
-		{name: "previous", ruleVersion: 4, want: ErrAssessmentStale},
-		{name: "current", ruleVersion: 5, calls: []string{"crm", "site", "lookup", "create"}},
+		{name: "previous", ruleVersion: 5, want: ErrAssessmentStale},
+		{name: "current", ruleVersion: 6, calls: []string{"crm", "site", "lookup", "create"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s := setup()
@@ -269,7 +271,7 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 			}
 			if tc.want != nil {
 				assertNoCreate(t, f, result)
-			} else if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 || f.decision.Confirmation != nil {
+			} else if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 6 || f.decision.Confirmation != nil {
 				t.Fatalf("ready save: result=%+v decision=%+v", result, f.decision)
 			}
 		})
@@ -318,8 +320,11 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 		{name: "expired", ready: true, alter: func(f *fixture, _ *string) { f.now = f.now.Add(ports.TokenTTL) }, want: ports.ErrAssessmentExpired, calls: []string{}},
 		{name: "missing before stale", alter: func(f *fixture, _ *string) { f.siteErr = client.ErrSiteNotFound }, want: client.ErrSiteNotFound, calls: []string{"crm", "site"}},
 		{name: "invalid source", alter: func(f *fixture, _ *string) { f.crmErr = client.ErrInvalidSourceData }, want: client.ErrInvalidSourceData, calls: []string{"crm"}},
-		{name: "cosmetic before occupied", alter: func(f *fixture, _ *string) { f.crm.LastName = "ТЕСТОВ"; f.crmBusy = true }, want: ErrAssessmentStale, calls: []string{"crm", "site"}},
-		{name: "became ready", alter: func(f *fixture, _ *string) { f.site.ShortName = f.crm.FirstName }, want: ErrAssessmentStale, calls: []string{"crm", "site"}},
+		{name: "cosmetic before occupied", alter: func(f *fixture, _ *string) { f.crm.SourceFullName = "ТЕСТОВ Иван"; f.crmBusy = true }, want: ErrAssessmentStale, calls: []string{"crm", "site"}},
+		{name: "became ready", alter: func(f *fixture, _ *string) {
+			f.site.ShortName = f.crm.FirstName
+			f.site.FullName = "Иван Тестов"
+		}, want: ErrAssessmentStale, calls: []string{"crm", "site"}},
 		{name: "occupied before confirmation", alter: func(f *fixture, _ *string) { f.siteBusy = true }, want: link.ErrSiteAlreadyLinked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,7 +333,7 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 			if !tc.ready {
 				f.site.ShortName = "Ваня"
 			}
-			r, err := s.Assess(ctx, "c", 9007199254740993)
+			r, err := s.Assess(ctx, "c", 9007199254740993, nil)
 			if err != nil || r.Token == nil {
 				t.Fatalf("assessment: %v", err)
 			}
@@ -365,7 +370,7 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 			if tc.want != nil {
 				assertNoCreate(t, f, result)
 			} else {
-				if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 {
+				if result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 6 {
 					t.Fatalf("save: result=%+v decision=%+v", result, f.decision)
 				}
 				audit := f.decision.Confirmation
@@ -381,30 +386,6 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 	}
 }
 
-func TestCreatePersistsTitleUFConfirmationCode(t *testing.T) {
-	for _, tc := range []struct{ name, surname, code string }{
-		{"conflict", "Тестов", "name:crm_title_uf_conflict"},
-		{"uncertain role", "", "name:crm_title_uf_role_uncertain"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, s := setup()
-			f.crm.SourceFullName = "Тестов Иван"
-			f.crm.LastName = tc.surname
-			f.crm.FirstName = "Пётр"
-			a, err := s.Assess(t.Context(), f.crm.ID, f.site.ID)
-			if err != nil || a.Status != matcher.StatusRequiresConfirmation || a.Token == nil {
-				t.Fatalf("assessment status=%s err=%v", a.Status, err)
-			}
-			f.calls = nil
-			result, err := s.CreateLink(t.Context(), f.crm.ID, f.site.ID, a.Token, true, "")
-			audit := f.decision.Confirmation
-			if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 || !slices.Equal(f.calls, []string{"crm", "site", "lookup", "create"}) || audit == nil || audit.Reason != "" || !audit.At.Equal(f.now) || !slices.Equal(audit.Codes, []string{tc.code}) {
-				t.Fatalf("save: result=%+v decision=%+v audit=%+v err=%v calls=%v", result, f.decision, audit, err, f.calls)
-			}
-		})
-	}
-}
-
 func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -414,9 +395,9 @@ func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
 		{"SITE FullName whitespace", func(f *fixture) { f.site.FullName = " Иван  Тестов " }, true},
 		{"SITE Birthday", func(f *fixture) { f.site.Birthday = &client.Date{Year: 2001, Month: 2, Day: 4} }, true},
 		{"CRM SourceFullName", func(f *fixture) { f.crm.SourceFullName = "Тестов Пётр" }, true},
-		{"CRM LastName", func(f *fixture) { f.crm.LastName = "ТЕСТОВ" }, true},
-		{"CRM FirstName", func(f *fixture) { f.crm.FirstName = "Пётр" }, true},
-		{"CRM Patronymic", func(f *fixture) { f.crm.Patronymic = "Петрович" }, true},
+		{"CRM LastName", func(f *fixture) { f.crm.LastName = "ТЕСТОВ" }, false},
+		{"CRM FirstName", func(f *fixture) { f.crm.FirstName = "Пётр" }, false},
+		{"CRM Patronymic", func(f *fixture) { f.crm.Patronymic = "Петрович" }, false},
 		{"CRM Birthday", func(f *fixture) { f.crm.Birthday = &client.Date{Year: 2001, Month: 2, Day: 4} }, true},
 		{"CRM Clinic", func(f *fixture) { f.crm.Clinic = "Тестовая клиника" }, false},
 	} {
@@ -424,12 +405,12 @@ func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
 			f, s := setup()
 			f.crm.SourceFullName = "Тестов Иван"
 			f.site.FullName = "Иван Тестов"
-			a, err := s.Assess(t.Context(), f.crm.ID, f.site.ID)
+			a, err := s.Assess(t.Context(), f.crm.ID, f.site.ID, nil)
 			if err != nil || a.Status != matcher.StatusReady || a.Token == nil {
 				t.Fatalf("assessment status=%s err=%v", a.Status, err)
 			}
 			claims, err := s.tokens.Verify(t.Context(), *a.Token, f.crm.ID, f.site.ID)
-			if err != nil || claims.TokenVersion != 2 || claims.RuleVersion != 5 {
+			if err != nil || claims.TokenVersion != 2 || claims.RuleVersion != 6 {
 				t.Fatalf("token version=%d rule version=%d err=%v", claims.TokenVersion, claims.RuleVersion, err)
 			}
 			tc.change(f)
@@ -447,9 +428,107 @@ func TestCreateRechecksAssessmentFingerprint(t *testing.T) {
 					t.Fatalf("stale save: err=%v calls=%v", err, f.calls)
 				}
 				assertNoCreate(t, f, result)
-			} else if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 5 || f.decision.Confirmation != nil {
+			} else if err != nil || result.CRMID != f.crm.ID || result.SiteID != f.site.ID || f.decision.RuleVersion != 6 || f.decision.Confirmation != nil {
 				t.Fatalf("fresh save: result=%+v decision=%+v err=%v", result, f.decision, err)
 			}
 		})
+	}
+}
+
+func (*fixture) RevokeLink(context.Context, uuid.UUID, string, string) error {
+	panic("unexpected revoke")
+}
+func (*fixture) ReplaceLink(context.Context, uuid.UUID, ports.LinkWrite, string) (link.ClientLink, error) {
+	panic("unexpected replace")
+}
+
+func (f *fixture) LinkByID(_ context.Context, id uuid.UUID) (link.ClientLink, error) {
+	f.calls = append(f.calls, "link")
+	for _, row := range f.links {
+		if row.ID == id {
+			return row, nil
+		}
+	}
+	return link.ClientLink{}, link.ErrNotFound
+}
+func (f *fixture) LookupExcluding(_ context.Context, id uuid.UUID, crmID string, siteID int64) (bool, bool, error) {
+	f.calls = append(f.calls, "excluding")
+	var crm, site bool
+	for _, row := range f.links {
+		if row.ID != id {
+			crm = crm || row.CRMID == crmID
+			site = site || row.SiteID == siteID
+		}
+	}
+	return crm, site, nil
+}
+
+func TestAssessmentReplacement(t *testing.T) {
+	old := uuid.New()
+	other := uuid.New()
+	for _, tc := range []struct {
+		name, crm string
+		site      int64
+		extra     []link.ClientLink
+		reasons   []string
+		missing   bool
+	}{
+		{name: "new CRM", crm: "new", site: 500},
+		{name: "new SITE", crm: "old", site: 501},
+		{name: "same pair", crm: "old", site: 500},
+		{name: "both new", crm: "new", site: 501},
+		{name: "other CRM", crm: "new", site: 500, extra: []link.ClientLink{{ID: other, CRMID: "new", SiteID: 501}}, reasons: []string{"crm_already_linked"}},
+		{name: "other SITE", crm: "old", site: 501, extra: []link.ClientLink{{ID: other, CRMID: "new", SiteID: 501}}, reasons: []string{"site_already_linked"}},
+		{name: "both occupied", crm: "new", site: 502, extra: []link.ClientLink{{ID: other, CRMID: "new", SiteID: 502}}, reasons: []string{"crm_already_linked", "site_already_linked"}},
+		{name: "missing link", crm: "new", site: 500, missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := setup()
+			f.crm.ID, f.site.ID = tc.crm, tc.site
+			f.links = append([]link.ClientLink{{ID: old, CRMID: "old", SiteID: 500}}, tc.extra...)
+			id := old
+			if tc.missing {
+				id = uuid.New()
+			}
+			tokens := &countingAssessmentToken{AssessmentToken: s.tokens}
+			s.tokens = tokens
+			result, err := s.Assess(t.Context(), tc.crm, tc.site, &id)
+			if tc.missing {
+				if !errors.Is(err, link.ErrNotFound) || !slices.Equal(f.calls, []string{"link"}) || tokens.issueCalls != 0 || result.Token != nil {
+					t.Fatal("missing link must stop before source reads and token issuance")
+				}
+				return
+			}
+			if err != nil || !slices.Equal(f.calls, []string{"link", "crm", "site", "excluding"}) || !slices.Equal(result.BlockedReasons, tc.reasons) {
+				t.Fatalf("unexpected assessment: %v, calls %v, reasons %v", err, f.calls, result.BlockedReasons)
+			}
+			if len(tc.reasons) > 0 {
+				if result.Status != matcher.StatusBlocked || result.Token != nil || tokens.issueCalls != 0 {
+					t.Fatal("occupied pair was not blocked")
+				}
+				return
+			}
+			if result.Status == matcher.StatusBlocked || result.Token == nil || tokens.issueCalls != 1 {
+				t.Fatal("replacement did not issue a token")
+			}
+			claims, err := tokens.Verify(t.Context(), *result.Token, tc.crm, tc.site)
+			if err != nil || claims.TokenVersion != ports.TokenVersion || claims.RuleVersion != matcher.RuleVersion || claims.Fingerprint != tokens.Fingerprint(f.crm, f.site) || !claims.ExpiresAt.Equal(f.now.Add(ports.TokenTTL)) {
+				t.Fatal("replacement token contract changed")
+			}
+		})
+	}
+}
+
+func TestAssessmentReplacementMissingSources(t *testing.T) {
+	f, s := setup()
+	id := uuid.New()
+	f.links = []link.ClientLink{{ID: id, CRMID: "old", SiteID: 500}}
+	f.crmErr = client.ErrCRMNotFound
+	f.siteErr = client.ErrSiteNotFound
+	tokens := &countingAssessmentToken{AssessmentToken: s.tokens}
+	s.tokens = tokens
+	result, err := s.Assess(t.Context(), "new", 500, &id)
+	if err != nil || result.Status != matcher.StatusBlocked || !slices.Equal(result.BlockedReasons, []string{"crm_not_found", "site_not_found"}) || !slices.Equal(f.calls, []string{"link", "crm", "site"}) || result.Token != nil || tokens.issueCalls != 0 {
+		t.Fatal("missing sources must block replacement assessment before occupancy lookup")
 	}
 }

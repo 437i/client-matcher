@@ -46,6 +46,7 @@ services:
       CRM_PATH: /data/crm.csv
       SITE_PATH: /data/site.csv
       GIN_MODE: release
+      CORRECTION_ENABLED: ${CORRECTION_ENABLED:-false}
     volumes:
       - ./testdata:/data:ro # синтетические фикстуры из репозитория; локальные выгрузки — в data/
     ports:

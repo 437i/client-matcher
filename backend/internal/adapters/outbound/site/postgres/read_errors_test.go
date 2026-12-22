@@ -144,7 +144,7 @@ func TestSiteReadErrorSurvivesApplicationWrapping(t *testing.T) {
 		return scanFunc(func(...any) error { return cause })
 	})}
 	service := services.NewClientLinkService(crmReaderStub{}, repo, nil, nil, nil)
-	_, err := service.Assess(context.Background(), "1", 1)
+	_, err := service.Assess(context.Background(), "1", 1, nil)
 	var pgErr *pgconn.PgError
 	if !errors.Is(err, ports.ErrSiteSourceUnavailable) || !errors.As(err, &pgErr) || pgErr != cause {
 		t.Fatalf("Assess lost SITE availability classification or query cause: %v", err)

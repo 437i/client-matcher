@@ -58,7 +58,7 @@ func TestSearchRejectsIndirectAliases(t *testing.T) {
 		{"Вероника", "Никита"}, {"Владислав", "Ярослав"}, {"Ксения", "Оксана"},
 	} {
 		query := TokenizeSearchQuery(pair[0])
-		candidate := TokenizeCRMName(CRMClient{FirstName: pair[1]})
+		candidate := TokenizeCRMName(CRMClient{SourceFullName: "Иванов " + pair[1]})
 		if score := MatchNameTokens(query, candidate); score != 0 {
 			t.Errorf("%s → %s: got %d, want 0", pair[0], pair[1], score)
 		}
@@ -80,7 +80,6 @@ func TestSearchAliasesAreSeparateFromAssessment(t *testing.T) {
 		t.Fatal("assessment dictionary includes a search-only alias")
 	}
 	for _, crm := range []CRMClient{
-		{LastName: "Петров", FirstName: "Михаил"},
 		{SourceFullName: "Петров Михаил"},
 	} {
 		if got := MatchNameTokens(TokenizeSearchQuery("Миша Петров"), TokenizeCRMName(crm)); got != 1820 {
@@ -88,8 +87,6 @@ func TestSearchAliasesAreSeparateFromAssessment(t *testing.T) {
 		}
 	}
 	for _, crm := range []CRMClient{
-		{LastName: "Михаил", FirstName: "Иван"},
-		{LastName: "Петров", FirstName: "Иван", Patronymic: "Михаил"},
 		{SourceFullName: "Михаил Иван"},
 		{SourceFullName: "Петров Иван Михаил", Patronymic: "Михаил"},
 	} {

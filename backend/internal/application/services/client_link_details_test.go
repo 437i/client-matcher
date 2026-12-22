@@ -126,7 +126,7 @@ func TestListDetailsDeadlineAndEmptyContext(t *testing.T) {
 func TestCreateDetailsReadsSourcesAndWritesOnce(t *testing.T) {
 	fixture, service := setup()
 	fixture.crm.SourceFullName = "Тестов Иван"
-	assessment, err := service.Assess(t.Context(), fixture.crm.ID, fixture.site.ID)
+	assessment, err := service.Assess(t.Context(), fixture.crm.ID, fixture.site.ID, nil)
 	if err != nil || assessment.Token == nil {
 		t.Fatalf("assessment=%+v err=%v", assessment, err)
 	}

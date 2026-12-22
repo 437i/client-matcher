@@ -264,6 +264,24 @@ export interface paths {
                         "application/json": components["schemas"]["handlers.ErrorResponse"];
                     };
                 };
+                /** @description correction_forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description link_not_found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
                 /** @description Request Entity Too Large */
                 413: {
                     headers: {
@@ -512,6 +530,258 @@ export interface paths {
                     };
                 };
                 /** @description Превышено время ожидания */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/links/{id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Заменить связь */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description UUID связи */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Проверенная пара */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handlers.ReplaceLinkRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        /** @description no-store */
+                        "Cache-Control"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.LinkResponse"];
+                    };
+                };
+                /** @description invalid_id, invalid_body, invalid_confirmation, invalid_comment, assessment_token_required, invalid_assessment_token */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description correction_forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description link_not_found, crm_client_not_found, site_client_not_found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description assessment_stale, assessment_expired, crm_already_linked, site_already_linked */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description confirmation_required */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Запрос отменён клиентом */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Bad Gateway */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/links/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Отменить связь */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description UUID связи */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Комментарий */
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["handlers.RevokeLinkRequest"];
+                };
+            };
+            responses: {
+                /** @description Связь отменена */
+                204: {
+                    headers: {
+                        /** @description no-store */
+                        "Cache-Control"?: string;
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description invalid_id, invalid_body, invalid_comment */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description correction_forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description link_not_found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Запрос отменён клиентом */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description Gateway Timeout */
                 504: {
                     headers: {
                         [name: string]: unknown;
@@ -902,6 +1172,8 @@ export interface components {
         };
         "handlers.AssessmentRequest": {
             crm_id: string;
+            /** @description ReplaceLinkID — UUID действующей связи, занятость которой исключается при оценке пары. */
+            replace_link_id?: string | null;
             /** @description SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. */
             site_id: string;
         };
@@ -910,6 +1182,7 @@ export interface components {
             checks?: components["schemas"]["handlers.AssessmentCheckResponse"][];
             confirmation_required?: boolean;
             crm_client?: components["schemas"]["handlers.CRMClientResponse"] | null;
+            /** @description Always an empty array. The legacy conflict schema is retained for compatibility. */
             crm_name_conflicts?: components["schemas"]["handlers.AssessmentConflictResponse"][];
             expires_at?: string | null;
             site_client?: components["schemas"]["handlers.SiteClientResponse"] | null;
@@ -975,6 +1248,22 @@ export interface components {
             search_reason?: "page_budget_exceeded" | "read_failed";
             /** @enum {string} */
             search_status: "completed" | "partial";
+        };
+        "handlers.ReplaceLinkRequest": {
+            /** @description Актуальный токен оценки для ready и requires_confirmation. */
+            assessment_token: string;
+            comment?: string | null;
+            /** @description Для requires_confirmation передайте true. */
+            confirmed?: boolean;
+            crm_id: string;
+            /** @description Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. Null равнозначен пустому комментарию. */
+            reason?: string | null;
+            /** @description SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. */
+            site_id: string;
+        };
+        "handlers.RevokeLinkRequest": {
+            /** @description Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. */
+            comment?: string | null;
         };
         "handlers.SiteCandidateSearchResponse": {
             candidates?: components["schemas"]["handlers.CRMClientResponse"][];

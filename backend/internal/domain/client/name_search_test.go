@@ -30,16 +30,7 @@ func TestTokenizeSourceQueryKeepsTokenAlignment(t *testing.T) {
 }
 
 func tokenizedCandidate(value string) []SearchToken {
-	// В тестах кандидат представлен в формате CRM: фамилия, имя, отчество.
-	parts := strings.Fields(value)
-	if len(parts) < 2 {
-		return TokenizeName(value)
-	}
-	return TokenizeCRMName(CRMClient{
-		LastName:   parts[0],
-		FirstName:  parts[1],
-		Patronymic: strings.Join(parts[2:], " "),
-	})
+	return TokenizeCRMName(CRMClient{SourceFullName: value})
 }
 
 func TestTokenizeNameNormalizesWordsAndHyphens(t *testing.T) {
@@ -129,22 +120,22 @@ func TestNameSearchFormsDoNotTransliteratePureLatin(t *testing.T) {
 }
 
 func TestAliasesApplyOnlyToGivenName(t *testing.T) {
-	if score := MatchNameTokens(TokenizeSearchQuery("саша"), TokenizeCRMName(CRMClient{LastName: "Иванов", FirstName: "Александр"})); score == 0 {
+	if score := MatchNameTokens(TokenizeSearchQuery("саша"), TokenizeCRMName(CRMClient{SourceFullName: "Иванов Александр"})); score == 0 {
 		t.Fatal("given-name alias should match")
 	}
-	if score := MatchNameTokens(TokenizeSearchQuery("александр"), TokenizeCRMName(CRMClient{LastName: "Саша", FirstName: "Иван"})); score != 0 {
+	if score := MatchNameTokens(TokenizeSearchQuery("александр"), TokenizeCRMName(CRMClient{SourceFullName: "Саша Иван"})); score != 0 {
 		t.Fatalf("alias must not be applied to surname, got score %d", score)
 	}
-	if score := MatchNameTokens(TokenizeSearchQuery("саша"), TokenizeCRMName(CRMClient{LastName: "Саша", FirstName: "Иван"})); score == 0 {
+	if score := MatchNameTokens(TokenizeSearchQuery("саша"), TokenizeCRMName(CRMClient{SourceFullName: "Саша Иван"})); score == 0 {
 		t.Fatal("an exact surname match must remain searchable")
 	}
 }
 
 func TestMixedScriptFoldingDoesNotGuessAmbiguousLetters(t *testing.T) {
-	if score := MatchNameTokens(TokenizeSearchQuery("соколов"), TokenizeCRMName(CRMClient{LastName: "Coколов", FirstName: "Даниил"})); score == 0 {
+	if score := MatchNameTokens(TokenizeSearchQuery("соколов"), TokenizeCRMName(CRMClient{SourceFullName: "Coколов Даниил"})); score == 0 {
 		t.Fatal("C/o homoglyphs in mixed-script token should match")
 	}
-	if score := MatchNameTokens(TokenizeSearchQuery("высо"), TokenizeCRMName(CRMClient{LastName: "bысо", FirstName: "Иван"})); score != 0 {
+	if score := MatchNameTokens(TokenizeSearchQuery("высо"), TokenizeCRMName(CRMClient{SourceFullName: "bысо Иван"})); score != 0 {
 		t.Fatalf("ambiguous b-to-в folding should not match, got score %d", score)
 	}
 }
@@ -176,7 +167,7 @@ func TestKnownGivenNameAliases(t *testing.T) {
 	for _, pair := range pairs {
 		t.Run(pair[0]+"_"+pair[1], func(t *testing.T) {
 			query := TokenizeSearchQuery(pair[0])
-			candidate := TokenizeCRMName(CRMClient{LastName: "Иванов", FirstName: pair[1]})
+			candidate := TokenizeCRMName(CRMClient{SourceFullName: "Иванов " + pair[1]})
 			if score := MatchNameTokens(query, candidate); score < 820 {
 				t.Fatalf("query %q vs given name %q: score %d, want at least 820", pair[0], pair[1], score)
 			}
@@ -199,7 +190,7 @@ func TestOfficialAlexanderNamesAreNotDirectAliases(t *testing.T) {
 					t.Fatal("query contains the other official name")
 				}
 			}
-			candidate := TokenizeCRMName(CRMClient{FirstName: pair[1]})
+			candidate := TokenizeCRMName(CRMClient{SourceFullName: "Иванов " + pair[1]})
 			if score := MatchNameTokens(query, candidate); score >= 820 || StrongMatchNameTokens(query, candidate) {
 				t.Fatalf("different official names have a strong match: score %d", score)
 			}
@@ -249,11 +240,11 @@ func TestAuthoritativeCRMSearchTokens(t *testing.T) {
 		{"Иванов Александр", "Петров", "Александр", "", "Петров", 2, false},
 		{"Иванов", "", "Иван", "", "Ваня", 1, false},
 		{"Иванов Александр Александр", "", "Александр", "", "Саша Иванов", 3, false},
-		{"Иванов Александр", "Александр", "Александр", "", "Саша Иванов", 2, false},
-		{"Иванов Александр", "Иванов", "Саша", "", "Саша Иванов", 2, false},
-		{"Иванов Александр", "Иванов", "Алекснадр", "", "Саша Иванов", 2, false},
-		{"Иванов-Сидоров Александр", "Иванов Сидоров", "Александр", "", "Саша Сидоров Иванов", 3, true},
-		{"  ", "Иванов", "", "", "Иванов", 1, true},
+		{"Иванов Александр", "Александр", "Александр", "", "Саша Иванов", 2, true},
+		{"Иванов Александр", "Иванов", "Саша", "", "Саша Иванов", 2, true},
+		{"Иванов Александр", "Иванов", "Алекснадр", "", "Саша Иванов", 2, true},
+		{"Иванов-Сидоров Александр", "Иванов Сидоров", "Александр", "", "Саша Сидоров Иванов", 3, false},
+		{"  ", "Иванов", "", "", "Иванов", 0, false},
 	} {
 		crm := CRMClient{SourceFullName: tc.title, LastName: tc.last, FirstName: tc.first, Patronymic: tc.patronymic}
 		wantName := tc.title
@@ -277,15 +268,17 @@ func TestTokenizeCRMNameInfersGivenNameFromTitle(t *testing.T) {
 	}{
 		{"three words", "Волков Александр Николаевич", "", "", "", 1},
 		{"whitespace", "Волков  	 Александр", "", "	 ", "", 1},
-		{"confirmed surname takes priority", "Николаевич Волков Александр", "Волков", "", "Николаевич", 2},
-		{"confirmed surname at end", "Николаевич Александр Волков", "Волков", "", "", -1},
-		{"nonempty UF first", "Волков Александр Николаевич", "", "Алексей", "", -1},
+		{"confirmed surname takes priority", "Николаевич Волков Александр", "Волков", "", "Николаевич", 1},
+		{"confirmed surname at end", "Николаевич Александр Волков", "Волков", "", "", 1},
+		{"nonempty UF first", "Волков Александр Николаевич", "", "Алексей", "", 1},
 		{"hyphen", "Волков-Александр Николаевич", "Волков", "", "", -1},
 		{"dot", "Волков.Александр Николаевич", "", "", "", -1},
 		{"punctuation after confirmed surname", "Николаевич Волков.Александр", "Волков", "", "", -1},
-		{"surname conflict", "Волков Пётр", " ПЕТР ", "", "", -1},
-		{"patronymic conflict", "Волков Пётр", "Волков", "", " ПЕТР ", -1},
+		{"surname conflict", "Волков Пётр", " ПЕТР ", "", "", 1},
+		{"patronymic conflict", "Волков Пётр", "Волков", "", " ПЕТР ", 1},
 		{"one word", "Александр", "", "", "", -1},
+		{"multiple people", "Волков Александр и Волкова Мария", "", "", "", -1},
+		{"conjunction", "Александр и Мария", "", "", "", -1},
 		{"four words without confirmed surname", "Волков Александр Николаевич Младший", "", "", "", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -312,14 +305,14 @@ func TestCRMSearchRepresentations(t *testing.T) {
 		scores      []int
 		strong      bool
 	}{
-		{"UF exact", "Петров Пётр", conflict, []int{0, 2000}, true},
-		{"UF surname", "Петров", conflict, []int{0, 1000}, true},
-		{"title exact", "Иванов Иван", conflict, []int{2000, 0}, true},
-		{"UF alias", "Саша Петров", alias, []int{0, 1820}, true},
-		{"mixed sources", "Петров Иван", conflict, []int{0, 0}, false},
+		{"UF exact", "Петров Пётр", conflict, []int{0}, false},
+		{"UF surname", "Петров", conflict, []int{0}, false},
+		{"title exact", "Иванов Иван", conflict, []int{2000}, true},
+		{"UF alias", "Саша Петров", alias, []int{0}, false},
+		{"mixed sources", "Петров Иван", conflict, []int{0}, false},
 		{"title alone", "Ваня Иванов", CRMClient{SourceFullName: "Иванов Иван", FirstName: " "}, []int{1820}, true},
-		{"structured alone", "Петров Пётр", CRMClient{LastName: "Петров", FirstName: "Пётр"}, []int{2000}, true},
-		{"unstructured alone", "Петров", CRMClient{UnstructuredName: "Петров"}, []int{1000}, true},
+		{"structured alone", "Петров Пётр", CRMClient{LastName: "Петров", FirstName: "Пётр"}, nil, false},
+		{"unstructured alone", "Петров", CRMClient{UnstructuredName: "Петров"}, nil, false},
 		{"empty", "Петров", CRMClient{}, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

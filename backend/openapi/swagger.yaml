@@ -38,6 +38,11 @@ components:
             properties:
                 crm_id:
                     type: string
+                replace_link_id:
+                    description: ReplaceLinkID — UUID действующей связи, занятость которой исключается при оценке пары.
+                    type:
+                        - string
+                        - "null"
                 site_id:
                     description: SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
                     type: string
@@ -64,6 +69,7 @@ components:
                         - $ref: '#/components/schemas/handlers.CRMClientResponse'
                         - type: "null"
                 crm_name_conflicts:
+                    description: Always an empty array. The legacy conflict schema is retained for compatibility.
                     items:
                         $ref: '#/components/schemas/handlers.AssessmentConflictResponse'
                     type: array
@@ -205,6 +211,41 @@ components:
             required:
                 - candidates
                 - search_status
+            type: object
+        handlers.ReplaceLinkRequest:
+            properties:
+                assessment_token:
+                    description: Актуальный токен оценки для ready и requires_confirmation.
+                    type: string
+                comment:
+                    type:
+                        - string
+                        - "null"
+                confirmed:
+                    description: Для requires_confirmation передайте true.
+                    type: boolean
+                crm_id:
+                    type: string
+                reason:
+                    description: Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. Null равнозначен пустому комментарию.
+                    type:
+                        - string
+                        - "null"
+                site_id:
+                    description: SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
+                    type: string
+            required:
+                - assessment_token
+                - crm_id
+                - site_id
+            type: object
+        handlers.RevokeLinkRequest:
+            properties:
+                comment:
+                    description: Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов.
+                    type:
+                        - string
+                        - "null"
             type: object
         handlers.SiteCandidateSearchResponse:
             properties:
@@ -411,6 +452,18 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
                     description: invalid_body для отсутствующих полей или JSON-числа, invalid_id для некорректной строки ID
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: correction_forbidden
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: link_not_found
                 "413":
                     content:
                         application/json:
@@ -574,6 +627,175 @@ paths:
                                 $ref: '#/components/schemas/handlers.ErrorResponse'
                     description: Превышено время ожидания
             summary: Создать связь CRM и сайта
+            tags:
+                - links
+    /api/v1/links/{id}/replace:
+        post:
+            parameters:
+                - description: UUID связи
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/handlers.ReplaceLinkRequest'
+                            description: Проверенная пара
+                            summary: request
+                description: Проверенная пара
+                required: true
+            responses:
+                "201":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.LinkResponse'
+                    description: Created
+                    headers:
+                        Cache-Control:
+                            description: no-store
+                            schema:
+                                type: string
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: invalid_id, invalid_body, invalid_confirmation, invalid_comment, assessment_token_required, invalid_assessment_token
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: correction_forbidden
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: link_not_found, crm_client_not_found, site_client_not_found
+                "409":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: assessment_stale, assessment_expired, crm_already_linked, site_already_linked
+                "413":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Request Entity Too Large
+                "422":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: confirmation_required
+                "499":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Запрос отменён клиентом
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Internal Server Error
+                "502":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Bad Gateway
+                "503":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Service Unavailable
+                "504":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Gateway Timeout
+            summary: Заменить связь
+            tags:
+                - links
+    /api/v1/links/{id}/revoke:
+        post:
+            parameters:
+                - description: UUID связи
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/handlers.RevokeLinkRequest'
+                            description: Комментарий
+                            summary: request
+                description: Комментарий
+            responses:
+                "204":
+                    description: Связь отменена
+                    headers:
+                        Cache-Control:
+                            description: no-store
+                            schema:
+                                type: string
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: invalid_id, invalid_body, invalid_comment
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: correction_forbidden
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: link_not_found
+                "413":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Request Entity Too Large
+                "499":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Запрос отменён клиентом
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Internal Server Error
+                "504":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/handlers.ErrorResponse'
+                    description: Gateway Timeout
+            summary: Отменить связь
             tags:
                 - links
     /api/v1/links/export.csv:

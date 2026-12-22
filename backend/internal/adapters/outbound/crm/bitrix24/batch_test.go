@@ -50,7 +50,7 @@ func TestGetByIDsWire(t *testing.T) {
 					return nil, err
 				}
 				if req.Method != http.MethodPost || !isItemListRequest(req.URL) || params.Entity != 135 ||
-					!slices.Equal(params.Select, []string{"id", titleField, lastField, firstField, patronymicField, birthdayField}) ||
+					!slices.Equal(params.Select, []string{"id", titleField, birthdayField}) ||
 					len(params.Order) != 1 || params.Order["id"] != "ASC" || len(params.Filter) != 1 {
 					t.Errorf("unexpected request: %s %s %+v", req.Method, req.URL.Path, params)
 				}

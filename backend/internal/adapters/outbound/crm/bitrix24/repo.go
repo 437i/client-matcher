@@ -22,14 +22,11 @@ import (
 )
 
 const (
-	entityTypeID    = 135
-	itemGet         = "crm.item.get"
-	itemList        = "crm.item.list"
-	titleField      = "title"
-	lastField       = "ufCrm7_1657182997586"
-	firstField      = "ufCrm7_1656048402"
-	patronymicField = "ufCrm7_1656048409"
-	birthdayField   = "ufCrm7_1656048422"
+	entityTypeID  = 135
+	itemGet       = "crm.item.get"
+	itemList      = "crm.item.list"
+	titleField    = "title"
+	birthdayField = "ufCrm7_1656048422"
 )
 
 type policy struct {
@@ -255,12 +252,9 @@ func NewWithClient(sdk *b24.Client) *Repo {
 }
 
 type item struct {
-	ID         b24.ID `json:"id"`
-	Title      string `json:"title"`
-	LastName   string `json:"ufCrm7_1657182997586"`
-	FirstName  string `json:"ufCrm7_1656048402"`
-	Patronymic string `json:"ufCrm7_1656048409"`
-	Birthday   string `json:"ufCrm7_1656048422"`
+	ID       b24.ID `json:"id"`
+	Title    string `json:"title"`
+	Birthday string `json:"ufCrm7_1656048422"`
 }
 
 func decodeItem(raw json.RawMessage) (client.CRMClient, error) {
@@ -268,7 +262,7 @@ func decodeItem(raw json.RawMessage) (client.CRMClient, error) {
 	if err := json.Unmarshal(raw, &dto); err != nil || dto.ID <= 0 {
 		return client.CRMClient{}, client.ErrInvalidSourceData
 	}
-	record := client.CRMClient{ID: dto.ID.String(), SourceFullName: dto.Title, LastName: dto.LastName, FirstName: dto.FirstName, Patronymic: dto.Patronymic}
+	record := client.CRMClient{ID: dto.ID.String(), SourceFullName: dto.Title}
 	if dto.Birthday != "" {
 		rawDate := dto.Birthday
 		if len(rawDate) != len(time.DateOnly) {

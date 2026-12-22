@@ -51,7 +51,7 @@ func (r *Repo) readIDChunk(ctx context.Context, ids []int64, records map[string]
 	}
 	params := map[string]any{
 		"entityTypeId": entityTypeID,
-		"select":       []string{"id", titleField, lastField, firstField, patronymicField, birthdayField},
+		"select":       []string{"id", titleField, birthdayField},
 		"order":        map[string]string{"id": "ASC"},
 		"filter":       map[string]any{"@id": ids},
 	}

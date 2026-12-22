@@ -2,12 +2,11 @@ package matcher
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 )
 
-const RuleVersion = 5
+const RuleVersion = 6
 
 type Status string
 
@@ -65,7 +64,6 @@ type FullNameMismatch struct {
 }
 
 func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
-	crmNameConflicts := assessTitleUF(crm)
 	birthday := FieldCheck{FieldBirthday, compareBirthday(crm.Birthday, site.Birthday), dateValue(crm.Birthday), dateValue(site.Birthday)}
 	if site.UnstructuredName != "" {
 		return Assessment{
@@ -75,32 +73,11 @@ func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 				birthday,
 			},
 			ConfirmationRequired: true,
-			CRMNameConflicts:     crmNameConflicts,
 		}
 	}
-	if crm.UnstructuredName != "" {
-		crm.LastName, crm.FirstName = "", ""
-	}
-	checks := []FieldCheck{
-		{FieldLastName, compareName(crm.LastName, site.LastName, false), value(crm.LastName), value(site.LastName)},
-		{FieldFirstName, compareName(crm.FirstName, site.ShortName, true), value(crm.FirstName), value(site.ShortName)},
-		birthday,
-	}
-	var fullNameMismatch *FullNameMismatch
-	if strings.TrimSpace(crm.SourceFullName) != "" {
-		checks[0], checks[1], fullNameMismatch = assessTitle(crm, site, crmNameConflicts)
-	}
-	if swapped, remainder := swappedSiteRoles(crm, site, crmNameConflicts); swapped {
-		checks = []FieldCheck{{Field: FieldFullName, Code: CodeProbableMatch}, checks[2]}
-		fullNameMismatch = remainder
-	}
-	if fullNameMismatch != nil {
-		checks = append(checks[:len(checks)-1], FieldCheck{Field: FieldFullName, Code: CodeMismatch}, birthday)
-	}
+	checks, fullNameMismatch := assessTitle(crm.SourceFullName, site)
+	checks = append(checks, birthday)
 	status := StatusReady
-	if fullNameMismatch != nil || len(crmNameConflicts) > 0 {
-		status = StatusRequiresConfirmation
-	}
 	for _, check := range checks {
 		if check.Code != CodeExact && check.Code != CodeNormalizedMatch {
 			status = StatusRequiresConfirmation
@@ -109,7 +86,7 @@ func Assess(crm client.CRMClient, site client.SiteClient) Assessment {
 	}
 	return Assessment{
 		Status: status, Checks: checks, ConfirmationRequired: status == StatusRequiresConfirmation,
-		FullNameMismatch: fullNameMismatch, CRMNameConflicts: crmNameConflicts,
+		FullNameMismatch: fullNameMismatch,
 	}
 }
 
@@ -164,9 +141,6 @@ func (a Assessment) ConfirmationCodes() []string {
 	codes := []string{}
 	if a.FullNameMismatch != nil {
 		codes = append(codes, "name:mismatch")
-	}
-	for _, conflict := range a.CRMNameConflicts {
-		codes = append(codes, "name:"+string(conflict.Code))
 	}
 	for _, check := range a.Checks {
 		if check.Code == CodeExact || check.Code == CodeNormalizedMatch {

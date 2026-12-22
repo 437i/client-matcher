@@ -101,50 +101,26 @@ func TokenizeSourceQuery(value string) []SearchToken {
 	return tokens
 }
 
-// TokenizeCRMName строит поисковое представление структурированного ФИО.
-// Словарь кратких имён применяется только к слову с ролью имени.
-// Исходные поля CRM при этом не изменяются.
+// TokenizeCRMName uses the original CRM title, with aliases for its given name only.
 func TokenizeCRMName(value CRMClient) []SearchToken {
-	if strings.TrimSpace(value.SourceFullName) != "" {
-		tokens := TokenizeName(value.SourceFullName)
-		words := TitleWords(value.SourceFullName)
-		last, first, patronymic := ConfirmedTitleRoles(words, value)
-		if !first.Present() && strings.TrimSpace(value.FirstName) == "" {
-			first = inferredTitleFirstName(words, value, last, patronymic)
+	raw := value.SourceFullName
+	tokens := TokenizeName(raw)
+	if len(tokens) >= 2 && HasCRMTitleRoles(raw, TitleWords(raw)) {
+		given := &tokens[1]
+		given.IsGivenName = true
+		for _, alias := range searchAliases[given.Forms[0].Value] {
+			given.Forms = append(given.Forms, SearchForm{Value: alias, Kind: SearchFormAlias})
 		}
-		for i := first.Start; i < min(first.End, len(tokens)); i++ {
-			tokens[i].IsGivenName = true
-			for _, alias := range searchAliases[tokens[i].Forms[0].Value] {
-				tokens[i].Forms = append(tokens[i].Forms, SearchForm{Value: alias, Kind: SearchFormAlias})
-			}
-		}
-		return tokens
 	}
-	if value.UnstructuredName != "" {
-		return TokenizeName(value.UnstructuredName)
-	}
-	tokens := make([]SearchToken, 0, 5)
-	tokens = append(tokens, tokenizeName(value.LastName, false, false)...)
-	tokens = append(tokens, tokenizeName(value.FirstName, true, true)...)
-	tokens = append(tokens, tokenizeName(value.Patronymic, false, false)...)
 	return tokens
 }
 
-// CRMNameSearchRepresentations строит независимые представления для поиска карточки.
+// CRMNameSearchRepresentations возвращает единственное представление из title.
 func CRMNameSearchRepresentations(card CRMClient) [][]SearchToken {
-	var representations [][]SearchToken
 	if tokens := TokenizeCRMName(card); len(tokens) > 0 {
-		representations = append(representations, tokens)
+		return [][]SearchToken{tokens}
 	}
-	if strings.TrimSpace(card.SourceFullName) != "" {
-		uf := tokenizeName(card.LastName, false, false)
-		uf = append(uf, tokenizeName(card.FirstName, true, true)...)
-		uf = append(uf, tokenizeName(card.Patronymic, false, false)...)
-		if len(uf) > 0 {
-			representations = append(representations, uf)
-		}
-	}
-	return representations
+	return nil
 }
 
 // MatchCRMNameTokens возвращает лучшую оценку по одному представлению.
@@ -164,29 +140,6 @@ func StrongMatchCRMName(query []SearchToken, representations [][]SearchToken) bo
 		}
 	}
 	return false
-}
-
-func inferredTitleFirstName(words []NameWord, value CRMClient, last, patronymic NameSpan) NameSpan {
-	index := 1
-	if last.Present() {
-		index = last.End
-	} else if len(words) > 3 {
-		return NameSpan{}
-	}
-	if index >= len(words) || patronymic.Contains(index) {
-		return NameSpan{}
-	}
-
-	raw := value.SourceFullName
-	if strings.TrimSpace(raw[words[0].End:words[1].Start]) != "" ||
-		strings.TrimSpace(raw[words[index-1].End:words[index].Start]) != "" {
-		return NameSpan{}
-	}
-	word := words[index].Primary
-	if word == NormalizeName(value.LastName) || word == NormalizeName(value.Patronymic) {
-		return NameSpan{}
-	}
-	return NameSpan{Start: index, End: index + 1}
 }
 
 func tokenizeName(value string, addAliases, isGivenName bool) []SearchToken {

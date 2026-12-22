@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/437i/client-matcher/backend/internal/adapters/inbound/http/handlers"
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound"
@@ -219,12 +221,13 @@ func assessmentParityScenarios() []parityScenario {
 		err    error
 		body   string
 	}{
-		{200, nil, pairJSON}, {400, nil, "{}"}, {413, nil, strings.Repeat(" ", 16*1024+1)},
+		{200, nil, pairJSON}, {404, nil, `{"crm_id":"1","site_id":"1","replace_link_id":"11111111-1111-1111-1111-111111111111"}`}, {400, nil, "{}"}, {413, nil, strings.Repeat(" ", 16*1024+1)},
 		{499, context.Canceled, pairJSON}, {500, errors.New("source unavailable"), pairJSON},
 		{502, client.ErrInvalidSourceData, pairJSON}, {504, context.DeadlineExceeded, pairJSON},
 	} {
 		out = append(out, parityScenario{name: "оценка " + http.StatusText(tc.status), specKey: key, method: http.MethodPost, path: assessmentPath, body: tc.body, want: tc.status, setup: func(c *stubCRM, _ *stubSite, _ *stubLink) { c.getErr = tc.err }})
 	}
+	out = append(out, parityScenario{name: "оценка: исправление запрещено", specKey: key, method: http.MethodPost, path: assessmentPath, body: `{"crm_id":"1","site_id":"1","replace_link_id":"invalid"}`, want: 403, wantCode: "correction_forbidden", correctionDisabled: true})
 	return append(out, parityScenario{name: "связь: слишком большой запрос", specKey: "POST " + linksPath, method: http.MethodPost, path: linksPath, body: strings.Repeat(" ", 16*1024+1), want: 413})
 }
 
@@ -271,7 +274,7 @@ func TestCreateLinkRejectsMissingTokenBeforeService(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	srv := gin.New()
 	srv.Use(gin.RecoveryWithWriter(nil))
-	srv.POST(linksPath, handlers.NewLinkHandler(nil).CreateLink)
+	srv.POST(linksPath, handlers.NewLinkHandler(nil, true).CreateLink)
 	for _, tc := range []struct{ name, fields, code string }{
 		{"omitted", "", "assessment_token_required"},
 		{"null", `,"assessment_token":null`, "assessment_token_required"},
@@ -313,7 +316,7 @@ func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			claims.RuleVersion = 4
+			claims.RuleVersion = 5
 			*token, err = codec.Issue(t.Context(), claims)
 			if err != nil {
 				t.Fatal(err)
@@ -361,7 +364,7 @@ func TestCreateLinkWithAssessmentTokenHTTP(t *testing.T) {
 				t.Fatalf("writes: %d", len(links.decisions))
 			}
 			decision := links.decisions[0]
-			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 5 {
+			if decision.CRMID != "1" || decision.SiteID != 1 || decision.RuleVersion != 6 {
 				t.Fatalf("decision: %+v", decision)
 			}
 			audit := decision.Confirmation
@@ -392,7 +395,63 @@ func TestCreateLinkWithUnstructuredSiteName(t *testing.T) {
 		t.Fatalf("confirmed save = %d %s, decisions = %v", confirmed.Code, confirmed.Body, links.decisions)
 	}
 	decision := links.decisions[0]
-	if decision.RuleVersion != 5 || decision.Confirmation == nil || !slices.Equal(decision.Confirmation.Codes, []string{"name:unstructured_site_name"}) {
+	if decision.RuleVersion != 6 || decision.Confirmation == nil || !slices.Equal(decision.Confirmation.Codes, []string{"name:unstructured_site_name"}) {
 		t.Fatalf("decision = %+v, confirmation = %+v", decision, decision.Confirmation)
+	}
+}
+
+func TestAssessmentReplacementHTTP(t *testing.T) {
+	id := uuid.New()
+	for _, tc := range []struct {
+		name, field, code string
+		status            int
+		token             bool
+	}{
+		{"invalid UUID", ",\"replace_link_id\":\"not-a-uuid\"", "invalid_id", 400, false},
+		{"empty UUID", ",\"replace_link_id\":\"\"", "invalid_id", 400, false},
+		{"unknown UUID", ",\"replace_link_id\":\"" + uuid.NewString() + "\"", "link_not_found", 404, false},
+		{"known UUID", ",\"replace_link_id\":\" " + id.String() + " \"", "", 200, true},
+		{"omitted", "", "", 200, false},
+		{"null", ",\"replace_link_id\":null", "", 200, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			links := &stubLink{siteBusy: true, links: []link.ClientLink{{ID: id, CRMID: "old", SiteID: 1}}}
+			srv := newParityServer(t, &stubCRM{found: validCRM}, &stubSite{found: validSite}, links, nil)
+			rec := do(t, srv, http.MethodPost, assessmentPath, strings.TrimSuffix(pairJSON, "}")+tc.field+"}")
+			if rec.Code != tc.status {
+				t.Fatalf("HTTP %d, want %d", rec.Code, tc.status)
+			}
+			if tc.code != "" {
+				if errCode(t, rec) != tc.code {
+					t.Fatal("wrong error code")
+				}
+				return
+			}
+			var result handlers.AssessmentResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || (result.Token != nil) != tc.token {
+				t.Fatal("unexpected token")
+			}
+			if !tc.token && (result.Status != "blocked" || !slices.Equal(result.BlockedReasons, []string{"site_already_linked"})) {
+				t.Fatal("legacy occupancy changed")
+			}
+			assertJSONMatchesSchema(t, responseSchema(t, loadOpenAPIDoc(t), assessmentPath, http.MethodPost, 200, "application/json"), rec.Body.Bytes())
+		})
+	}
+}
+
+func TestAssessmentInvalidReplacementBeforeService(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	srv := gin.New()
+	srv.POST(assessmentPath, handlers.NewAssessmentHandler(nil, true).Assess)
+	for _, body := range []string{
+		`{"crm_id":"1","site_id":"1","replace_link_id":"not-a-uuid"}`,
+		`{"crm_id":"1","site_id":"1","replace_link_id":"  "}`,
+		`{"crm_id":" ","site_id":"bad","replace_link_id":"not-a-uuid"}`,
+		`{"crm_id":"","site_id":"","replace_link_id":"not-a-uuid"}`,
+	} {
+		rec := do(t, srv, http.MethodPost, assessmentPath, body)
+		if rec.Code != 400 || errCode(t, rec) != "invalid_id" {
+			t.Fatal("invalid IDs must be rejected before calling the service")
+		}
 	}
 }

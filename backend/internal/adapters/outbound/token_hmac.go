@@ -53,16 +53,9 @@ func sourceBytes(crm client.CRMClient, site client.SiteClient) []byte {
 		field(name, d.String())
 	}
 	field("crm.id", crm.ID)
-	field("crm.last_name", crm.LastName)
-	field("crm.first_name", crm.FirstName)
-	field("crm.patronymic", crm.Patronymic)
-	field("crm.unstructured_name", crm.UnstructuredName)
 	field("crm.source_full_name", crm.SourceFullName)
 	date("crm.birthday", crm.Birthday)
 	field("site.id", strconv.FormatInt(site.ID, 10))
-	field("site.last_name", site.LastName)
-	field("site.first_name", site.ShortName)
-	field("site.unstructured_name", site.UnstructuredName)
 	field("site.full_name", site.FullName)
 	date("site.birthday", site.Birthday)
 	return data

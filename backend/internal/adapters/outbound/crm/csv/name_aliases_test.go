@@ -16,6 +16,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
+	"github.com/google/uuid"
 )
 
 type aliasSite struct{ record client.SiteClient }
@@ -82,7 +83,7 @@ func TestExpandedAliasesSiteFirstAndSave(t *testing.T) {
 						links := &aliasLinks{}
 						clock := aliasClock{}
 						svc := services.NewClientLinkService(repo, site, links, outbound.NewHMACToken([32]byte{1}, clock), clock)
-						assessed, err := svc.Assess(t.Context(), c.ID, 1)
+						assessed, err := svc.Assess(t.Context(), c.ID, 1, nil)
 						if err != nil || !reflect.DeepEqual(assessed.Assessment, before) || assessed.Status != matcher.StatusRequiresConfirmation || assessed.Token == nil {
 							t.Fatalf("Assess = %+v, %v", assessed, err)
 						}
@@ -110,4 +111,18 @@ func TestExpandedAliasesSiteFirstAndSave(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (*aliasLinks) RevokeLink(context.Context, uuid.UUID, string, string) error {
+	panic("unexpected revoke")
+}
+func (*aliasLinks) ReplaceLink(context.Context, uuid.UUID, ports.LinkWrite, string) (link.ClientLink, error) {
+	panic("unexpected replace")
+}
+
+func (*aliasLinks) LinkByID(context.Context, uuid.UUID) (link.ClientLink, error) {
+	panic("unexpected link lookup")
+}
+func (*aliasLinks) LookupExcluding(context.Context, uuid.UUID, string, int64) (bool, bool, error) {
+	panic("unexpected excluding lookup")
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 	"github.com/437i/client-matcher/backend/openapi"
+	"github.com/google/uuid"
 )
 
 func assertJSONMatchesSchema(t *testing.T, schema *openapi3.Schema, body []byte) {
@@ -132,7 +133,7 @@ func (s *stubLink) List(context.Context) ([]link.ClientLink, error) {
 }
 
 var (
-	validCRM = client.CRMClient{FirstName: "Иван",
+	validCRM = client.CRMClient{SourceFullName: "Иванов Иван", FirstName: "Иван",
 		ID:       "1",
 		LastName: "Иванов",
 		Birthday: &client.Date{Year: 1990, Month: 1, Day: 1},
@@ -147,17 +148,18 @@ var (
 // parityScenario — один проверяемый вызов: источники настроены так, чтобы
 // обработчик вернул ожидаемый статус.
 type parityScenario struct {
-	name            string
-	specKey         string
-	method          string
-	path            string
-	body            string
-	setup           func(crm *stubCRM, site *stubSite, links *stubLink)
-	withToken       bool
-	afterAssessment func(crm *stubCRM, site *stubSite, links *stubLink)
-	health          error
-	want            int
-	wantCode        string
+	name               string
+	specKey            string
+	method             string
+	path               string
+	body               string
+	setup              func(crm *stubCRM, site *stubSite, links *stubLink)
+	withToken          bool
+	afterAssessment    func(crm *stubCRM, site *stubSite, links *stubLink)
+	health             error
+	correctionDisabled bool
+	want               int
+	wantCode           string
 }
 
 func parityScenarios() []parityScenario {
@@ -535,6 +537,9 @@ func TestSpecDocumentsHandlerStatuses(t *testing.T) {
 			}
 
 			srv := newParityServer(t, crm, site, links, sc.health)
+			if sc.correctionDisabled {
+				srv = correctionServer(t, crm, site, links, false)
+			}
 			body := sc.body
 			if sc.withToken {
 				body = withAssessmentToken(t, body, requireAssessmentToken(t, srv, body))
@@ -598,6 +603,12 @@ func TestSpecContentTypesMatchHandlers(t *testing.T) {
 					want = "text/csv"
 				}
 				got := contentTypes(resp.Value)
+				if status == "204" {
+					if len(got) != 0 {
+						t.Errorf("204 must have no content: %v", got)
+					}
+					continue
+				}
 				if len(got) != 1 || got[0] != want {
 					t.Errorf("%s %s %s: типы содержимого %v, ожидался %q", method, path, status, got, want)
 				}
@@ -654,6 +665,9 @@ func unstructuredAssessmentSite() client.SiteClient {
 
 func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 	doc := loadOpenAPIDoc(t)
+	for _, code := range []string{"crm_title_uf_conflict", "crm_title_uf_role_uncertain"} {
+		assertEnum(t, doc, "handlers.AssessmentConflictResponse", "code", code)
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(*stubCRM, *stubSite, *stubLink)
@@ -709,18 +723,21 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 			}
 			assertKeys(t, response, []string{"status", "checks", "confirmation_required", "blocked_reasons", "token", "expires_at", "site_client", "crm_client", "crm_name_conflicts"})
 			wantStatus := tc.name
-			if tc.name == "conflict" || tc.name == "swapped_roles" || tc.name == "full_name_remainder" || tc.name == "unstructured_site_name" {
+			if tc.name == "conflict" {
+				wantStatus = "ready"
+			}
+			if tc.name == "swapped_roles" || tc.name == "full_name_remainder" || tc.name == "unstructured_site_name" {
 				wantStatus = "requires_confirmation"
 			}
 			if string(response["status"]) != strconv.Quote(wantStatus) {
 				t.Fatalf("assessment status = %s, want %s", response["status"], wantStatus)
 			}
-			var checks, conflicts []map[string]string
+			var checks []map[string]string
 			if err := json.Unmarshal(response["checks"], &checks); err != nil {
 				t.Fatal(err)
 			}
-			if err := json.Unmarshal(response["crm_name_conflicts"], &conflicts); err != nil {
-				t.Fatal(err)
+			if string(response["crm_name_conflicts"]) != "[]" {
+				t.Fatalf("unexpected conflicts: %s", response["crm_name_conflicts"])
 			}
 			if tc.name == "swapped_roles" || tc.name == "full_name_remainder" {
 				wantFields := []string{"full_name", "birthday"}
@@ -761,10 +778,6 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 				assertEnum(t, doc, "handlers.AssessmentCheckResponse", "code", value["code"])
 				assertEnum(t, doc, "handlers.AssessmentCheckResponse", "field", value["field"])
 			}
-			for _, value := range conflicts {
-				assertEnum(t, doc, "handlers.AssessmentConflictResponse", "code", value["code"])
-				assertEnum(t, doc, "handlers.AssessmentConflictResponse", "field", value["field"])
-			}
 			if tc.name == "blocked" {
 				for _, key := range []string{"site_client", "crm_client", "token", "expires_at"} {
 					if string(response[key]) != "null" {
@@ -783,9 +796,6 @@ func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 				}
 			}
 			if tc.name == "conflict" {
-				if len(conflicts) != 1 || conflicts[0]["code"] != "crm_title_uf_conflict" || conflicts[0]["field"] != "first_name" {
-					t.Fatalf("unexpected conflict: %s", response["crm_name_conflicts"])
-				}
 				if strings.Contains(rec.Body.String(), crm.found.FirstName) {
 					t.Fatal("assessment exposes raw CRM first name")
 				}
@@ -1166,8 +1176,8 @@ func newParityServerWithClock(t *testing.T, crm ports.CRMReader, site *stubSite,
 	svc := services.NewClientLinkService(crm, site, links, tokenOutbound.NewHMACToken([32]byte{1}, clock), clock)
 	srv, err := web.NewRouter(
 		handlers.NewClientHandler(services.NewClientSearchService(crm, site)),
-		handlers.NewLinkHandler(svc),
-		handlers.NewAssessmentHandler(svc),
+		handlers.NewLinkHandler(svc, true),
+		handlers.NewAssessmentHandler(svc, true),
 		handlers.NewHealthHandler(func(context.Context) error { return healthErr }),
 	)
 	if err != nil {
@@ -1231,6 +1241,7 @@ func TestNullableResponseSchemas(t *testing.T) {
 		"handlers.SiteClientResponse": {"birthday"},
 		"handlers.AssessmentResponse": {"token", "expires_at"},
 		"handlers.CreateRequest":      {"reason"},
+		"handlers.AssessmentRequest":  {"replace_link_id"},
 	} {
 		definition := doc.Components.Schemas[schema].Value
 		for _, field := range fields {
@@ -1242,8 +1253,40 @@ func TestNullableResponseSchemas(t *testing.T) {
 			}
 		}
 	}
+	assessment := doc.Components.Schemas["handlers.AssessmentRequest"].Value
+	if slices.Contains(assessment.Required, "replace_link_id") {
+		t.Fatal("replace_link_id must be optional")
+	}
 	create := doc.Components.Schemas["handlers.CreateRequest"].Value
 	if !slices.Contains(create.Required, "assessment_token") || slices.Contains(create.Required, "reason") {
 		t.Errorf("CreateRequest required = %v", create.Required)
 	}
+}
+
+func (*stubLink) RevokeLink(context.Context, uuid.UUID, string, string) error {
+	panic("unexpected revoke")
+}
+func (*stubLink) ReplaceLink(context.Context, uuid.UUID, ports.LinkWrite, string) (link.ClientLink, error) {
+	panic("unexpected replace")
+}
+
+func (f *stubLink) LinkByID(_ context.Context, id uuid.UUID) (link.ClientLink, error) {
+
+	for _, row := range f.links {
+		if row.ID == id {
+			return row, nil
+		}
+	}
+	return link.ClientLink{}, link.ErrNotFound
+}
+func (f *stubLink) LookupExcluding(_ context.Context, id uuid.UUID, crmID string, siteID int64) (bool, bool, error) {
+
+	var crm, site bool
+	for _, row := range f.links {
+		if row.ID != id {
+			crm = crm || row.CRMID == crmID
+			site = site || row.SiteID == siteID
+		}
+	}
+	return crm, site, nil
 }

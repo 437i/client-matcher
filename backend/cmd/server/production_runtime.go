@@ -122,7 +122,7 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 	r.site = runtimePool{abort: p.siteOwner.Close, close: p.site.Close}
 	r.od = runtimePool{abort: p.odOwner.Close, close: p.od.Close}
 	return r.run(cfg.Server.Addr, deps.listen, func() (http.Handler, error) {
-		return newServerRouter(crm, sitePG.NewSiteRepo(p.site), p.od)
+		return newServerRouter(crm, sitePG.NewSiteRepo(p.site), p.od, cfg.CorrectionEnabled)
 	})
 }
 

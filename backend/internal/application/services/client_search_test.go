@@ -52,7 +52,7 @@ func (candidateRecallCRM) GetByID(context.Context, string) (client.CRMClient, er
 
 func TestSearchSiteCandidatesIncludesRecallMatches(t *testing.T) {
 	crm := candidateRecallCRM{
-		{ID: "1", LastName: "Петров", FirstName: "Иван"},
+		{ID: "1", SourceFullName: "Петров Иван"},
 		{ID: "2", SourceFullName: "Волков Александр Николаевич"},
 	}
 	for _, tc := range []struct{ name, fullName, wantID string }{
@@ -377,10 +377,10 @@ func TestSearchSiteCandidatesBirthdayBeforeLimit(t *testing.T) {
 func TestSearchSiteCandidatesLowerNameScoreCanFallOutsideVisibleWindow(t *testing.T) {
 	const query = "Миша Петров"
 	birth := &client.Date{Year: 2012, Month: 2, Day: 29}
-	target := client.CRMClient{ID: "100", LastName: "Петроов", FirstName: "Михаил", Birthday: birth}
+	target := client.CRMClient{ID: "100", SourceFullName: "Петроов Михаил", Birthday: birth}
 	candidates := []client.CRMClient{target}
 	for i := range 51 {
-		candidates = append(candidates, client.CRMClient{ID: strconv.Itoa(i + 1), LastName: "Петров", FirstName: "Михаилов"})
+		candidates = append(candidates, client.CRMClient{ID: strconv.Itoa(i + 1), SourceFullName: "Петров Михаилов"})
 	}
 	var order []string
 	crm := &orderedSearchCRM{order: &order, clients: candidates}
@@ -643,7 +643,7 @@ func TestSearchManualClients(t *testing.T) {
 	}
 }
 
-func TestSearchSiteCandidatesRanksConflictingTitleByUF(t *testing.T) {
+func TestSearchSiteCandidatesRanksByTitleDespiteConflictingUF(t *testing.T) {
 	birth := &client.Date{Year: 2010, Month: 1, Day: 2}
 	crm := searchCRM{clients: []client.CRMClient{
 		{ID: "1", SourceFullName: "Петров Пётр"},
@@ -651,7 +651,7 @@ func TestSearchSiteCandidatesRanksConflictingTitleByUF(t *testing.T) {
 	}}
 	site := searchSite{record: client.SiteClient{ID: 73, FullName: "Петров Пётр", Birthday: birth}}
 	got, err := NewClientSearchService(crm, site).SearchSiteCandidates(t.Context(), 73)
-	if err != nil || len(got.Candidates) != 2 || got.Candidates[0].ID != "2" || got.Candidates[1].ID != "1" {
-		t.Fatalf("search = %+v, %v, want equal name scores and matching birthday first", got, err)
+	if err != nil || len(got.Candidates) != 2 || got.Candidates[0].ID != "1" || got.Candidates[1].ID != "2" {
+		t.Fatalf("search = %+v, %v, want matching title first", got, err)
 	}
 }

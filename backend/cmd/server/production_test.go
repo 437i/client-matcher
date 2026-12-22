@@ -309,6 +309,7 @@ func TestProductionProcess(t *testing.T) {
 			"CREATE TABLE public.client_links (LIKE apps.client_links INCLUDING ALL);"+
 			"INSERT INTO public.client_links(crm_id,site_id) VALUES ('synthetic-public',43)")
 		t.Cleanup(func() { execOD(t, "DROP TABLE public.client_links") })
+		execOD(t, "GRANT DELETE ON apps.client_links TO process_runtime; GRANT SELECT,INSERT,UPDATE ON apps.site_discovery,apps.matching_cases TO process_runtime; GRANT SELECT,INSERT ON apps.site_discovery_baseline_ids,apps.matching_events TO process_runtime")
 		var isolated bool
 		err := od.QueryRow(earlyCtx, `SELECT NOT rolsuper AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
 		    AND (SELECT count(*) FROM pg_class
@@ -318,8 +319,8 @@ func TestProductionProcess(t *testing.T) {
 		if err != nil || !isolated {
 			t.Fatalf("runtime isolation or migration ownership: %v, %v", isolated, err)
 		}
-		reads := []string{"id", "crm_id", "site_id", "created_at"}
-		writes := []string{"crm_id", "site_id", "manually_confirmed", "confirmation_codes", "confirmed_at", "assessment_rule_version", "confirmation_reason"}
+		reads := []string{"id", "crm_id", "site_id", "created_at", "decision_origin", "decision_rule_version", "manually_confirmed", "confirmation_reason", "confirmation_codes", "confirmed_at", "assessment_rule_version"}
+		writes := []string{"crm_id", "site_id", "manually_confirmed", "confirmation_codes", "confirmed_at", "assessment_rule_version", "decision_origin", "decision_rule_version", "confirmation_reason"}
 		grant := func(t *testing.T, table, privilege string, columns []string) {
 			t.Helper()
 			if len(columns) > 0 {

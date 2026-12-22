@@ -133,7 +133,11 @@ func TestCreateLinkReturnsAlreadyReadCRMDetails(t *testing.T) {
 			srv := newParityServer(t, crm, &stubSite{found: validSite}, &stubLink{}, nil)
 			token := requireAssessmentToken(t, srv, pairJSON)
 			crm.getCalls = 0
-			rec := do(t, srv, http.MethodPost, linksPath, withAssessmentToken(t, pairJSON, token))
+			pair := pairJSON
+			if strings.TrimSpace(title) == "" {
+				pair = strings.TrimSuffix(pair, "}") + `,"confirmed":true}`
+			}
+			rec := do(t, srv, http.MethodPost, linksPath, withAssessmentToken(t, pair, token))
 			if rec.Code != http.StatusCreated || crm.getCalls != 1 {
 				t.Fatalf("status=%d CRM reads=%d body=%s", rec.Code, crm.getCalls, rec.Body)
 			}
