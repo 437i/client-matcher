@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SiteCandidateSearch } from '@/api/client'
-import { automaticSearchError, crmClientA, siteClientB } from '@/test/utils'
+import { automaticSearchError, caseDetail, crmClientA, siteClientB } from '@/test/utils'
 
 import {
   assessmentExpiry,
+  mapMatchingCaseDetail,
   saveRequest,
   siteRecordMatches,
   currentSiteRecord,
@@ -613,6 +614,86 @@ describe('ответ сохранения', () => {
     expect(workflowReducer(state, failure)).toBe(state)
     expect(workflowReducer(state, { type: 'dismiss-previous-save-failure', ...pair })).toEqual(current)
     expect(workflowReducer(state, { type: 'link-saved', version: 1, ...pair })).toEqual({ ...current, savedPairs: [pair] })
+  })
+})
+
+describe('открытое дело', () => {
+  it('переносит данные дела в рабочий сценарий без выбора карточки', () => {
+    const detail = caseDetail({ revision: 4 })
+    const state = workflowReducer(initialWorkflowState, { type: 'case-opened', detail })
+
+    expect(state.siteIdInput).toBe(siteClientB.id)
+    expect(state.site).toEqual({ status: 'loaded', requestedId: siteClientB.id, siteClient: siteClientB })
+    expect(currentSiteRecord(state)).toEqual({
+      id: siteClientB.id, fullName: siteClientB.full_name, birthday: siteClientB.birthday,
+    })
+    expect(state.openedCase).toEqual(mapMatchingCaseDetail(detail))
+    expect(state.openedCase).toMatchObject({
+      siteId: siteClientB.id, state: 'needs_review', revision: 4, siteAvailable: true,
+    })
+    expect(state.selected).toBeUndefined()
+    expect(state.assessment).toBeUndefined()
+  })
+
+  it('отмечает недоступность записи сайта и сохраняет кандидатов', () => {
+    const detail = caseDetail({ site: null, candidates: [{ crm_id: crmClientA.id, crm: crmClientA }] })
+    const state = workflowReducer(initialWorkflowState, { type: 'case-opened', detail })
+
+    expect(state.openedCase?.siteAvailable).toBe(false)
+    expect(state.site).toMatchObject({ status: 'failed' })
+    expect(currentSiteRecord(state)).toBeUndefined()
+    expect(mapMatchingCaseDetail(detail).candidates).toEqual([{ crm_id: crmClientA.id, crm: crmClientA }])
+  })
+
+  it('сохраняет прежние пары и сообщения о прежних отказах при открытии дела', () => {
+    const previous: WorkflowState = {
+      ...stateWithLoadedPair(),
+      savedPairs: [{ crmId: clientC.id, siteId: siteRecord.id }],
+      previousSaveFailures: [{ crmId: clientC.id, siteId: siteRecord.id }],
+    }
+    const state = workflowReducer(previous, { type: 'case-opened', detail: caseDetail() })
+
+    expect(state.savedPairs).toEqual([{ crmId: clientC.id, siteId: siteRecord.id }])
+    expect(state.previousSaveFailures).toEqual([{ crmId: clientC.id, siteId: siteRecord.id }])
+    expect(state.confirmed).toBe(false)
+  })
+
+  it('обновляет только то же открытое дело', () => {
+    const opened = workflowReducer(initialWorkflowState, { type: 'case-opened', detail: caseDetail() })
+    const updated = workflowReducer(opened, {
+      type: 'case-updated', detail: caseDetail({ revision: 5, state: 'no_candidates', allowed_actions: [] }),
+    })
+    expect(updated.openedCase).toMatchObject({ revision: 5, state: 'no_candidates', allowedActions: [] })
+
+    const foreign = { ...updated, openedCase: { ...updated.openedCase!, siteId: '9999' } }
+    expect(workflowReducer(foreign, { type: 'case-updated', detail: caseDetail({ revision: 6 }) })).toBe(foreign)
+  })
+
+  it('сохраняет дело при ручном поиске и сбрасывает при смене записи или сохранении', () => {
+    const opened = workflowReducer(initialWorkflowState, { type: 'case-opened', detail: caseDetail() })
+    const typed = workflowReducer(opened, { type: 'manual-query-changed', query: 'Иванов' })
+    expect(typed.openedCase).toEqual(opened.openedCase)
+    expect(workflowReducer(typed, { type: 'manual-cleared' }).openedCase).toEqual(opened.openedCase)
+    expect(workflowReducer(opened, { type: 'change-site-id', value: ` ${siteClientB.id} ` }).openedCase).toEqual(opened.openedCase)
+    expect(workflowReducer(opened, { type: 'change-site-id', value: '3587' }).openedCase).toBeUndefined()
+    expect(workflowReducer(opened, { type: 'site-lookup-started', requestId: 3 }).openedCase).toBeUndefined()
+    const saved = workflowReducer(opened, {
+      type: 'link-saved', version: opened.version, crmId: crmClientA.id, siteId: siteClientB.id,
+    })
+    expect(saved.openedCase).toBeUndefined()
+  })
+
+  it('блокирует повторное сохранение связанной пары из открытого дела', () => {
+    const linked = workflowReducer(initialWorkflowState, {
+      type: 'case-opened',
+      detail: caseDetail({ state: 'linked', allowed_actions: [], linked_crm_id: crmClientA.id }),
+    })
+    const selected = workflowReducer(linked, { type: 'select-crm', client: clientA })
+    expect(isPairAlreadySaved(selected)).toBe(true)
+    expect(saveRequest(withReadyAssessment(selected, 'token'), 0)).toBeUndefined()
+
+    const other = workflowReducer(linked, { type: 'select-crm', client: clientC })
+    expect(isPairAlreadySaved(other)).toBe(false)
   })
 })
 

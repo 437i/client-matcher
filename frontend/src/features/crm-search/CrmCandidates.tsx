@@ -10,11 +10,24 @@ import type { ManualSearchState, SelectedCrmClient } from '@/lib/workflow'
 // Лимит выдачи backend (searchLimit = 50).
 const SEARCH_LIMIT = 50
 
+type CaseCandidate = {
+  crm_id: string
+  crm?: CrmClient | null | undefined
+}
+
+type CaseCandidateEntry = {
+  key: string
+  crmId: string
+  candidate?: CrmClient | undefined
+}
+
 type CrmCandidatesProps = {
   result: SiteCandidateSearch | undefined
   siteClient: SiteClient | undefined
   candidateError: string | undefined
   manual?: Pick<ManualSearchState, 'status' | 'candidates' | 'errorMessage' | 'searchStatus'> | undefined
+  caseCandidates?: CaseCandidate[] | undefined
+  caseStale?: boolean | undefined
   selected: SelectedCrmClient | undefined
   isChoosing: boolean
   isSaving: boolean
@@ -28,6 +41,8 @@ export function CrmCandidates({
   siteClient,
   candidateError,
   manual,
+  caseCandidates,
+  caseStale,
   selected,
   isChoosing,
   isSaving,
@@ -54,6 +69,23 @@ export function CrmCandidates({
       <span>{partialMessage}</span>
     </p>
   )
+  const hasCaseCandidates = caseCandidates !== undefined
+  const activeCaseCandidates = manual ? undefined : caseCandidates
+  const inCaseMode = activeCaseCandidates !== undefined
+  const caseEntries: CaseCandidateEntry[] = activeCaseCandidates
+    ? activeCaseCandidates.map((entry, index) => {
+        const crmId = entry.crm_id.trim()
+        return entry.crm
+          ? { key: `${crmId}:${index}`, crmId, candidate: { ...entry.crm, id: crmId } }
+          : { key: `${crmId}:${index}`, crmId }
+      })
+    : []
+  const caseStaleNotice = inCaseMode && caseStale && caseEntries.length > 0 && (
+    <p className="flex items-start gap-2 rounded-md border border-amber-700/40 bg-amber-50 p-3 text-amber-950">
+      <TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+      <span>Показаны карточки из прошлого поиска. Возможно, список неполный — повторите поиск или найдите карточку вручную.</span>
+    </p>
+  )
 
   useEffect(() => {
     if (isChoosing) {
@@ -65,17 +97,24 @@ export function CrmCandidates({
     return (
       <>
         {partialNotice && <div role="status">{partialNotice}</div>}
+        {caseStaleNotice && <div role="status">{caseStaleNotice}</div>}
         <SelectedCrmCard selected={selected} isSaving={isSaving} onStartChanging={onStartChanging} />
       </>
     )
   }
 
   const automaticCandidates = result && (result.search_status === 'completed' || result.search_status === 'partial') ? result.candidates ?? [] : undefined
-  const candidates = manual ? (manual.status === 'loaded' ? manual.candidates : undefined) : automaticCandidates
+  const candidates = manual
+    ? (manual.status === 'loaded' ? manual.candidates : undefined)
+    : (inCaseMode ? undefined : automaticCandidates)
   const siteBirthday = siteClient?.birthday
   const validSiteBirthday = isCalendarDate(siteBirthday) ? siteBirthday : undefined
   const searchError = manual ? manual.errorMessage : candidateError
-  const showHeading = Boolean(manual || result || candidateError)
+  const showHeading = Boolean(manual || result || candidateError || hasCaseCandidates)
+  const caseCount = inCaseMode ? caseEntries.length : undefined
+  const showCount = inCaseMode
+    ? (caseCount ?? 0) > 0
+    : Boolean(candidates && (!partial || candidates.length > 0))
 
   return (
     <section aria-labelledby={showHeading ? headingId : undefined} className="min-w-0">
@@ -84,14 +123,17 @@ export function CrmCandidates({
       )}
       <div role="status" className="flex flex-col gap-2 empty:sr-only">
         {partialNotice}
+        {caseStaleNotice}
         {manual?.status === 'loading' && <p>Ищем в Bitrix…</p>}
         {!manual && result?.search_status === 'not_performed' && (
           <p>{result.search_reason === 'query_too_short'
             ? 'Имя в записи сайта слишком короткое для поиска. Найдите карточку вручную по номеру или ссылке.'
             : 'По имени этой записи нельзя найти кандидатов автоматически.'}</p>
         )}
-        {candidates && (!partial || candidates.length > 0) && <p>{'Найдено кандидатов: ' + candidates.length}</p>}
-        {!partial && !searchError && candidates && candidates.length >= SEARCH_LIMIT && (
+        {showCount && (
+          <p>{'Найдено кандидатов: ' + (inCaseMode ? caseCount ?? 0 : candidates?.length ?? 0)}</p>
+        )}
+        {!partial && !searchError && !inCaseMode && candidates && candidates.length >= SEARCH_LIMIT && (
           <p className="flex items-start gap-2 rounded-md bg-muted p-3 text-foreground">
             <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
             <span>
@@ -101,7 +143,12 @@ export function CrmCandidates({
             </span>
           </p>
         )}
-        {!partial && candidates?.length === 0 && (
+        {inCaseMode && caseEntries.length === 0 && (
+          <p>
+            В этом деле нет карточек.{siteClient ? ' Можно найти карточку вручную по ФИО, номеру карточки или ссылке.' : ''}
+          </p>
+        )}
+        {!partial && !inCaseMode && candidates?.length === 0 && (
           <>
             <p>Подходящие карточки не найдены.</p>
             <p>{manual
@@ -117,7 +164,25 @@ export function CrmCandidates({
           {!manual && !siteClient && <p>Нажмите «загрузить запись», чтобы повторить.</p>}
         </div>
       )}
-      {candidates && candidates.length > 0 && (
+      {inCaseMode && caseEntries.length > 0 ? (
+        <div
+          ref={listRef}
+          role="region"
+          tabIndex={0}
+          aria-label="Найденные дети"
+          className="crm-candidate-list mt-2 rounded-lg border border-border bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <ul role="list" className="divide-y divide-border">
+            {caseEntries.map((entry) => (
+              <li key={entry.key}>
+                {entry.candidate
+                  ? <CandidateRow candidate={entry.candidate} siteBirthday={validSiteBirthday} onSelect={onSelect} />
+                  : <UnavailableCandidateRow crmId={entry.crmId} />}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : !inCaseMode && candidates && candidates.length > 0 ? (
         <div
           ref={listRef}
           role="region"
@@ -133,7 +198,7 @@ export function CrmCandidates({
             ))}
           </ul>
         </div>
-      )}
+      ) : null}
     </section>
   )
 }
@@ -143,6 +208,35 @@ function isCalendarDate(value: string | null | undefined): value is string {
 
   const date = new Date(value)
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function UnavailableCandidateRow({ crmId }: { crmId: string }) {
+  const id = fieldText(crmId)
+  return (
+    <div className="flex flex-col gap-x-4 gap-y-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h3 className="text-lg font-semibold wrap-anywhere">Карточка недоступна</h3>
+        <p className="mt-1">Сведения о карточке сейчас не загрузились из Bitrix.</p>
+        <dl className="flex flex-col gap-1 text-base">
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="text-muted-foreground">Номер в Bitrix:</dt>
+            <dd className="min-w-0 wrap-anywhere">{id}</dd>
+          </div>
+        </dl>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:shrink-0">
+        <Button
+          type="button"
+          variant="secondary"
+          className="text-base"
+          aria-label={`выбрать: карточка № ${id} недоступна`}
+          disabled
+        >
+          выбрать
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 function CandidateRow({ candidate, siteBirthday, onSelect }: {

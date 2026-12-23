@@ -8,6 +8,7 @@ import {
   useManualCrmSearch,
   useMatchingCase,
   useMatchingCases,
+  useMatchingCasesPages,
   useReplaceLink,
   useRetryCaseSearch,
   useRevokeLink,
@@ -224,6 +225,71 @@ describe('useMatchingCases', () => {
       },
     ])
     const { result } = renderApiHook(() => useMatchingCases({ scope: 'open' }))
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.error).toBeInstanceOf(ApiError)
+    expect(result.current.error).toMatchObject({ code: 'internal_error', status: 200 })
+  })
+})
+
+describe('useMatchingCasesPages', () => {
+  it('передаёт limit и запрашивает следующую страницу по курсору', async () => {
+    let requests = 0
+    const { calls } = installFetchMock([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: () => {
+          requests += 1
+          return requests === 1
+            ? jsonResponse(caseList)
+            : jsonResponse({ items: [openCase], next_cursor: null })
+        },
+      },
+    ])
+    const { result } = renderApiHook(() => useMatchingCasesPages({ scope: 'open', limit: 50 }))
+
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(1))
+    expect(result.current.hasNextPage).toBe(true)
+    const firstUrl = new URL(requireCall(calls).url, 'http://localhost')
+    expect(firstUrl.searchParams.get('scope')).toBe('open')
+    expect(firstUrl.searchParams.get('limit')).toBe('50')
+    expect(firstUrl.searchParams.has('cursor')).toBe(false)
+
+    await act(async () => {
+      await result.current.fetchNextPage()
+    })
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(2))
+    expect(result.current.hasNextPage).toBe(false)
+    const secondUrl = new URL(calls[1]?.url ?? '', 'http://localhost')
+    expect(secondUrl.searchParams.get('cursor')).toBe('next-page')
+    expect(secondUrl.searchParams.get('limit')).toBe('50')
+  })
+
+  it('пробрасывает ошибку JSON-ответа', async () => {
+    installFetchMock([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: () => jsonResponse({ code: 'invalid_query' }, 400),
+      },
+    ])
+    const { result } = renderApiHook(() => useMatchingCasesPages({ scope: 'open', limit: 50 }))
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.error).toBeInstanceOf(ApiError)
+    expect(result.current.error).toMatchObject({ code: 'invalid_query', status: 400 })
+  })
+
+  it('считает некорректный payload ошибкой internal_error', async () => {
+    installFetchMock([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: () => jsonResponse({ items: null }),
+      },
+    ])
+    const { result } = renderApiHook(() => useMatchingCasesPages({ scope: 'closed', limit: 50 }))
 
     await waitFor(() => expect(result.current.isError).toBe(true))
     expect(result.current.error).toBeInstanceOf(ApiError)

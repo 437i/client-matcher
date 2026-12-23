@@ -30,7 +30,7 @@ describe('SITE-first', () => {
     expect(screen.queryByText('База сайта')).not.toBeInTheDocument()
     expect(screen.queryByText(/Найдено кандидатов/)).not.toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'Скачать CSV' })).toHaveAttribute('href', '/api/v1/links/export.csv')
-    expect(calls.every(call => call.pathname === '/api/v1/links')).toBe(true)
+    expect(calls.every(call => call.pathname === '/api/v1/links' || call.pathname === '/api/v1/matching-cases')).toBe(true)
   })
 
   it.each([
@@ -45,7 +45,7 @@ describe('SITE-first', () => {
     expect(input()).toHaveAttribute('aria-invalid', 'true')
     expect(input()).toHaveAccessibleDescription(expect.stringContaining(message))
     expect(screen.getByText(message)).toBeVisible()
-    expect(calls.every(call => call.pathname === '/api/v1/links')).toBe(true)
+    expect(calls.every(call => call.pathname === '/api/v1/links' || call.pathname === '/api/v1/matching-cases')).toBe(true)
   })
 
   it.each([
@@ -72,7 +72,7 @@ describe('SITE-first', () => {
     expect(screen.getByText('База сайта')).toBeVisible()
     expect(screen.getByText('Найдено кандидатов: 2').closest('[role="status"]')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
-    expect(calls.filter(call => call.pathname !== '/api/v1/links').map(call => call.pathname)).toEqual([path])
+    expect(calls.filter(call => call.pathname !== '/api/v1/links' && call.pathname !== '/api/v1/matching-cases').map(call => call.pathname)).toEqual([path])
   })
 
   it('сохраняет полное имя из трёх слов при проверке и ручном подтверждении пары', async () => {
@@ -687,16 +687,17 @@ describe('сохранённые связи и выгрузка', () => {
       expect(queryClient.getQueryCache().find({ queryKey: ['links'] })?.options.retry).toBe(false)
       expect(screen.queryByText(/Здесь появятся сохранённые связи/)).not.toBeInTheDocument()
       expect(screen.queryByText(/Пока ни одной связи нет/)).not.toBeInTheDocument()
-      expect(calls).toHaveLength(1)
+      const linkCalls = () => calls.filter((call) => call.pathname === '/api/v1/links')
+      expect(linkCalls()).toHaveLength(1)
       const retryButton = screen.queryByRole('button', { name: 'Повторить' })
       if (canRetry) {
         expect(retryButton).toBeVisible()
         await userEvent.setup().click(retryButton!)
-        expect(calls).toHaveLength(2)
+        expect(linkCalls()).toHaveLength(2)
       } else {
         expect(retryButton).not.toBeInTheDocument()
       }
-      expect(calls.every((call) => call.method === 'GET' && call.pathname === '/api/v1/links')).toBe(true)
+      expect(calls.every((call) => call.method === 'GET' && ['/api/v1/links', '/api/v1/matching-cases'].includes(call.pathname))).toBe(true)
     },
   )
 

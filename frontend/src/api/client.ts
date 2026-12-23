@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import createClient from 'openapi-fetch'
 
 import { ApiError } from './errors'
@@ -194,18 +194,39 @@ export function useMatchingCases(query: CaseListQuery) {
   })
 }
 
-export function useMatchingCase(siteId: string | null) {
-  return useQuery({
-    queryKey: ['matching-case', siteId],
-    enabled: siteId !== null && siteId.trim() !== '',
+export function useMatchingCasesPages({ scope, limit }: { scope: CaseScope; limit: number }) {
+  return useInfiniteQuery({
+    queryKey: ['matching-cases', 'pages', { scope, limit }],
+    initialPageParam: undefined as string | undefined,
     retry: false,
-    // GET идемпотентно фиксирует first_opened_at; лишние фоновые перечитывания
-    // при возврате фокуса не нужны.
-    refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => {
-      if (siteId === null) {
-        throw new Error('siteId is required')
+    queryFn: async ({ pageParam, signal }) => {
+      const { data, error, response } = await api.GET('/api/v1/matching-cases', {
+        params: {
+          query: {
+            scope,
+            limit,
+            ...(pageParam === undefined ? {} : { cursor: pageParam }),
+          },
+        },
+        signal,
+      })
+      if (!response.ok || !data || !Array.isArray(data.items)) {
+        throw toApiError(response.status, error, response)
       }
+      return data
+    },
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+  })
+}
+
+export function matchingCaseQuery(siteId: string) {
+  return queryOptions({
+    queryKey: ['matching-case', siteId],
+    retry: false,
+    // Данные только что открытого дела не перечитываются повторно при
+    // подключении активного наблюдателя; обновления приходят по инвалидации.
+    staleTime: 10_000,
+    queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET('/api/v1/matching-cases/{site_id}', {
         params: { path: { site_id: siteId } },
         signal,
@@ -215,6 +236,16 @@ export function useMatchingCase(siteId: string | null) {
       }
       return data
     },
+  })
+}
+
+export function useMatchingCase(siteId: string | null) {
+  return useQuery({
+    ...matchingCaseQuery(siteId ?? ''),
+    enabled: siteId !== null && siteId.trim() !== '',
+    // GET идемпотентно фиксирует first_opened_at; лишние фоновые перечитывания
+    // при возврате фокуса не нужны.
+    refetchOnWindowFocus: false,
   })
 }
 

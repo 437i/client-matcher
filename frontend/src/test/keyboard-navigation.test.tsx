@@ -2,7 +2,10 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { baseRoutes, crmClientA, deferred, failedAutomaticSearch, installFetchMock, jsonResponse, manualSearchPath, manualSearchResponse, renderApp, savedLinkA } from '@/test/utils'
+import {
+  baseRoutes, caseDetail, crmClientA, deferred, failedAutomaticSearch, installFetchMock, jsonResponse,
+  manualSearchPath, manualSearchResponse, matchingCase, renderApp, savedLinkA,
+} from '@/test/utils'
 
 describe('SITE-first с клавиатуры', () => {
   it('даёт перейти по Tab к таблице связей и скачиванию файла', async () => {
@@ -131,6 +134,55 @@ describe('SITE-first с клавиатуры', () => {
     expect(await screen.findByText(/Готово\. Связь сохранена/)).toBeVisible()
     expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
   })
+  it('открывает дело с клавиатуры, не запускает поиск и управляет подтверждением', async () => {
+    const { calls } = installFetchMock(baseRoutes([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: ({ url }) => {
+          const scope = new URL(url, 'http://localhost').searchParams.get('scope')
+          return jsonResponse({
+            items: scope === 'open'
+              ? [matchingCase({ site_id: '3586' }), matchingCase({ site_id: '3587' })]
+              : [],
+          })
+        },
+      },
+      { method: 'GET', path: '/api/v1/matching-cases/3586', handler: () => jsonResponse(caseDetail()) },
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases/3587',
+        handler: () => jsonResponse(caseDetail({ site_id: '3587', site: null })),
+      },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    const openButton = await screen.findByRole('button', { name: 'Открыть: запись на сайте № 3586' })
+    await user.tab()
+    expect(screen.getByRole('textbox', { name: 'Номер записи на сайте' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'загрузить запись' })).toHaveFocus()
+    await user.tab()
+    expect(openButton).toHaveFocus()
+    await user.keyboard('{Enter}')
+    const heading = await screen.findByRole('heading', { name: /^Открытое дело/ })
+    expect(heading).toBeVisible()
+    expect(heading).toHaveFocus()
+    expect(calls.filter(({ method }) => method === 'POST')).toEqual([])
+
+    const list = await screen.findByRole('region', { name: 'Найденные дети' })
+    await user.click(within(list).getByRole('button', { name: /^выбрать:/ }))
+
+    const other = screen.getByRole('button', { name: 'Открыть: запись на сайте № 3587' })
+    other.focus()
+    await user.keyboard('{Enter}')
+    const cancel = await screen.findByRole('button', { name: 'Оставить текущую работу' })
+    expect(cancel).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(other).toHaveFocus()
+    expect(screen.queryByText('Открыть это дело вместо текущей работы?')).not.toBeInTheDocument()
+  })
+
   it('оставляет фокус в ручном поиске после появления предупреждения и даёт выбрать карточку', async () => {
     installFetchMock(baseRoutes([
       { method: 'POST', path: manualSearchPath, handler: () => manualSearchResponse([crmClientA], 'partial') },

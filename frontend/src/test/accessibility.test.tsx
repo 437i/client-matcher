@@ -4,8 +4,9 @@ import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, automaticSearchError, baseRoutes, blockedAssessment, confirmationAssessment, crmClientA, failedAssessment, failedAutomaticSearch,
-  installFetchMock, jsonResponse, lookupSiteRecord, manualSearchPath, manualSearchResponse, readyAssessment, renderApp, savedLinkA, selectFirstCandidate,
+  assessmentPath, automaticSearchError, baseRoutes, blockedAssessment, caseDetail, confirmationAssessment, crmClientA,
+  failedAssessment, failedAutomaticSearch, installFetchMock, jsonResponse, lookupSiteRecord, manualSearchPath,
+  manualSearchResponse, matchingCase, readyAssessment, renderApp, savedLinkA, selectFirstCandidate,
 } from '@/test/utils'
 
 /** jsdom не позволяет axe проверить контраст, размеры и визуальный фокус. */
@@ -117,6 +118,32 @@ describe('доступность рабочего экрана', () => {
       expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeEnabled()
     }
 
+    await expectNoSeriousViolations(container)
+  })
+
+  it('дела на проверке и открытое дело не содержат серьёзных нарушений', async () => {
+    installFetchMock(baseRoutes([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: ({ url }) => {
+          const scope = new URL(url, 'http://localhost').searchParams.get('scope')
+          return jsonResponse({
+            items: scope === 'open'
+              ? [matchingCase({ site_id: '3586' })]
+              : [matchingCase({ site_id: '3592', state: 'linked', allowed_actions: [], linked_crm_id: crmClientA.id })],
+          })
+        },
+      },
+      { method: 'GET', path: '/api/v1/matching-cases/3586', handler: () => jsonResponse(caseDetail()) },
+    ]))
+    const { container } = renderApp()
+    const user = userEvent.setup()
+    const openButton = await screen.findByRole('button', { name: 'Открыть: запись на сайте № 3586' })
+    await expectNoSeriousViolations(container)
+
+    await user.click(openButton)
+    expect(await screen.findByRole('heading', { name: /^Открытое дело/ })).toBeVisible()
     await expectNoSeriousViolations(container)
   })
 

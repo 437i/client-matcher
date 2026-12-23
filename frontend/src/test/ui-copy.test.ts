@@ -37,6 +37,10 @@ const userTextFiles = [
   'features/site-lookup/SiteLookupStep.tsx',
   'features/link-review/LinkReviewStep.tsx',
   'features/saved-links/SavedLinksSection.tsx',
+  'features/matching-cases/casePresentation.ts',
+  'features/matching-cases/MatchingCaseItem.tsx',
+  'features/matching-cases/MatchingCasesSection.tsx',
+  'features/matching-cases/OpenedCaseNotice.tsx',
   'api/errors.ts',
 ]
 

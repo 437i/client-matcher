@@ -1,19 +1,28 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 
-import { useCreateLink, useLinkAssessment, useLinks, useManualCrmSearch, useSiteCandidates, useSiteClientLookup } from '@/api/client'
-import type { Link } from '@/api/client'
+import {
+  matchingCaseQuery, useCreateLink, useLinkAssessment, useLinks, useManualCrmSearch, useMatchingCase,
+  useRetryCaseSearch, useSiteCandidates, useSiteClientLookup,
+} from '@/api/client'
+import type { Link, MatchingCase } from '@/api/client'
 import { ApiError, expiredAssessmentNotice, messageForCandidateSearchError, messageForError, messageForLinksError, noticeForReassessment } from '@/api/errors'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { CrmCandidates } from '@/features/crm-search/CrmCandidates'
 import { CrmSearchForm } from '@/features/crm-search/CrmSearchForm'
 import { LinkReviewStep } from '@/features/link-review/LinkReviewStep'
+import { MatchingCasesSection } from '@/features/matching-cases/MatchingCasesSection'
+import { OpenedCaseNotice } from '@/features/matching-cases/OpenedCaseNotice'
+import { caseCandidateClients, isCaseStale } from '@/features/matching-cases/casePresentation'
 import { SavedLinksSection } from '@/features/saved-links/SavedLinksSection'
 import { SiteLookupStep } from '@/features/site-lookup/SiteLookupStep'
 import {
   assessmentExpiry, currentSiteRecord, initialWorkflowState, isPairAlreadySaved,
   parseManualQuery, prepareSaveRequest, savedPairMessage, saveRequest, workflowReducer,
 } from '@/lib/workflow'
+
+type CaseLoadMode = 'open' | 'refresh'
 
 const manualValidationMessages = {
   empty: 'Введите имя, номер карточки Bitrix или полную ссылку.',
@@ -53,15 +62,44 @@ export default function App() {
   const { mutateAsync: searchManually } = useManualCrmSearch()
   const { mutateAsync: assessPair } = useLinkAssessment()
   const { mutateAsync: createLink, isPending: isSaving } = useCreateLink()
+  const queryClient = useQueryClient()
+  const retrySearch = useRetryCaseSearch()
+  const caseLoadingRef = useRef(false)
+  const [caseOpening, setCaseOpening] = useState(false)
+  const [caseOpenError, setCaseOpenError] = useState<{ siteId: string; mode: CaseLoadMode; message: string } | undefined>()
+  const [retryingSiteId, setRetryingSiteId] = useState<string | null>(null)
+  const [retryNotice, setRetryNotice] = useState<{ siteId: string; message: string } | undefined>()
+  const [retryFailure, setRetryFailure] = useState<{ siteId: string; message: string } | undefined>()
   const savingRef = useRef(false)
   const requestedAssessmentVersion = useRef<number | undefined>(undefined)
-  const { assessment, manual, selected, site, version } = state
+  const { assessment, manual, openedCase, selected, site, version } = state
+  const openedCaseDetail = useMatchingCase(openedCase?.siteId ?? null)
   const activeManual = manual.query.trim() && !manual.validationError ? manual : undefined
   const crmId = state.choosingCrm ? undefined : selected?.id.trim()
   const siteId = currentSiteRecord(state)?.id
   const expiry = assessmentExpiry(assessment)
   const alreadySaved = isPairAlreadySaved(state)
   const confirmation = savedPairMessage(state)
+  const activeOpenedCase = openedCase && openedCase.siteId === state.siteIdInput.trim() ? openedCase : undefined
+  const caseCandidates = activeOpenedCase?.candidates
+  const caseClientCandidates = activeOpenedCase ? caseCandidateClients(activeOpenedCase) : []
+  const caseStale = activeOpenedCase ? isCaseStale(activeOpenedCase.state) : false
+  const openCaseError = caseOpenError?.message
+  const isOpeningCase = caseOpening
+  const hasDraft = openedCase
+    ? selected !== undefined
+      || manual.query.trim() !== ''
+      || manual.candidates.length > 0
+      || assessment !== undefined
+      || state.confirmed
+      || state.reason.trim() !== ''
+      || state.siteIdInput.trim() !== openedCase.siteId
+      || state.site.numberChanged === true
+    : state.siteIdInput.trim() !== ''
+      || state.site.status !== 'idle'
+      || Boolean(state.site.result || state.site.siteClient || state.site.record)
+      || selected !== undefined
+      || manual.query.trim() !== ''
 
   const handleManualSearch = useCallback(async () => {
     if (savingRef.current || isSaving || site.status !== 'loaded' || manual.status === 'loading') return
@@ -141,6 +179,13 @@ export default function App() {
     if (confirmation) siteInputRef.current?.focus()
   }, [confirmation])
 
+  useEffect(() => {
+    const detail = openedCaseDetail.data
+    if (!detail || !openedCase || detail.site_id !== openedCase.siteId) return
+    if (detail.revision === openedCase.revision && detail.updated_at === openedCase.updatedAt) return
+    dispatch({ type: 'case-updated', detail })
+  }, [openedCaseDetail.data, openedCase])
+
   const snapshot = (assessment?.status === 'failed' ? undefined : assessment?.result) ?? state.reviewSnapshot
   const crmSnapshot = snapshot?.crm_client
   const siteSnapshot = snapshot?.site_client
@@ -156,7 +201,56 @@ export default function App() {
     : selected
   const bitrixUrl = crmSnapshot
     ? crmSnapshot.bitrix_url
-    : (activeManual?.candidates ?? site.result?.candidates)?.find((candidate) => candidate.id?.trim() === crmId)?.bitrix_url
+    : (activeManual?.candidates ?? site.result?.candidates ?? caseClientCandidates)?.find((candidate) => candidate.id?.trim() === crmId)?.bitrix_url
+
+  async function loadCase(caseSiteId: string, mode: CaseLoadMode) {
+    if (savingRef.current || isSaving || caseLoadingRef.current) return
+    caseLoadingRef.current = true
+    setCaseOpening(true)
+    setCaseOpenError(undefined)
+    try {
+      const detail = await queryClient.fetchQuery({ ...matchingCaseQuery(caseSiteId), staleTime: 0 })
+      if (detail.site_id !== caseSiteId) {
+        throw new ApiError('internal_error', 200)
+      }
+      dispatch(mode === 'open'
+        ? { type: 'case-opened', detail }
+        : { type: 'case-updated', detail })
+    } catch (error) {
+      setCaseOpenError({ siteId: caseSiteId, mode, message: messageForError(error) })
+    } finally {
+      caseLoadingRef.current = false
+      setCaseOpening(false)
+    }
+  }
+
+  function handleOpenCase(caseSiteId: string) {
+    if (savingRef.current || isSaving) return
+    setRetryNotice(undefined)
+    setRetryFailure(undefined)
+    void loadCase(caseSiteId, state.openedCase?.siteId === caseSiteId ? 'refresh' : 'open')
+  }
+
+  async function handleRetryCase(item: Pick<MatchingCase, 'site_id' | 'revision'>) {
+    if (savingRef.current || isSaving || retryingSiteId !== null) return
+    setRetryNotice(undefined)
+    setRetryFailure(undefined)
+    setRetryingSiteId(item.site_id)
+    try {
+      await retrySearch.mutateAsync({ siteId: item.site_id, expected_revision: item.revision })
+      const openedSameSite = state.openedCase?.siteId === item.site_id
+      setRetryNotice({
+        siteId: item.site_id,
+        message: openedSameSite
+          ? `Поиск для записи на сайте № ${item.site_id} повторён. Список дел и открытое дело обновляются.`
+          : `Поиск для записи на сайте № ${item.site_id} повторён. Список дел обновлён.`,
+      })
+    } catch (error) {
+      setRetryFailure({ siteId: item.site_id, message: messageForError(error) })
+    } finally {
+      setRetryingSiteId(null)
+    }
+  }
 
   function handleManualQueryChange(query: string) {
     if (savingRef.current || isSaving) return
@@ -275,6 +369,20 @@ export default function App() {
             </Button>
           </Alert>
         ))}
+        {openedCase ? (
+          <OpenedCaseNotice
+            openedCase={openedCase}
+            disabled={isSaving}
+            isOpening={isOpeningCase}
+            onRefresh={() => void loadCase(openedCase.siteId, 'refresh')}
+            onRetry={() => void handleRetryCase({ site_id: openedCase.siteId, revision: openedCase.revision })}
+            isRetrying={retryingSiteId === openedCase.siteId}
+            retryDisabled={retryingSiteId !== null}
+            retryNotice={retryNotice?.siteId === openedCase.siteId ? retryNotice.message : undefined}
+            retryError={retryFailure?.siteId === openedCase.siteId ? retryFailure.message : undefined}
+            refreshError={caseOpenError?.siteId === openedCase.siteId ? caseOpenError.message : undefined}
+          />
+        ) : null}
         <div className="site-workspace">
           <div className="flex min-w-0 flex-col gap-4">
             <SiteLookupStep
@@ -301,6 +409,8 @@ export default function App() {
               siteClient={displayedSite.result?.site_client ?? displayedSite.siteClient}
               candidateError={state.site.candidateError}
               manual={activeManual}
+              caseCandidates={caseCandidates}
+              caseStale={caseStale}
               selected={displayedCrm}
               isChoosing={state.choosingCrm}
               isSaving={isSaving}
@@ -330,6 +440,20 @@ export default function App() {
             />
           </div>
         </div>
+
+        <MatchingCasesSection
+          openedCase={state.openedCase}
+          hasDraft={hasDraft}
+          disabled={isSaving}
+          isOpening={isOpeningCase}
+          openError={caseOpenError?.siteId === state.openedCase?.siteId ? undefined : openCaseError}
+          onRetryOpen={() => { if (caseOpenError) void loadCase(caseOpenError.siteId, caseOpenError.mode) }}
+          onOpenCase={handleOpenCase}
+          onRetryCase={(item) => void handleRetryCase({ site_id: item.site_id, revision: item.revision })}
+          retryingSiteId={retryingSiteId}
+          retryNotice={retryNotice}
+          retryFailure={retryFailure}
+        />
 
         <SavedLinksSection
           links={savedLinks}

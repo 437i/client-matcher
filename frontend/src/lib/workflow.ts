@@ -1,4 +1,7 @@
-import type { Assessment, CreateLinkRequest, CrmClient, ManualSearchResponse, SiteCandidateSearch, SiteClient } from '@/api/client'
+import type {
+  Assessment, CreateLinkRequest, CrmClient, ManualSearchResponse, MatchingCase, MatchingCaseDetail,
+  SiteCandidateSearch, SiteClient,
+} from '@/api/client'
 
 export type SelectedCrmClient = {
   id: string
@@ -84,12 +87,26 @@ export function parseManualQuery(input: string): ManualQuery {
   return { kind: 'name', query }
 }
 
+export type OpenedCaseState = {
+  siteId: string
+  state: MatchingCase['state']
+  allowedActions: string[]
+  revision: number
+  updatedAt: string
+  linkedCrmId?: string | undefined
+  linkedLinkId?: string | undefined
+  manualOnly: boolean
+  candidates: { crm_id: string; crm?: CrmClient | undefined }[]
+  siteAvailable: boolean
+}
+
 export type WorkflowState = {
   selected?: SelectedCrmClient | undefined
   choosingCrm: boolean
   siteIdInput: string
   site: SiteLookupState
   manual: ManualSearchState
+  openedCase?: OpenedCaseState | undefined
   // Версия меняется даже при повторном выборе той же пары.
   version: number
   assessment?: PairAssessment | undefined
@@ -101,6 +118,29 @@ export type WorkflowState = {
   saveError?: string | undefined
   previousSaveFailures: Pair[]
   reassessmentNotice?: string | undefined
+}
+
+function caseDetailSite(detail: MatchingCaseDetail): SiteClient | undefined {
+  const site = detail.site
+  if (!site || !site.id || !siteRecordMatches(detail.site_id, site.id)) {
+    return undefined
+  }
+  return site
+}
+
+export function mapMatchingCaseDetail(detail: MatchingCaseDetail): OpenedCaseState {
+  return {
+    siteId: detail.site_id,
+    state: detail.state,
+    allowedActions: [...detail.allowed_actions],
+    revision: detail.revision,
+    updatedAt: detail.updated_at,
+    linkedCrmId: detail.linked_crm_id ?? undefined,
+    linkedLinkId: detail.linked_link_id ?? undefined,
+    manualOnly: detail.manual_only,
+    candidates: detail.candidates.map(({ crm_id, crm }) => ({ crm_id, crm: crm ?? undefined })),
+    siteAvailable: caseDetailSite(detail) !== undefined,
+  }
 }
 
 export const initialWorkflowState: WorkflowState = {
@@ -125,6 +165,8 @@ export type WorkflowAction =
   | { type: 'manual-cleared' }
   | { type: 'start-changing-crm' }
   | { type: 'select-crm'; client: SelectedCrmClient }
+  | { type: 'case-opened'; detail: MatchingCaseDetail }
+  | { type: 'case-updated'; detail: MatchingCaseDetail }
   | { type: 'change-site-id'; value: string }
   | { type: 'site-lookup-started'; requestId: number }
   | { type: 'site-lookup-succeeded'; requestId: number; siteId: string; record: SiteRecord }
@@ -208,6 +250,36 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
     case 'select-crm':
       return invalidateAssessment({ ...state, selected: action.client, choosingCrm: false })
 
+    case 'case-opened': {
+      const openedCase = mapMatchingCaseDetail(action.detail)
+      const siteClient = caseDetailSite(action.detail)
+      const site: SiteLookupState = siteClient
+        ? { status: 'loaded', requestedId: openedCase.siteId, siteClient }
+        : {
+            status: 'failed',
+            errorMessage: 'Запись сайта не найдена. Проверьте номер и попробуйте загрузить запись заново.',
+          }
+      return {
+        ...invalidateAssessment({
+          ...state,
+          siteIdInput: openedCase.siteId,
+          site,
+          manual: initialManualSearch,
+          selected: undefined,
+          choosingCrm: false,
+        }),
+        openedCase,
+      }
+    }
+
+    case 'case-updated': {
+      const openedCase = mapMatchingCaseDetail(action.detail)
+      if (!state.openedCase || state.openedCase.siteId !== openedCase.siteId) {
+        return state
+      }
+      return { ...state, openedCase }
+    }
+
     case 'change-site-id': {
       const next = { ...state, siteIdInput: action.value }
       if (state.siteIdInput.trim() === action.value.trim()) {
@@ -216,6 +288,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       const replacingSite = hasActiveSite(state.site) || state.site.numberChanged
       return invalidateAssessment({
         ...next,
+        openedCase: undefined,
         manual: initialManualSearch,
         ...(hasActiveSite(state.site) && { selected: undefined, choosingCrm: false }),
         site: replacingSite ? { status: 'idle', numberChanged: true } : state.site,
@@ -225,6 +298,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
     case 'site-lookup-started':
       return invalidateAssessment({
         ...state,
+        openedCase: undefined,
         manual: initialManualSearch,
         ...(hasActiveSite(state.site) && { selected: undefined, choosingCrm: false }),
         site: {
@@ -360,6 +434,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
           siteIdInput: '',
           site: { status: 'idle' },
           manual: initialManualSearch,
+          openedCase: undefined,
           selected: undefined,
           choosingCrm: false,
         }) : state),
@@ -422,7 +497,14 @@ export function isPairCurrent(state: WorkflowState): boolean {
 export function isPairAlreadySaved(state: WorkflowState): boolean {
   const siteId = currentSiteRecord(state)?.id
   const crmId = state.selected?.id.trim()
-  return state.savedPairs.some((pair) => pair.crmId === crmId && pair.siteId === siteId)
+  if (state.savedPairs.some((pair) => pair.crmId === crmId && pair.siteId === siteId)) {
+    return true
+  }
+  const openedCase = state.openedCase
+  return Boolean(
+    openedCase && openedCase.state === 'linked' && openedCase.siteId === siteId
+      && openedCase.linkedCrmId !== undefined && openedCase.linkedCrmId === crmId,
+  )
 }
 
 export function assessmentExpiry(assessment: PairAssessment | undefined): number | undefined {

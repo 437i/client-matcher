@@ -5,7 +5,10 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 
 import App from '@/App'
-import { setFetchImplementation, type Assessment, type CreateLinkRequest, type CrmClient, type Link, type ManualSearchRequest, type SiteCandidateSearch } from '@/api/client'
+import {
+  setFetchImplementation, type Assessment, type CreateLinkRequest, type CrmClient, type Link,
+  type ManualSearchRequest, type MatchingCase, type MatchingCaseDetail, type SiteCandidateSearch,
+} from '@/api/client'
 
 export type FetchCall = {
   method: string
@@ -130,6 +133,31 @@ export function siteCandidatesPath(siteId: string): string {
 
 export const automaticSearchError = 'Не удалось подобрать карточки автоматически. Найдите ребёнка вручную по ФИО, номеру карточки или ссылке.'
 
+export function matchingCase(overrides: Partial<MatchingCase> = {}): MatchingCase {
+  return {
+    site_id: siteClientB.id,
+    state: 'needs_review',
+    allowed_actions: ['retry_search'],
+    attempt_count: 1,
+    candidate_count: 2,
+    discovered_at: '2026-12-01T10:00:00Z',
+    manual_only: false,
+    revision: 1,
+    updated_at: '2026-12-01T10:05:00Z',
+    ...overrides,
+  }
+}
+
+export function caseDetail(overrides: Partial<MatchingCaseDetail> = {}): MatchingCaseDetail {
+  const base = matchingCase()
+  return {
+    ...base,
+    candidates: [{ crm_id: crmClientA.id, crm: crmClientA }],
+    site: siteClientB,
+    ...overrides,
+  }
+}
+
 export const failedAutomaticSearch: Route = {
   method: 'GET',
   path: siteCandidatesPath(siteClientB.id),
@@ -245,6 +273,11 @@ export function baseRoutes(overrides: Route[] = []): Route[] {
       method: 'GET',
       path: '/api/v1/links',
       handler: () => jsonResponse([]),
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/matching-cases',
+      handler: () => jsonResponse({ items: [] }),
     },
     {
       method: 'POST',
