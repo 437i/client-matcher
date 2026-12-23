@@ -154,3 +154,8 @@ type MatchingLinkRepo interface {
 	SaveLink(context.Context, LinkWrite) (link.ClientLink, error)
 	WasPairRevoked(context.Context, int64, string) (bool, error)
 }
+
+// CaseAutoLinkRepo — узкий порт автоматической записи поверх SaveLink.
+type CaseAutoLinkRepo interface {
+	SaveLink(context.Context, LinkWrite) (link.ClientLink, error)
+}

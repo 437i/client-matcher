@@ -72,23 +72,25 @@ func (w *serviceWorker) wait(ctx context.Context) error {
 	}
 }
 
-func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo, safety ports.CaseSafetyRepo, verifier ports.CRMStrictVerifier) (*services.CaseService, error) {
+func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo, safety ports.CaseSafetyRepo, autoLinker ports.CaseAutoLinkRepo, verifier ports.CRMStrictVerifier) (*services.CaseService, error) {
 	return services.NewCaseService(
 		services.NewClientSearchService(crmRepo, siteRepo),
 		repo,
 		ports.SystemClock{},
 		slog.Default(),
 		services.CaseOptions{
-			Owner:       discoveryOwner(),
-			Lease:       cfg.Lease,
-			Timeout:     cfg.Timeout,
-			MaxAttempts: cfg.MaxAttempts,
-			BackoffBase: cfg.BackoffBase,
-			BackoffMax:  cfg.BackoffMax,
-			IdleWait:    0,
-			Verifier:    verifier,
-			Safety:      safety,
-			SourceKey:   discoverySourceKey,
+			Owner:           discoveryOwner(),
+			Lease:           cfg.Lease,
+			Timeout:         cfg.Timeout,
+			MaxAttempts:     cfg.MaxAttempts,
+			BackoffBase:     cfg.BackoffBase,
+			BackoffMax:      cfg.BackoffMax,
+			IdleWait:        0,
+			Verifier:        verifier,
+			Safety:          safety,
+			SourceKey:       discoverySourceKey,
+			AutoLinkEnabled: cfg.AutoLinkEnabled,
+			AutoLinker:      autoLinker,
 		},
 	)
 }
@@ -201,7 +203,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		verifier, _ := crmRepo.(ports.CRMStrictVerifier)
-		caseService, err := newCaseService(cfg.Discovery, crmRepo, siteRepo, linkRepo, linkRepo, verifier)
+		caseService, err := newCaseService(cfg.Discovery, crmRepo, siteRepo, linkRepo, linkRepo, linkRepo, verifier)
 		if err != nil {
 			return err
 		}

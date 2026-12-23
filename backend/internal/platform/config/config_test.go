@@ -10,7 +10,7 @@ import (
 
 func TestMain(m *testing.M) {
 	for _, key := range []string{
-		"DISCOVERY_ENABLED", "DISCOVERY_INTERVAL", "DISCOVERY_BATCH_SIZE", "DISCOVERY_MAX_BASELINE_IDS", "DISCOVERY_OVERLAP",
+		"DISCOVERY_ENABLED", "AUTO_LINK_ENABLED", "DISCOVERY_INTERVAL", "DISCOVERY_BATCH_SIZE", "DISCOVERY_MAX_BASELINE_IDS", "DISCOVERY_OVERLAP",
 		"RECONCILIATION_INTERVAL", "WORKER_CONCURRENCY", "MAX_ATTEMPTS",
 		"DISCOVERY_BACKOFF_BASE", "DISCOVERY_BACKOFF_MAX", "VERIFICATION_MAX_PAGES", "VERIFICATION_TIMEOUT",
 		"DISCOVERY_LEASE", "DISCOVERY_TIMEOUT",
@@ -484,6 +484,66 @@ func TestDiscoveryParameterInvariants(t *testing.T) {
 			t.Fatalf("reconciliation equal to interval rejected: %v", err)
 		}
 	})
+}
+
+func TestAutoLinkEnabled(t *testing.T) {
+	t.Run("default false", func(t *testing.T) {
+		setDirectCSVEnv(t)
+		cfg, err := Load()
+		if err != nil || cfg.Discovery.AutoLinkEnabled {
+			t.Fatalf("default auto link flag: enabled=%t err=%v", cfg.Discovery.AutoLinkEnabled, err)
+		}
+		setDirectPostgresEnv(t)
+		t.Setenv("DISCOVERY_ENABLED", "true")
+		cfg, err = Load()
+		if err != nil || cfg.Discovery.AutoLinkEnabled || !cfg.Discovery.Enabled {
+			t.Fatalf("auto link default with discovery enabled: cfg=%+v err=%v", cfg.Discovery, err)
+		}
+	})
+	t.Run("true and false", func(t *testing.T) {
+		setDirectPostgresEnv(t)
+		t.Setenv("DISCOVERY_ENABLED", "true")
+		t.Setenv("AUTO_LINK_ENABLED", "true")
+		cfg, err := Load()
+		if err != nil || !cfg.Discovery.AutoLinkEnabled || !cfg.Discovery.Enabled {
+			t.Fatalf("auto link true: cfg=%+v err=%v", cfg.Discovery, err)
+		}
+		t.Setenv("AUTO_LINK_ENABLED", "false")
+		cfg, err = Load()
+		if err != nil || cfg.Discovery.AutoLinkEnabled || !cfg.Discovery.Enabled {
+			t.Fatalf("auto link false: cfg=%+v err=%v", cfg.Discovery, err)
+		}
+	})
+	for _, raw := range []string{"maybe", "TRUE", "1", "", " true "} {
+		t.Run("invalid/"+raw, func(t *testing.T) {
+			setDirectPostgresEnv(t)
+			t.Setenv("DISCOVERY_ENABLED", "true")
+			t.Setenv("AUTO_LINK_ENABLED", raw)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AUTO_LINK_ENABLED must be true or false") {
+				t.Fatalf("invalid AUTO_LINK_ENABLED accepted: %v", err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		set  func(*testing.T)
+	}{
+		{"unset discovery", func(t *testing.T) { setDirectPostgresEnv(t) }},
+		{"disabled discovery", func(t *testing.T) {
+			setDirectPostgresEnv(t)
+			t.Setenv("DISCOVERY_ENABLED", "false")
+		}},
+		{"csv site", func(t *testing.T) { setDirectCSVEnv(t) }},
+	} {
+		t.Run("requires discovery/"+tc.name, func(t *testing.T) {
+			tc.set(t)
+			t.Setenv("AUTO_LINK_ENABLED", "true")
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "AUTO_LINK_ENABLED") || !strings.Contains(err.Error(), "DISCOVERY_ENABLED") {
+				t.Fatalf("auto link without discovery: %v", err)
+			}
+		})
+	}
 }
 
 func TestDiscoveryEnabledRequiresSitePostgres(t *testing.T) {

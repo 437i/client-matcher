@@ -12,7 +12,10 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 )
 
-var _ ports.MatchingLinkRepo = (*PGLinkRepo)(nil)
+var (
+	_ ports.MatchingLinkRepo = (*PGLinkRepo)(nil)
+	_ ports.CaseAutoLinkRepo = (*PGLinkRepo)(nil)
+)
 
 func (r *PGLinkRepo) SaveLink(ctx context.Context, w ports.LinkWrite) (link.ClientLink, error) {
 	var saved link.ClientLink
@@ -85,6 +88,10 @@ func saveLink(ctx context.Context, tx pgx.Tx, w ports.LinkWrite, requireInsert b
 		err = tx.QueryRow(ctx, "SELECT id,crm_id,site_id,created_at FROM client_links WHERE site_id=$1", d.SiteID).Scan(&saved.ID, &saved.CRMID, &saved.SiteID, &saved.CreatedAt)
 		if err == nil {
 			if !requireInsert && saved.CRMID == d.CRMID {
+				if w.AutomaticLease != nil {
+					_, err = tx.Exec(ctx, "UPDATE matching_cases SET state='linked',reason_code=NULL,manual_only=manual_only,linked_link_id=$2,linked_crm_id=$3,revision=revision+1,lease_owner=NULL,lease_until=NULL,next_attempt_at=NULL,updated_at=clock_timestamp() WHERE site_id=$1", d.SiteID, saved.ID, saved.CRMID)
+					return saved, err
+				}
 				return saved, nil
 			}
 			return saved, link.ErrSiteAlreadyLinked

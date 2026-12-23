@@ -715,3 +715,217 @@ func TestCaseShadowAutoLinkPostgresIntegration(t *testing.T) {
 		t.Fatalf("manual retry created %d links", n)
 	}
 }
+
+func TestAutoLinkPostgresIntegration(t *testing.T) {
+	dsn := os.Getenv("CLIENT_MATCHER_MATCHING_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set CLIENT_MATCHER_MATCHING_TEST_DSN to disposable empty synthetic PostgreSQL")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var empty bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('client_links') IS NULL AND to_regclass('goose_db_version') IS NULL").Scan(&empty); err != nil || !empty {
+		t.Fatalf("requires empty database: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, "DROP TABLE IF EXISTS matching_events, matching_cases, site_discovery_baseline_ids, site_discovery, client_links, goose_db_version CASCADE")
+		_, _ = pool.Exec(cleanupCtx, "DROP FUNCTION IF EXISTS reject_matching_event_mutation()")
+	})
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	repo := NewPGLinkRepo(pool)
+	exec("INSERT INTO site_discovery(source_key,initialized_at,auto_write_paused) VALUES ('site',clock_timestamp(),false)")
+
+	// Auto-write pause is checked authoritatively in the final transaction.
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (200,'pending',0)")
+	claimed200, lease200, err := repo.ClaimCase(ctx, "worker", time.Minute)
+	if err != nil || claimed200.SiteID != 200 {
+		t.Fatalf("claim paused case = %+v / %+v err=%v", claimed200, lease200, err)
+	}
+	exec("UPDATE site_discovery SET auto_write_paused=true WHERE source_key='site'")
+	_, err = repo.SaveLink(ctx, ports.LinkWrite{
+		Decision:       link.Decision{CRMID: "auto-paused", SiteID: 200, RuleVersion: matcher.StrictRuleVersion},
+		AutomaticLease: &lease200,
+		SourceKey:      "site",
+	})
+	if !errors.Is(err, ports.ErrAutomaticBlocked) {
+		t.Fatalf("paused automatic save = %v, want ErrAutomaticBlocked", err)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=200"); n != 0 {
+		t.Fatalf("paused automatic save created %d links", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=200 AND event_type='auto_linked'"); n != 0 {
+		t.Fatalf("paused automatic save wrote %d auto_linked events", n)
+	}
+	if n := count("SELECT count(*) FROM matching_cases WHERE site_id=200 AND state='linked'"); n != 0 {
+		t.Fatalf("paused automatic save marked case linked")
+	}
+	exec("UPDATE site_discovery SET auto_write_paused=false WHERE source_key='site'")
+	exec("UPDATE matching_cases SET state='needs_review',manual_only=true,lease_owner=NULL,lease_until=NULL WHERE site_id=200")
+
+	// Successful automatic write records origin/rule/event and links the case.
+	exec("INSERT INTO matching_cases(site_id,state,manual_only,revision,lease_owner,lease_until,generation,attempt_count) VALUES (201,'pending',false,5,'auto-a',clock_timestamp()+interval '5 minutes',3,1)")
+	autoLease := ports.Lease{Owner: "auto-a", Generation: 3, Revision: 5}
+	saved, err := repo.SaveLink(ctx, ports.LinkWrite{
+		Decision:       link.Decision{CRMID: "auto-201", SiteID: 201, RuleVersion: matcher.StrictRuleVersion},
+		AutomaticLease: &autoLease,
+		SourceKey:      "site",
+	})
+	if err != nil {
+		t.Fatalf("automatic save: %v", err)
+	}
+	if saved.CRMID != "auto-201" || saved.SiteID != 201 {
+		t.Fatalf("saved link = %+v", saved)
+	}
+	var origin string
+	var decisionRuleVersion, assessmentRuleVersion *int
+	var manuallyConfirmed bool
+	var confirmationReason *string
+	var confirmationCodes []string
+	var confirmedAt *time.Time
+	if err := pool.QueryRow(ctx, "SELECT decision_origin,decision_rule_version,manually_confirmed,confirmation_reason,confirmation_codes,confirmed_at,assessment_rule_version FROM client_links WHERE id=$1", saved.ID).
+		Scan(&origin, &decisionRuleVersion, &manuallyConfirmed, &confirmationReason, &confirmationCodes, &confirmedAt, &assessmentRuleVersion); err != nil {
+		t.Fatal(err)
+	}
+	if origin != "automatic" || decisionRuleVersion == nil || *decisionRuleVersion != matcher.StrictRuleVersion ||
+		manuallyConfirmed || confirmationReason != nil || len(confirmationCodes) != 0 || confirmedAt != nil || assessmentRuleVersion != nil {
+		t.Fatalf("automatic link audit origin=%q rule=%v confirmed=%v reason=%v codes=%v at=%v assessment=%v",
+			origin, decisionRuleVersion, manuallyConfirmed, confirmationReason, confirmationCodes, confirmedAt, assessmentRuleVersion)
+	}
+	var actorType string
+	var actorRef *string
+	var eventLinkID string
+	var eventCRMID *string
+	var eventRuleVersion *int
+	if err := pool.QueryRow(ctx, "SELECT actor_type,actor_ref,link_id, crm_id,rule_version FROM matching_events WHERE site_id=201 AND event_type='auto_linked'").
+		Scan(&actorType, &actorRef, &eventLinkID, &eventCRMID, &eventRuleVersion); err != nil {
+		t.Fatal(err)
+	}
+	if actorType != "automatic" || (actorRef != nil && *actorRef != "") || eventLinkID != saved.ID.String() ||
+		eventCRMID == nil || *eventCRMID != "auto-201" || eventRuleVersion == nil || *eventRuleVersion != matcher.StrictRuleVersion {
+		t.Fatalf("auto_linked event actor=%q ref=%v link=%q crm=%v rule=%v", actorType, actorRef, eventLinkID, eventCRMID, eventRuleVersion)
+	}
+	detail, err := repo.GetCase(ctx, 201)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.State != "linked" || detail.ReasonCode != nil || detail.ManualOnly ||
+		detail.LinkedLinkID == nil || *detail.LinkedLinkID != saved.ID ||
+		detail.LinkedCRMID == nil || *detail.LinkedCRMID != "auto-201" ||
+		detail.NextAttemptAt != nil || detail.Revision != 6 ||
+		count("SELECT count(*) FROM matching_cases WHERE site_id=201 AND lease_owner IS NULL AND lease_until IS NULL") != 1 {
+		t.Fatalf("case after automatic save = %+v", detail)
+	}
+
+	// Idempotent repeat of the same pair updates the case without a second event.
+	exec("UPDATE matching_cases SET state='pending',reason_code=NULL,manual_only=false,linked_link_id=NULL,linked_crm_id=NULL,lease_owner='auto-b',lease_until=clock_timestamp()+interval '5 minutes',generation=9,revision=20 WHERE site_id=201")
+	repeatLease := ports.Lease{Owner: "auto-b", Generation: 9, Revision: 20}
+	repeated, err := repo.SaveLink(ctx, ports.LinkWrite{
+		Decision:       link.Decision{CRMID: "auto-201", SiteID: 201, RuleVersion: matcher.StrictRuleVersion},
+		AutomaticLease: &repeatLease,
+		SourceKey:      "site",
+	})
+	if err != nil {
+		t.Fatalf("idempotent automatic save: %v", err)
+	}
+	if repeated.ID != saved.ID {
+		t.Fatalf("idempotent automatic save changed link id: %v != %v", repeated.ID, saved.ID)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=201"); n != 1 {
+		t.Fatalf("active links after repeat = %d, want 1", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=201 AND crm_id='auto-201' AND event_type='auto_linked'"); n != 1 {
+		t.Fatalf("auto_linked events after repeat = %d, want 1", n)
+	}
+	detail, err = repo.GetCase(ctx, 201)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.State != "linked" || detail.ManualOnly || detail.Revision != 21 ||
+		detail.LinkedLinkID == nil || *detail.LinkedLinkID != saved.ID ||
+		detail.LinkedCRMID == nil || *detail.LinkedCRMID != "auto-201" ||
+		count("SELECT count(*) FROM matching_cases WHERE site_id=201 AND lease_owner IS NULL AND lease_until IS NULL") != 1 {
+		t.Fatalf("case after idempotent automatic save = %+v", detail)
+	}
+
+	// SetAutoWritePaused writes one event per actual transition.
+	if err := repo.SetAutoWritePaused(ctx, "site", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetAutoWritePaused(ctx, "site", true); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE event_type='auto_paused'"); n != 1 {
+		t.Fatalf("auto_paused events = %d, want 1", n)
+	}
+	// Shadow case created while paused must not be backfilled after resume.
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (202,'pending',0)")
+	claimed202, lease202, err := repo.ClaimCase(ctx, "worker", time.Minute)
+	if err != nil || claimed202.SiteID != 202 {
+		t.Fatalf("claim shadow case = %+v / %+v err=%v", claimed202, lease202, err)
+	}
+	completedAt := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	reviewReason, completedStatus, verifyStatus := "would_auto_link", "completed", "complete"
+	if err := repo.FinishCase(ctx, 202, lease202, ports.CaseResult{
+		State:                    "needs_review",
+		ReasonCode:               &reviewReason,
+		SearchStatus:             &completedStatus,
+		SearchCompletedAt:        &completedAt,
+		CandidateIDs:             []string{"auto-202"},
+		CandidateCount:           1,
+		VerificationStatus:       &verifyStatus,
+		VerificationCheckedCount: 5,
+		EligibleCount:            1,
+		ShadowAutoLink: &ports.ShadowAutoLink{
+			CRMID: "auto-202", RuleVersion: matcher.StrictRuleVersion, Coverage: "complete", Mode: "day_and_full",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetAutoWritePaused(ctx, "site", false); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE event_type='auto_resumed'"); n != 1 {
+		t.Fatalf("auto_resumed events = %d, want 1", n)
+	}
+	if _, _, err := repo.ClaimCase(ctx, "worker", time.Minute); !errors.Is(err, ports.ErrCaseNotFound) {
+		t.Fatalf("resumed worker claimed old shadow case: %v", err)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=202"); n != 0 {
+		t.Fatalf("old shadow case created %d links", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=202 AND event_type='auto_linked'"); n != 0 {
+		t.Fatalf("old shadow case wrote %d auto_linked events", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=202 AND event_type='would_auto_link'"); n != 1 {
+		t.Fatalf("old shadow events = %d, want 1", n)
+	}
+}

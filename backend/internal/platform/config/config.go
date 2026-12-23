@@ -35,6 +35,7 @@ type Config struct {
 
 type DiscoveryConfig struct {
 	Enabled                bool
+	AutoLinkEnabled        bool
 	Interval               time.Duration
 	BatchSize              int
 	MaxBaselineIDs         int
@@ -193,6 +194,15 @@ func (r *envReader) discovery(siteSource string) DiscoveryConfig {
 			r.errs = append(r.errs, errors.New("DISCOVERY_ENABLED must be true or false"))
 		}
 	}
+	if raw, present := os.LookupEnv("AUTO_LINK_ENABLED"); present {
+		switch raw {
+		case "true":
+			cfg.AutoLinkEnabled = true
+		case "false":
+		default:
+			r.errs = append(r.errs, errors.New("AUTO_LINK_ENABLED must be true or false"))
+		}
+	}
 	cfg.Interval = r.positiveDuration("DISCOVERY_INTERVAL", "5m")
 	cfg.BatchSize = r.boundedInt("DISCOVERY_BATCH_SIZE", 100, 1, 1000)
 	cfg.MaxBaselineIDs = r.boundedInt("DISCOVERY_MAX_BASELINE_IDS", 500000, 1, 10000000)
@@ -220,6 +230,9 @@ func (r *envReader) discovery(siteSource string) DiscoveryConfig {
 	}
 	if cfg.Enabled && siteSource != SitePostgres {
 		r.errs = append(r.errs, errors.New("DISCOVERY_ENABLED=true requires SITE_SOURCE=postgres"))
+	}
+	if cfg.AutoLinkEnabled && !cfg.Enabled {
+		r.errs = append(r.errs, errors.New("AUTO_LINK_ENABLED=true requires DISCOVERY_ENABLED=true"))
 	}
 	return cfg
 }

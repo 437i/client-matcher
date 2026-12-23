@@ -133,7 +133,7 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 			return err
 		}
 		verifier, _ := crm.(ports.CRMStrictVerifier)
-		caseService, err := newCaseService(cfg.Discovery, crm, sitePG.NewSiteRepo(p.site), linkRepo, linkRepo, verifier)
+		caseService, err := newCaseService(cfg.Discovery, crm, sitePG.NewSiteRepo(p.site), linkRepo, linkRepo, linkRepo, verifier)
 		if err != nil {
 			p.close()
 			return err

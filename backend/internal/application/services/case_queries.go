@@ -504,11 +504,12 @@ func (s *CaseQueryService) performManualRetrySearch(parent context.Context, site
 		if parent.Err() != nil {
 			return ports.CaseResult{}
 		}
-		return classifyStrictVerification(searchCtx, base, verifyResult, verifyErr, strictVerificationClassifyOptions{
+		result, _ := classifyStrictVerification(searchCtx, base, verifyResult, verifyErr, strictVerificationClassifyOptions{
 			manual: true,
 			now:    now,
 			siteID: siteID,
 		})
+		return result
 	default:
 		return manualTechnicalResult(caseReasonSourceError, caseSearchStatusFailed)
 	}
