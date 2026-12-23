@@ -48,7 +48,7 @@ func correctionServer(t *testing.T, crm ports.CRMReader, site ports.SiteReader, 
 	t.Helper()
 	clock := ports.SystemClock{}
 	svc := services.NewClientLinkService(crm, site, repo, outbound.NewHMACToken([32]byte{1}, clock), clock)
-	srv, err := web.NewRouter(handlers.NewClientHandler(services.NewClientSearchService(crm, site)), handlers.NewLinkHandler(svc, enabled), handlers.NewAssessmentHandler(svc, enabled), handlers.NewHealthHandler(func(context.Context) error { return nil }))
+	srv, err := web.NewRouter(handlers.NewClientHandler(services.NewClientSearchService(crm, site)), handlers.NewLinkHandler(svc, enabled), handlers.NewAssessmentHandler(svc, enabled), defaultCaseHandler(t), handlers.NewHealthHandler(func(context.Context) error { return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}

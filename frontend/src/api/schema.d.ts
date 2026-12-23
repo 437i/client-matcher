@@ -886,6 +886,311 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/matching-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Список дел сопоставления
+         * @description Возвращает дела из собственной БД приложения без чтения SITE/CRM. scope=open включает все состояния кроме linked, scope=closed — только linked. state — необязательный список состояний через запятую; он пересекается со scope. Пустое пересечение возвращает пустой items. Сортировка updated_at DESC, site_id DESC. Пагинация через limit и непрозрачный cursor из next_cursor.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description open или closed */
+                    scope: "open" | "closed";
+                    /** @description Состояния через запятую: pending,retry_wait,needs_review,no_candidates,insufficient_data,search_failed,linked */
+                    state?: string;
+                    /** @description Количество дел от 1 до 100, по умолчанию 50 */
+                    limit?: number;
+                    /** @description Непрозрачный курсор из next_cursor */
+                    cursor?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.CaseListResponse"];
+                    };
+                };
+                /** @description invalid_query */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_canceled */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description internal_error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matching-cases/{site_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Дело сопоставления
+         * @description Возвращает сохранённое дело и актуальные карточки SITE/CRM по сохранённым ID без запуска поиска и без сохранения связи. Отсутствующая карточка SITE или CRM даёт null при сохранении ID; недоступность источника возвращает ошибку. Первое открытие фиксирует first_opened_at идемпотентно.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
+                     * @example 3586
+                     */
+                    site_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.CaseDetailResponse"];
+                    };
+                };
+                /** @description invalid_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description case_not_found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_canceled */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description internal_error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description invalid_source_client_data или crm_source_invalid_response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description site_source_unavailable или crm_source_unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/matching-cases/{site_id}/retry-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Повторить поиск по делу
+         * @description Синхронно перечитывает актуальную запись SITE и выполняет поиск кандидатов CRM. Дело получает manual_only=true, связь не создаётся. Требуется текущая ревизия дела; при конфликте ревизии, активной lease или недоступном состоянии возвращается 409 без изменения дела и без событий.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /**
+                     * @description Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.
+                     * @example 3586
+                     */
+                    site_id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Ожидаемая ревизия дела */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handlers.RetrySearchRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.CaseResponse"];
+                    };
+                };
+                /** @description invalid_body или invalid_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description case_not_found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description revision_conflict или case_not_retryable */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_too_large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description request_canceled */
+                499: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description internal_error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+                /** @description timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handlers.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/site-clients/{id}": {
         parameters: {
             query?: never;
@@ -1200,6 +1505,57 @@ export interface components {
             full_name?: string;
             id?: string;
         };
+        "handlers.CaseCandidateResponse": {
+            crm?: components["schemas"]["handlers.CRMClientResponse"] | null;
+            crm_id: string;
+        };
+        "handlers.CaseDetailResponse": {
+            active_link?: components["schemas"]["handlers.LinkResponse"] | null;
+            allowed_actions: string[];
+            attempt_count: number;
+            candidate_count: number;
+            candidates: components["schemas"]["handlers.CaseCandidateResponse"][];
+            discovered_at: string;
+            first_opened_at?: string | null;
+            linked_crm_id?: string | null;
+            linked_link_id?: string | null;
+            manual_only: boolean;
+            reason_code?: string | null;
+            retry_at?: string | null;
+            revision: number;
+            search_completed_at?: string | null;
+            search_status?: string | null;
+            site?: components["schemas"]["handlers.SiteClientResponse"] | null;
+            site_id: string;
+            source_created_at?: string | null;
+            /** @enum {string} */
+            state: "pending" | "retry_wait" | "needs_review" | "no_candidates" | "insufficient_data" | "search_failed" | "linked";
+            updated_at: string;
+        };
+        "handlers.CaseListResponse": {
+            items: components["schemas"]["handlers.CaseResponse"][];
+            next_cursor?: string | null;
+        };
+        "handlers.CaseResponse": {
+            allowed_actions: string[];
+            attempt_count: number;
+            candidate_count: number;
+            discovered_at: string;
+            first_opened_at?: string | null;
+            linked_crm_id?: string | null;
+            linked_link_id?: string | null;
+            manual_only: boolean;
+            reason_code?: string | null;
+            retry_at?: string | null;
+            revision: number;
+            search_completed_at?: string | null;
+            search_status?: string | null;
+            site_id: string;
+            source_created_at?: string | null;
+            /** @enum {string} */
+            state: "pending" | "retry_wait" | "needs_review" | "no_candidates" | "insufficient_data" | "search_failed" | "linked";
+            updated_at: string;
+        };
         "handlers.CreateRequest": {
             /** @description Актуальный токен оценки для ready и requires_confirmation. */
             assessment_token: string;
@@ -1260,6 +1616,9 @@ export interface components {
             reason?: string | null;
             /** @description SiteID — строка десятичного целого от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы. */
             site_id: string;
+        };
+        "handlers.RetrySearchRequest": {
+            expected_revision: number;
         };
         "handlers.RevokeLinkRequest": {
             /** @description Необязательный комментарий от 0 до 1000 Unicode-символов после удаления внешних пробелов. */

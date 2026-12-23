@@ -42,6 +42,14 @@ func mapError(err error) apiError {
 		return apiError{http.StatusBadRequest, "query_empty", "Введите имя клиента"}
 	case errors.Is(err, services.ErrInvalidID):
 		return apiError{400, "invalid_id", "Укажите оба ID"}
+	case errors.Is(err, services.ErrInvalidCaseQuery):
+		return apiError{http.StatusBadRequest, "invalid_query", "Проверьте параметры запроса"}
+	case errors.Is(err, ports.ErrCaseNotFound):
+		return apiError{http.StatusNotFound, "case_not_found", "Дело не найдено"}
+	case errors.Is(err, ports.ErrRevisionConflict):
+		return apiError{http.StatusConflict, "revision_conflict", "Дело изменилось. Обновите данные и повторите действие"}
+	case errors.Is(err, ports.ErrCaseNotRetryable):
+		return apiError{http.StatusConflict, "case_not_retryable", "Повтор поиска недоступен для этого дела"}
 	case errors.Is(err, services.ErrAssessmentTokenRequired):
 		return apiError{http.StatusBadRequest, "assessment_token_required", "Проверьте пару заново и сохраните связь"}
 	case errors.Is(err, ports.ErrAssessmentExpired):

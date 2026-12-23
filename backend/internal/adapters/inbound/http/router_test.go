@@ -123,6 +123,7 @@ func newTestServerWithSiteCSV(t *testing.T, linkRepo *memLinkRepo, siteCSVData s
 		handlers.NewClientHandler(services.NewClientSearchService(crmRepo, siteRepo)),
 		handlers.NewLinkHandler(svc, true),
 		handlers.NewAssessmentHandler(svc, true),
+		defaultCaseHandler(t),
 		handlers.NewHealthHandler(func(context.Context) error { return nil }),
 	)
 	if err != nil {
@@ -404,6 +405,7 @@ func newSiteCandidateTestServer(t *testing.T, crm ports.CRMReader, site ports.Si
 		handlers.NewClientHandler(services.NewClientSearchService(crm, site)),
 		handlers.NewLinkHandler(linkService, true),
 		handlers.NewAssessmentHandler(linkService, true),
+		defaultCaseHandler(t),
 		handlers.NewHealthHandler(func(context.Context) error { return nil }),
 	)
 	if err != nil {

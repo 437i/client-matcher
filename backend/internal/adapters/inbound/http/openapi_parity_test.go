@@ -1174,10 +1174,15 @@ func newParityServer(t *testing.T, crm ports.CRMReader, site *stubSite, links *s
 func newParityServerWithClock(t *testing.T, crm ports.CRMReader, site *stubSite, links *stubLink, healthErr error, clock ports.Clock) *gin.Engine {
 	t.Helper()
 	svc := services.NewClientLinkService(crm, site, links, tokenOutbound.NewHMACToken([32]byte{1}, clock), clock)
+	caseSvc, err := services.NewCaseQueryService(&stubCaseRepo{}, services.NewClientSearchService(crm, site), clock, nil, services.CaseQueryOptions{})
+	if err != nil {
+		t.Fatalf("собрать сервис дел: %v", err)
+	}
 	srv, err := web.NewRouter(
 		handlers.NewClientHandler(services.NewClientSearchService(crm, site)),
 		handlers.NewLinkHandler(svc, true),
 		handlers.NewAssessmentHandler(svc, true),
+		handlers.NewCaseHandler(caseSvc),
 		handlers.NewHealthHandler(func(context.Context) error { return healthErr }),
 	)
 	if err != nil {

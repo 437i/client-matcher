@@ -16,6 +16,7 @@ import (
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
+	"github.com/437i/client-matcher/backend/internal/domain/link"
 )
 
 var caseBaseTime = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -137,6 +138,18 @@ func (r *caseRepoFake) GetCase(context.Context, int64) (ports.MatchingCase, erro
 
 func (r *caseRepoFake) ListCases(context.Context, ports.CaseFilter) ([]ports.MatchingCase, error) {
 	return nil, nil
+}
+
+func (r *caseRepoFake) MarkCaseOpened(context.Context, int64) (ports.MatchingCase, error) {
+	return ports.MatchingCase{}, ports.ErrCaseNotFound
+}
+
+func (r *caseRepoFake) ActiveLinkBySite(context.Context, int64) (link.ClientLink, error) {
+	return link.ClientLink{}, link.ErrNotFound
+}
+
+func (r *caseRepoFake) ApplyManualRetry(context.Context, int64, int64, ports.CaseResult) (ports.MatchingCase, error) {
+	return ports.MatchingCase{}, ports.ErrCaseNotFound
 }
 
 func (r *caseRepoFake) finishCount() int {

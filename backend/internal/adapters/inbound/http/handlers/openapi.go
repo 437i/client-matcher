@@ -15,5 +15,7 @@ package handlers
 //	@tag.description	Клиенты сайта.
 //	@tag.name		links
 //	@tag.description	Связи между клиентом CRM и клиентом сайта.
+//	@tag.name		matching-cases
+//	@tag.description	Дела сопоставления записей сайта и CRM.
 //	@tag.name		system
 //	@tag.description	Служебные endpoints.

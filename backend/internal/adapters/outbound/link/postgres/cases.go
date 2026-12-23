@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
+	"github.com/437i/client-matcher/backend/internal/domain/link"
 )
 
 var _ ports.CaseRepo = (*PGLinkRepo)(nil)
@@ -48,7 +49,7 @@ func (r *PGLinkRepo) GetCase(ctx context.Context, id int64) (ports.MatchingCase,
 }
 func (r *PGLinkRepo) ListCases(ctx context.Context, f ports.CaseFilter) ([]ports.MatchingCase, error) {
 	limit := f.Limit
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 {
 		limit = 100
 	}
 	rows, err := r.pool.Query(ctx, "SELECT "+caseColumns+" FROM matching_cases WHERE (COALESCE(cardinality($1::text[]),0)=0 OR state=ANY($1)) AND ($2::timestamptz IS NULL OR (updated_at,site_id)<($2,$3)) ORDER BY updated_at DESC,site_id DESC LIMIT $4", f.States, f.BeforeUpdatedAt, f.BeforeSiteID, limit)
@@ -60,4 +61,86 @@ func (r *PGLinkRepo) ListCases(ctx context.Context, f ports.CaseFilter) ([]ports
 		err := row.Scan(caseFields(&c)...)
 		return c, err
 	})
+}
+
+func (r *PGLinkRepo) MarkCaseOpened(ctx context.Context, id int64) (ports.MatchingCase, error) {
+	var c ports.MatchingCase
+	err := r.pool.QueryRow(ctx, "UPDATE matching_cases SET first_opened_at=COALESCE(first_opened_at,clock_timestamp()) WHERE site_id=$1 RETURNING "+caseColumns, id).Scan(caseFields(&c)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ports.MatchingCase{}, ports.ErrCaseNotFound
+	}
+	return c, err
+}
+
+func (r *PGLinkRepo) ActiveLinkBySite(ctx context.Context, siteID int64) (link.ClientLink, error) {
+	var saved link.ClientLink
+	err := r.pool.QueryRow(ctx, "SELECT id,crm_id,site_id,created_at FROM client_links WHERE site_id=$1", siteID).Scan(&saved.ID, &saved.CRMID, &saved.SiteID, &saved.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return link.ClientLink{}, link.ErrNotFound
+	}
+	if err != nil {
+		return link.ClientLink{}, err
+	}
+	return saved, nil
+}
+
+func retryableCaseState(state string) bool {
+	switch state {
+	case "needs_review", "no_candidates", "insufficient_data", "search_failed":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *PGLinkRepo) ApplyManualRetry(ctx context.Context, id int64, expectedRevision int64, result ports.CaseResult) (ports.MatchingCase, error) {
+	var c ports.MatchingCase
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockSite(ctx, tx, id); err != nil {
+			return err
+		}
+		var state string
+		var revision int64
+		var leaseActive bool
+		err := tx.QueryRow(ctx, "SELECT state,revision,COALESCE(lease_owner,'')<>'' AND (lease_until IS NULL OR lease_until>clock_timestamp()) FROM matching_cases WHERE site_id=$1 FOR UPDATE", id).Scan(&state, &revision, &leaseActive)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.ErrCaseNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if revision != expectedRevision || leaseActive {
+			return ports.ErrRevisionConflict
+		}
+		if !retryableCaseState(state) || !retryableCaseState(result.State) {
+			return ports.ErrCaseNotRetryable
+		}
+		var hasLink bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM client_links WHERE site_id=$1)", id).Scan(&hasLink); err != nil {
+			return err
+		}
+		if hasLink {
+			return ports.ErrCaseNotRetryable
+		}
+		err = tx.QueryRow(ctx, "UPDATE matching_cases SET state=$3,reason_code=$4,manual_only=true,search_status=$5,search_completed_at=COALESCE($6,search_completed_at),candidate_ids=COALESCE($7,candidate_ids),candidate_count=CASE WHEN $7::text[] IS NULL THEN candidate_count ELSE $8 END,verification_status=CASE WHEN $9::text IS NULL THEN verification_status ELSE $9 END,verification_checked_count=CASE WHEN $9::text IS NULL THEN verification_checked_count ELSE $10 END,eligible_count=CASE WHEN $9::text IS NULL THEN eligible_count ELSE $11 END,next_attempt_at=NULL,attempt_count=attempt_count+1,revision=revision+1,lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE site_id=$1 AND revision=$2 RETURNING "+caseColumns, id, expectedRevision, result.State, result.ReasonCode, result.SearchStatus, result.SearchCompletedAt, result.CandidateIDs, result.CandidateCount, result.VerificationStatus, result.VerificationCheckedCount, result.EligibleCount).Scan(caseFields(&c)...)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.ErrRevisionConflict
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO matching_events(event_type,actor_type,site_id) VALUES ('retry_requested','manual',$1)", id); err != nil {
+			return err
+		}
+		eventType := "search_completed"
+		if result.State == "search_failed" {
+			eventType = "source_error"
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO matching_events(event_type,actor_type,site_id,reason_code) VALUES ($2,'manual',$1,$3)", id, eventType, result.ReasonCode)
+		return err
+	})
+	if err != nil {
+		return ports.MatchingCase{}, err
+	}
+	return c, nil
 }

@@ -165,6 +165,284 @@
                 ],
                 "type": "object"
             },
+            "handlers.CaseCandidateResponse": {
+                "properties": {
+                    "crm": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.CRMClientResponse"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "crm_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "crm_id"
+                ],
+                "type": "object"
+            },
+            "handlers.CaseDetailResponse": {
+                "properties": {
+                    "active_link": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.LinkResponse"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "allowed_actions": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "attempt_count": {
+                        "type": "integer"
+                    },
+                    "candidate_count": {
+                        "type": "integer"
+                    },
+                    "candidates": {
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.CaseCandidateResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "discovered_at": {
+                        "type": "string"
+                    },
+                    "first_opened_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "linked_crm_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "linked_link_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "manual_only": {
+                        "type": "boolean"
+                    },
+                    "reason_code": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "retry_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "search_completed_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "search_status": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "site": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/handlers.SiteClientResponse"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "site_id": {
+                        "type": "string"
+                    },
+                    "source_created_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "state": {
+                        "enum": [
+                            "pending",
+                            "retry_wait",
+                            "needs_review",
+                            "no_candidates",
+                            "insufficient_data",
+                            "search_failed",
+                            "linked"
+                        ],
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "allowed_actions",
+                    "attempt_count",
+                    "candidate_count",
+                    "candidates",
+                    "discovered_at",
+                    "manual_only",
+                    "revision",
+                    "site_id",
+                    "state",
+                    "updated_at"
+                ],
+                "type": "object"
+            },
+            "handlers.CaseListResponse": {
+                "properties": {
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/handlers.CaseResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "next_cursor": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                },
+                "required": [
+                    "items"
+                ],
+                "type": "object"
+            },
+            "handlers.CaseResponse": {
+                "properties": {
+                    "allowed_actions": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "attempt_count": {
+                        "type": "integer"
+                    },
+                    "candidate_count": {
+                        "type": "integer"
+                    },
+                    "discovered_at": {
+                        "type": "string"
+                    },
+                    "first_opened_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "linked_crm_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "linked_link_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "manual_only": {
+                        "type": "boolean"
+                    },
+                    "reason_code": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "retry_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "search_completed_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "search_status": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "site_id": {
+                        "type": "string"
+                    },
+                    "source_created_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "state": {
+                        "enum": [
+                            "pending",
+                            "retry_wait",
+                            "needs_review",
+                            "no_candidates",
+                            "insufficient_data",
+                            "search_failed",
+                            "linked"
+                        ],
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "allowed_actions",
+                    "attempt_count",
+                    "candidate_count",
+                    "discovered_at",
+                    "manual_only",
+                    "revision",
+                    "site_id",
+                    "state",
+                    "updated_at"
+                ],
+                "type": "object"
+            },
             "handlers.CreateRequest": {
                 "properties": {
                     "assessment_token": {
@@ -346,6 +624,18 @@
                     "assessment_token",
                     "crm_id",
                     "site_id"
+                ],
+                "type": "object"
+            },
+            "handlers.RetrySearchRequest": {
+                "properties": {
+                    "expected_revision": {
+                        "minimum": 0,
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "expected_revision"
                 ],
                 "type": "object"
             },
@@ -1338,6 +1628,327 @@
                 ]
             }
         },
+        "/api/v1/matching-cases": {
+            "get": {
+                "description": "Возвращает дела из собственной БД приложения без чтения SITE/CRM. scope=open включает все состояния кроме linked, scope=closed — только linked. state — необязательный список состояний через запятую; он пересекается со scope. Пустое пересечение возвращает пустой items. Сортировка updated_at DESC, site_id DESC. Пагинация через limit и непрозрачный cursor из next_cursor.",
+                "parameters": [
+                    {
+                        "description": "open или closed",
+                        "in": "query",
+                        "name": "scope",
+                        "required": true,
+                        "schema": {
+                            "enum": [
+                                "open",
+                                "closed"
+                            ],
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Состояния через запятую: pending,retry_wait,needs_review,no_candidates,insufficient_data,search_failed,linked",
+                        "in": "query",
+                        "name": "state",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Количество дел от 1 до 100, по умолчанию 50",
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "maximum": 100,
+                            "minimum": 1,
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Непрозрачный курсор из next_cursor",
+                        "in": "query",
+                        "name": "cursor",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.CaseListResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_query"
+                    },
+                    "499": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_canceled"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "internal_error"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "timeout"
+                    }
+                },
+                "summary": "Список дел сопоставления",
+                "tags": [
+                    "matching-cases"
+                ]
+            }
+        },
+        "/api/v1/matching-cases/{site_id}": {
+            "get": {
+                "description": "Возвращает сохранённое дело и актуальные карточки SITE/CRM по сохранённым ID без запуска поиска и без сохранения связи. Отсутствующая карточка SITE или CRM даёт null при сохранении ID; недоступность источника возвращает ошибку. Первое открытие фиксирует first_opened_at идемпотентно.",
+                "parameters": [
+                    {
+                        "description": "Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.",
+                        "example": "3586",
+                        "in": "path",
+                        "name": "site_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.CaseDetailResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_id"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "case_not_found"
+                    },
+                    "499": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_canceled"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "internal_error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_source_client_data или crm_source_invalid_response"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "site_source_unavailable или crm_source_unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "timeout"
+                    }
+                },
+                "summary": "Дело сопоставления",
+                "tags": [
+                    "matching-cases"
+                ]
+            }
+        },
+        "/api/v1/matching-cases/{site_id}/retry-search": {
+            "post": {
+                "description": "Синхронно перечитывает актуальную запись SITE и выполняет поиск кандидатов CRM. Дело получает manual_only=true, связь не создаётся. Требуется текущая ревизия дела; при конфликте ревизии, активной lease или недоступном состоянии возвращается 409 без изменения дела и без событий.",
+                "parameters": [
+                    {
+                        "description": "Десятичное целое от -9223372036854775808 до 9223372036854775807. Допустимы знак, ведущие нули и внешние пробелы.",
+                        "example": "3586",
+                        "in": "path",
+                        "name": "site_id",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/handlers.RetrySearchRequest",
+                                "description": "Ожидаемая ревизия дела",
+                                "summary": "request"
+                            }
+                        }
+                    },
+                    "description": "Ожидаемая ревизия дела",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.CaseResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "invalid_body или invalid_id"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "case_not_found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "revision_conflict или case_not_retryable"
+                    },
+                    "413": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_too_large"
+                    },
+                    "499": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "request_canceled"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "internal_error"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/handlers.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "timeout"
+                    }
+                },
+                "summary": "Повторить поиск по делу",
+                "tags": [
+                    "matching-cases"
+                ]
+            }
+        },
         "/api/v1/site-clients/{id}": {
             "get": {
                 "description": "Возвращает клиента сайта по его ID, чтобы сверить данные перед сохранением связи.",
@@ -1600,6 +2211,10 @@
         {
             "description": "Связи между клиентом CRM и клиентом сайта.",
             "name": "links"
+        },
+        {
+            "description": "Дела сопоставления записей сайта и CRM.",
+            "name": "matching-cases"
         },
         {
             "description": "Служебные endpoints.",

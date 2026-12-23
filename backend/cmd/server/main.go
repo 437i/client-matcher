@@ -263,10 +263,15 @@ func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *p
 	}
 	tokenCodec := tokenOutbound.NewHMACToken(tokenKey, ports.SystemClock{})
 	linkService := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenCodec, ports.SystemClock{})
+	caseQueryService, err := services.NewCaseQueryService(linkRepo, searchService, ports.SystemClock{}, slog.Default(), services.CaseQueryOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("create case query service: %w", err)
+	}
 	return web.NewRouter(
 		handlers.NewClientHandler(searchService),
 		handlers.NewLinkHandler(linkService, correctionEnabled),
 		handlers.NewAssessmentHandler(linkService, correctionEnabled),
+		handlers.NewCaseHandler(caseQueryService),
 		handlers.NewHealthHandler(pool.Ping),
 	)
 }

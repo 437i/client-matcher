@@ -12,6 +12,8 @@ import (
 var (
 	ErrLeaseLost             = errors.New("matching lease or revision lost")
 	ErrCaseNotFound          = errors.New("matching case not found")
+	ErrRevisionConflict      = errors.New("matching case revision conflict")
+	ErrCaseNotRetryable      = errors.New("matching case is not retryable")
 	ErrAutomaticBlocked      = errors.New("automatic linking blocked")
 	ErrRevokedPair           = errors.New("pair previously revoked")
 	ErrDiscoveryStateMissing = errors.New("discovery state not initialized")
@@ -108,6 +110,13 @@ type CaseRepo interface {
 	FinishCase(context.Context, int64, Lease, CaseResult) error
 	GetCase(context.Context, int64) (MatchingCase, error)
 	ListCases(context.Context, CaseFilter) ([]MatchingCase, error)
+	// MarkCaseOpened фиксирует первое открытие дела и возвращает актуальную запись.
+	MarkCaseOpened(context.Context, int64) (MatchingCase, error)
+	// ActiveLinkBySite возвращает link.ErrNotFound, если активной связи нет.
+	ActiveLinkBySite(context.Context, int64) (link.ClientLink, error)
+	// ApplyManualRetry атомарно проверяет ревизию, lease, состояние и активную связь,
+	// обновляет дело и записывает события retry_requested и итоговое событие.
+	ApplyManualRetry(context.Context, int64, int64, CaseResult) (MatchingCase, error)
 }
 type LinkWrite struct {
 	Decision link.Decision

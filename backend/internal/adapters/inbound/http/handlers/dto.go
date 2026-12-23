@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/application/services"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
@@ -207,6 +208,113 @@ func newLinkResponses(list []services.LinkDetails) []LinkResponse {
 		out = append(out, newLinkResponse(details.Link, details.CRM))
 	}
 	return out
+}
+
+type CaseResponse struct {
+	SiteID            string     `json:"site_id" binding:"required"`
+	State             string     `json:"state" binding:"required" enums:"pending,retry_wait,needs_review,no_candidates,insufficient_data,search_failed,linked"`
+	ReasonCode        *string    `json:"reason_code" extensions:"x-nullable"`
+	ManualOnly        bool       `json:"manual_only" binding:"required"`
+	SearchStatus      *string    `json:"search_status" extensions:"x-nullable"`
+	SearchCompletedAt *time.Time `json:"search_completed_at" extensions:"x-nullable"`
+	CandidateCount    int        `json:"candidate_count" binding:"required"`
+	AttemptCount      int        `json:"attempt_count" binding:"required"`
+	RetryAt           *time.Time `json:"retry_at" extensions:"x-nullable"`
+	DiscoveredAt      time.Time  `json:"discovered_at" binding:"required"`
+	SourceCreatedAt   *time.Time `json:"source_created_at" extensions:"x-nullable"`
+	FirstOpenedAt     *time.Time `json:"first_opened_at" extensions:"x-nullable"`
+	UpdatedAt         time.Time  `json:"updated_at" binding:"required"`
+	Revision          int64      `json:"revision" binding:"required"`
+	LinkedLinkID      *string    `json:"linked_link_id" extensions:"x-nullable"`
+	LinkedCRMID       *string    `json:"linked_crm_id" extensions:"x-nullable"`
+	AllowedActions    []string   `json:"allowed_actions" binding:"required"`
+}
+
+type CaseListResponse struct {
+	Items      []CaseResponse `json:"items" binding:"required"`
+	NextCursor *string        `json:"next_cursor" extensions:"x-nullable"`
+}
+
+type CaseCandidateResponse struct {
+	CRMID string             `json:"crm_id" binding:"required"`
+	CRM   *CRMClientResponse `json:"crm" extensions:"x-nullable"`
+}
+
+type CaseDetailResponse struct {
+	CaseResponse
+	Site       *SiteClientResponse     `json:"site" extensions:"x-nullable"`
+	Candidates []CaseCandidateResponse `json:"candidates" binding:"required"`
+	ActiveLink *LinkResponse           `json:"active_link" extensions:"x-nullable"`
+}
+
+type RetrySearchRequest struct {
+	ExpectedRevision int64 `json:"expected_revision" binding:"required" minimum:"0"`
+}
+
+func caseHasActiveLink(c ports.MatchingCase, linkPresent bool) bool {
+	return linkPresent || c.LinkedLinkID != nil || c.LinkedCRMID != nil
+}
+
+func newCaseResponse(c ports.MatchingCase, linkPresent bool) CaseResponse {
+	var linkedLinkID *string
+	if c.LinkedLinkID != nil {
+		id := c.LinkedLinkID.String()
+		linkedLinkID = &id
+	}
+	return CaseResponse{
+		SiteID:            strconv.FormatInt(c.SiteID, 10),
+		State:             c.State,
+		ReasonCode:        c.ReasonCode,
+		ManualOnly:        c.ManualOnly,
+		SearchStatus:      c.SearchStatus,
+		SearchCompletedAt: c.SearchCompletedAt,
+		CandidateCount:    c.CandidateCount,
+		AttemptCount:      c.AttemptCount,
+		RetryAt:           c.NextAttemptAt,
+		DiscoveredAt:      c.DiscoveredAt,
+		SourceCreatedAt:   c.SourceCreatedAt,
+		FirstOpenedAt:     c.FirstOpenedAt,
+		UpdatedAt:         c.UpdatedAt,
+		Revision:          c.Revision,
+		LinkedLinkID:      linkedLinkID,
+		LinkedCRMID:       c.LinkedCRMID,
+		AllowedActions:    services.CaseAllowedActions(c.State, caseHasActiveLink(c, linkPresent)),
+	}
+}
+
+func newCaseListResponse(result services.CaseListResult) CaseListResponse {
+	items := make([]CaseResponse, 0, len(result.Items))
+	for _, item := range result.Items {
+		items = append(items, newCaseResponse(item, false))
+	}
+	return CaseListResponse{Items: items, NextCursor: result.NextCursor}
+}
+
+func newCaseDetailResponse(result services.CaseDetailResult) (CaseDetailResponse, error) {
+	response := CaseDetailResponse{
+		CaseResponse: newCaseResponse(result.Case, result.ActiveLink != nil),
+		Candidates:   make([]CaseCandidateResponse, 0, len(result.Candidates)),
+	}
+	if result.Site != nil {
+		site := newSiteClientResponse(*result.Site)
+		response.Site = &site
+	}
+	for _, candidate := range result.Candidates {
+		item := CaseCandidateResponse{CRMID: candidate.CRMID}
+		if candidate.CRM != nil {
+			crm, err := newCRMClientResponse(*candidate.CRM)
+			if err != nil {
+				return CaseDetailResponse{}, err
+			}
+			item.CRM = &crm
+		}
+		response.Candidates = append(response.Candidates, item)
+	}
+	if result.ActiveLink != nil {
+		active := newLinkResponse(result.ActiveLink.Link, result.ActiveLink.CRM)
+		response.ActiveLink = &active
+	}
+	return response, nil
 }
 
 func birthdayString(date *client.Date) *string {

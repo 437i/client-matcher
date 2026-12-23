@@ -12,6 +12,7 @@ func NewRouter(
 	clientHandler *handlers.ClientHandler,
 	linkHandler *handlers.LinkHandler,
 	assessmentHandler *handlers.AssessmentHandler,
+	caseHandler *handlers.CaseHandler,
 	healthHandler *handlers.HealthHandler,
 ) (*gin.Engine, error) {
 	engine := gin.New()
@@ -42,6 +43,13 @@ func NewRouter(
 		links.POST("/:id/replace", linkHandler.ReplaceLink)
 		links.GET("", linkHandler.GetList)
 		links.GET("/export.csv", linkHandler.ExportCSV)
+	}
+
+	cases := v1.Group("/matching-cases")
+	{
+		cases.GET("", caseHandler.List)
+		cases.GET("/:site_id", caseHandler.Get)
+		cases.POST("/:site_id/retry-search", caseHandler.RetrySearch)
 	}
 
 	registerDocs(engine)
