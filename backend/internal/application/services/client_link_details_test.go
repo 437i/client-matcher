@@ -132,7 +132,7 @@ func TestCreateDetailsReadsSourcesAndWritesOnce(t *testing.T) {
 	}
 	fixture.calls = nil
 	details, err := service.CreateLinkDetails(t.Context(), fixture.crm.ID, fixture.site.ID, assessment.Token, false, "")
-	if err != nil || details.CRM == nil || *details.CRM != fixture.crm || details.Link.CRMID != fixture.crm.ID || !slices.Equal(fixture.calls, []string{"crm", "site", "lookup", "create"}) {
+	if err != nil || details.CRM == nil || *details.CRM != fixture.crm || details.Link.CRMID != fixture.crm.ID || !slices.Equal(fixture.calls, []string{"crm", "site", "lookup", "save"}) {
 		t.Fatalf("details=%+v calls=%v err=%v", details, fixture.calls, err)
 	}
 }

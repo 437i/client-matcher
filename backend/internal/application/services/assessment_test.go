@@ -31,6 +31,9 @@ type fixture struct {
 	lookupCancel               context.CancelFunc
 	calls                      []string
 	decision                   link.Decision
+	write                      ports.LinkWrite
+	saveErr                    error
+	legacyCreateCalls          int
 	now                        time.Time
 }
 
@@ -57,9 +60,21 @@ func (f *fixture) LookupBySourceIDs(context.Context, string, int64) (bool, bool,
 	return f.crmBusy, f.siteBusy, f.lookupErr
 }
 func (f *fixture) Create(_ context.Context, d link.Decision) (link.ClientLink, error) {
-	f.calls = append(f.calls, "create")
-	f.decision = d
+	f.legacyCreateCalls++
+	f.calls = append(f.calls, "legacy_create")
 	return link.ClientLink{CRMID: d.CRMID, SiteID: d.SiteID}, nil
+}
+func (f *fixture) SaveLink(_ context.Context, w ports.LinkWrite) (link.ClientLink, error) {
+	f.calls = append(f.calls, "save")
+	f.write = w
+	f.decision = w.Decision
+	if f.saveErr != nil {
+		return link.ClientLink{}, f.saveErr
+	}
+	return link.ClientLink{CRMID: w.Decision.CRMID, SiteID: w.Decision.SiteID}, nil
+}
+func (*fixture) WasPairRevoked(context.Context, int64, string) (bool, error) {
+	return false, nil
 }
 func (f *fixture) List(context.Context) ([]link.ClientLink, error) { panic("unexpected list") }
 func setup() (*fixture, *ClientLinkService) {
@@ -248,7 +263,7 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 		calls       []string
 	}{
 		{name: "previous", ruleVersion: 5, want: ErrAssessmentStale},
-		{name: "current", ruleVersion: 6, calls: []string{"crm", "site", "lookup", "create"}},
+		{name: "current", ruleVersion: 6, calls: []string{"crm", "site", "lookup", "save"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s := setup()
@@ -280,8 +295,8 @@ func TestCreateChecksAssessmentRuleVersionBeforeSourceReads(t *testing.T) {
 
 func assertNoCreate(t *testing.T, f *fixture, result link.ClientLink) {
 	t.Helper()
-	if result != (link.ClientLink{}) || f.decision != (link.Decision{}) || slices.Contains(f.calls, "create") {
-		t.Fatalf("rejected save wrote a link or audit: result=%+v decision=%+v calls=%v", result, f.decision, f.calls)
+	if result != (link.ClientLink{}) || f.decision != (link.Decision{}) || f.write != (ports.LinkWrite{}) || f.legacyCreateCalls != 0 || slices.Contains(f.calls, "save") || slices.Contains(f.calls, "legacy_create") {
+		t.Fatalf("rejected save wrote a link or audit: result=%+v decision=%+v write=%+v calls=%v", result, f.decision, f.write, f.calls)
 	}
 }
 
@@ -361,7 +376,7 @@ func TestCreateRechecksAndAudits(t *testing.T) {
 			if calls == nil {
 				calls = []string{"crm", "site", "lookup"}
 				if tc.want == nil {
-					calls = append(calls, "create")
+					calls = append(calls, "save")
 				}
 			}
 			if !errors.Is(err, tc.want) || !slices.Equal(f.calls, calls) {

@@ -32,9 +32,15 @@ type aliasLinks struct{ decisions []link.Decision }
 func (*aliasLinks) LookupBySourceIDs(context.Context, string, int64) (bool, bool, error) {
 	return false, false, nil
 }
-func (r *aliasLinks) Create(_ context.Context, d link.Decision) (link.ClientLink, error) {
-	r.decisions = append(r.decisions, d)
-	return link.ClientLink{CRMID: d.CRMID, SiteID: d.SiteID}, nil
+func (*aliasLinks) Create(context.Context, link.Decision) (link.ClientLink, error) {
+	panic("unexpected legacy create")
+}
+func (r *aliasLinks) SaveLink(_ context.Context, w ports.LinkWrite) (link.ClientLink, error) {
+	r.decisions = append(r.decisions, w.Decision)
+	return link.ClientLink{CRMID: w.Decision.CRMID, SiteID: w.Decision.SiteID}, nil
+}
+func (*aliasLinks) WasPairRevoked(context.Context, int64, string) (bool, error) {
+	return false, nil
 }
 func (*aliasLinks) List(context.Context) ([]link.ClientLink, error) { return nil, nil }
 

@@ -185,9 +185,15 @@ type snapshotLinks struct{ created int }
 func (*snapshotLinks) LookupBySourceIDs(context.Context, string, int64) (bool, bool, error) {
 	return false, false, nil
 }
-func (s *snapshotLinks) Create(context.Context, link.Decision) (link.ClientLink, error) {
+func (*snapshotLinks) Create(context.Context, link.Decision) (link.ClientLink, error) {
+	panic("unexpected legacy create")
+}
+func (s *snapshotLinks) SaveLink(_ context.Context, w ports.LinkWrite) (link.ClientLink, error) {
 	s.created++
-	return link.ClientLink{}, nil
+	return link.ClientLink{CRMID: w.Decision.CRMID, SiteID: w.Decision.SiteID}, nil
+}
+func (*snapshotLinks) WasPairRevoked(context.Context, int64, string) (bool, error) {
+	return false, nil
 }
 func (*snapshotLinks) List(context.Context) ([]link.ClientLink, error) { return nil, nil }
 

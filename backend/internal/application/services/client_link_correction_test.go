@@ -154,7 +154,7 @@ func TestReplaceLinkValidation(t *testing.T) {
 			r := &correctionRepo{fixture: f, err: tc.repoErr, created: link.ClientLink{ID: uuid.New(), CRMID: f.crm.ID, SiteID: f.site.ID}}
 			s.linkRepo = r
 			result, err := s.ReplaceLink(t.Context(), id, crmID, f.site.ID, tokenPtr, tc.confirmed, tc.reason, tc.comment)
-			if !errors.Is(err, tc.want) || r.calls != tc.calls || slices.Contains(f.calls, "lookup") || slices.Contains(f.calls, "create") {
+			if !errors.Is(err, tc.want) || r.calls != tc.calls || slices.Contains(f.calls, "lookup") || slices.Contains(f.calls, "save") || f.legacyCreateCalls != 0 {
 				t.Fatalf("err=%v calls=%d source calls=%v", err, r.calls, f.calls)
 			}
 			if tc.want != nil {

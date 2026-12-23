@@ -101,7 +101,7 @@ func saveLink(ctx context.Context, tx pgx.Tx, w ports.LinkWrite, requireInsert b
 	if err != nil {
 		return saved, err
 	}
-	_, err = tx.Exec(ctx, "UPDATE matching_cases SET state='linked',reason_code=NULL,linked_link_id=$2,linked_crm_id=$3,revision=revision+1,lease_owner=NULL,lease_until=NULL,next_attempt_at=NULL,updated_at=clock_timestamp() WHERE site_id=$1", d.SiteID, saved.ID, d.CRMID)
+	_, err = tx.Exec(ctx, "UPDATE matching_cases SET state='linked',reason_code=NULL,manual_only=manual_only OR $4,linked_link_id=$2,linked_crm_id=$3,revision=revision+1,lease_owner=NULL,lease_until=NULL,next_attempt_at=NULL,updated_at=clock_timestamp() WHERE site_id=$1", d.SiteID, saved.ID, d.CRMID, w.AutomaticLease == nil)
 	return saved, err
 }
 

@@ -266,6 +266,14 @@ func (m *mockLinkRepo) Create(context.Context, link.Decision) (link.ClientLink, 
 	return link.ClientLink{}, nil
 }
 
+func (*mockLinkRepo) SaveLink(context.Context, ports.LinkWrite) (link.ClientLink, error) {
+	panic("unexpected save")
+}
+
+func (*mockLinkRepo) WasPairRevoked(context.Context, int64, string) (bool, error) {
+	panic("unexpected revoked check")
+}
+
 type mockBatchReader struct {
 	getByIDs func(context.Context, []string) (map[string]client.CRMClient, error)
 }

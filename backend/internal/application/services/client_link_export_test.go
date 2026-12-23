@@ -12,7 +12,7 @@ import (
 )
 
 type exportLinksRepo struct {
-	ports.ClientLinkRepo
+	ports.MatchingLinkRepo
 	links []link.ClientLink
 }
 

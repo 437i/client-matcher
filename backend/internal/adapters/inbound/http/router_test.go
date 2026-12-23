@@ -49,25 +49,58 @@ const siteData = `id,title,birthday
 9223372036854775807,Иван Иванов,1982-04-15
 `
 
-// memLinkRepo — in-memory реализация ports.ClientLinkRepo (вместо PostgreSQL).
+// memLinkRepo — in-memory реализация ports.MatchingLinkRepo (вместо PostgreSQL).
 type memLinkRepo struct {
-	mu        sync.Mutex
-	links     []link.ClientLink
-	createErr error
-	listErr   error
+	mu                sync.Mutex
+	links             []link.ClientLink
+	writes            []ports.LinkWrite
+	createErr         error
+	listErr           error
+	legacyCreateCalls int
 }
 
-var _ ports.ClientLinkRepo = (*memLinkRepo)(nil)
+var _ ports.MatchingLinkRepo = (*memLinkRepo)(nil)
 
 func (m *memLinkRepo) Create(_ context.Context, data link.Decision) (link.ClientLink, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.legacyCreateCalls++
 	if m.createErr != nil {
 		return link.ClientLink{}, m.createErr
 	}
 	result := link.ClientLink{ID: uuid.New(), CRMID: data.CRMID, SiteID: data.SiteID, CreatedAt: time.Now().UTC()}
 	m.links = append(m.links, result)
 	return result, nil
+}
+
+func (m *memLinkRepo) SaveLink(_ context.Context, write ports.LinkWrite) (link.ClientLink, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.createErr != nil {
+		return link.ClientLink{}, m.createErr
+	}
+	d := write.Decision
+	for _, existing := range m.links {
+		if existing.CRMID == d.CRMID && existing.SiteID == d.SiteID {
+			return existing, nil
+		}
+	}
+	for _, existing := range m.links {
+		if existing.CRMID == d.CRMID {
+			return link.ClientLink{}, link.ErrCRMAlreadyLinked
+		}
+		if existing.SiteID == d.SiteID {
+			return link.ClientLink{}, link.ErrSiteAlreadyLinked
+		}
+	}
+	m.writes = append(m.writes, write)
+	result := link.ClientLink{ID: uuid.New(), CRMID: d.CRMID, SiteID: d.SiteID, CreatedAt: time.Now().UTC()}
+	m.links = append(m.links, result)
+	return result, nil
+}
+
+func (*memLinkRepo) WasPairRevoked(context.Context, int64, string) (bool, error) {
+	return false, nil
 }
 
 func (m *memLinkRepo) List(context.Context) ([]link.ClientLink, error) {
@@ -96,6 +129,11 @@ func newTestServer(t *testing.T, linkRepo *memLinkRepo) *gin.Engine {
 }
 
 func newTestServerWithSiteCSV(t *testing.T, linkRepo *memLinkRepo, siteCSVData string) *gin.Engine {
+	t.Helper()
+	return newTestServerWithMatchingRepo(t, linkRepo, siteCSVData)
+}
+
+func newTestServerWithMatchingRepo(t *testing.T, linkRepo ports.MatchingLinkRepo, siteCSVData string) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 

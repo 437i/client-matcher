@@ -44,7 +44,7 @@ func (r *correctionRepo) ReplaceLink(_ context.Context, id uuid.UUID, write port
 	r.comment = comment
 	return link.ClientLink{ID: uuid.New(), CRMID: write.Decision.CRMID, SiteID: write.Decision.SiteID}, r.err
 }
-func correctionServer(t *testing.T, crm ports.CRMReader, site ports.SiteReader, repo ports.ClientLinkRepo, enabled bool) *gin.Engine {
+func correctionServer(t *testing.T, crm ports.CRMReader, site ports.SiteReader, repo ports.MatchingLinkRepo, enabled bool) *gin.Engine {
 	t.Helper()
 	clock := ports.SystemClock{}
 	svc := services.NewClientLinkService(crm, site, repo, outbound.NewHMACToken([32]byte{1}, clock), clock)

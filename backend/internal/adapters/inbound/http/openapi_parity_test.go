@@ -115,14 +115,24 @@ type stubLink struct {
 	listErr           error
 	links             []link.ClientLink
 	decisions         []link.Decision
+	writes            []ports.LinkWrite
 }
 
-func (s *stubLink) Create(_ context.Context, decision link.Decision) (link.ClientLink, error) {
+func (*stubLink) Create(context.Context, link.Decision) (link.ClientLink, error) {
+	panic("unexpected legacy create")
+}
+
+func (s *stubLink) SaveLink(_ context.Context, write ports.LinkWrite) (link.ClientLink, error) {
 	if s.createErr != nil {
 		return link.ClientLink{}, s.createErr
 	}
-	s.decisions = append(s.decisions, decision)
+	s.writes = append(s.writes, write)
+	s.decisions = append(s.decisions, write.Decision)
 	return link.ClientLink{}, nil
+}
+
+func (*stubLink) WasPairRevoked(context.Context, int64, string) (bool, error) {
+	return false, nil
 }
 
 func (s *stubLink) List(context.Context) ([]link.ClientLink, error) {

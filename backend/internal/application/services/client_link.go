@@ -27,12 +27,12 @@ var (
 type ClientLinkService struct {
 	crmRepo  ports.CRMReader
 	siteRepo ports.SiteReader
-	linkRepo ports.ClientLinkRepo
+	linkRepo ports.MatchingLinkRepo
 	tokens   ports.AssessmentToken
 	clock    ports.Clock
 }
 
-func NewClientLinkService(crm ports.CRMReader, site ports.SiteReader, links ports.ClientLinkRepo, tokens ports.AssessmentToken, clock ports.Clock) *ClientLinkService {
+func NewClientLinkService(crm ports.CRMReader, site ports.SiteReader, links ports.MatchingLinkRepo, tokens ports.AssessmentToken, clock ports.Clock) *ClientLinkService {
 	return &ClientLinkService{crmRepo: crm, siteRepo: site, linkRepo: links, tokens: tokens, clock: clock}
 }
 
@@ -64,7 +64,7 @@ func (s *ClientLinkService) CreateLinkDetails(ctx context.Context, crmID string,
 	if err := ctx.Err(); err != nil {
 		return LinkDetails{}, err
 	}
-	createdLink, err := s.linkRepo.Create(ctx, decision)
+	createdLink, err := s.linkRepo.SaveLink(ctx, ports.LinkWrite{Decision: decision})
 	if err != nil {
 		return LinkDetails{}, err
 	}
