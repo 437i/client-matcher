@@ -135,7 +135,7 @@ func TestCaseServiceAutoLinkEnabledWritesLink(t *testing.T) {
 		t.Fatalf("automatic lease = %+v", call.AutomaticLease)
 	}
 	lookup, revoked, paused, sourceKey := safety.snapshot()
-	if lookup != 1 || revoked != 1 || paused != 1 || sourceKey != "site" {
+	if lookup != 2 || revoked != 2 || paused != 2 || sourceKey != "site" {
 		t.Fatalf("safety calls = %d/%d/%d sourceKey=%q", lookup, revoked, paused, sourceKey)
 	}
 }

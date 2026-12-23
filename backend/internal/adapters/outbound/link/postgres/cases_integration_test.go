@@ -788,6 +788,11 @@ func TestAutoLinkPostgresIntegration(t *testing.T) {
 	if n := count("SELECT count(*) FROM matching_cases WHERE site_id=200 AND state='linked'"); n != 0 {
 		t.Fatalf("paused automatic save marked case linked")
 	}
+	pausedDetail, err := repo.GetCase(ctx, 200)
+	if err != nil || pausedDetail.State != "pending" || pausedDetail.ManualOnly ||
+		pausedDetail.LinkedLinkID != nil || pausedDetail.LinkedCRMID != nil || pausedDetail.AttemptCount != 0 {
+		t.Fatalf("paused automatic save changed case = %+v err=%v", pausedDetail, err)
+	}
 	exec("UPDATE site_discovery SET auto_write_paused=false WHERE source_key='site'")
 	exec("UPDATE matching_cases SET state='needs_review',manual_only=true,lease_owner=NULL,lease_until=NULL WHERE site_id=200")
 

@@ -115,6 +115,15 @@ func (s *ClientSearchService) GetSiteClient(ctx context.Context, id int64) (clie
 	return record, err
 }
 
+// SiteByID читает актуальную запись SITE перед финальной проверкой и записью связи.
+func (s *ClientSearchService) SiteByID(ctx context.Context, id int64) (client.SiteClient, error) {
+	record, err := s.siteRepo.GetByID(ctx, id)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return client.SiteClient{}, ctxErr
+	}
+	return record, err
+}
+
 // SearchSiteCandidates reads SITE first, then searches CRM using its original name.
 func (s *ClientSearchService) SearchSiteCandidates(ctx context.Context, id int64) (*SiteCandidateSearchResult, error) {
 	siteClient, err := s.GetSiteClient(ctx, id)

@@ -47,6 +47,7 @@ type DiscoveryConfig struct {
 	BackoffMax             time.Duration
 	VerificationMaxPages   int
 	VerificationTimeout    time.Duration
+	VerificationMaxAge     time.Duration
 	Lease                  time.Duration
 	Timeout                time.Duration
 }
@@ -217,6 +218,7 @@ func (r *envReader) discovery(siteSource string) DiscoveryConfig {
 	}
 	cfg.VerificationMaxPages = r.boundedInt("VERIFICATION_MAX_PAGES", 20, 1, 100)
 	cfg.VerificationTimeout = r.positiveDuration("VERIFICATION_TIMEOUT", "15s")
+	cfg.VerificationMaxAge = r.positiveDuration("VERIFICATION_MAX_AGE", "60s")
 	cfg.Lease = r.positiveDuration("DISCOVERY_LEASE", "2m")
 	cfg.Timeout = r.positiveDuration("DISCOVERY_TIMEOUT", "30s")
 	if cfg.Lease > 0 && cfg.Timeout > 0 && cfg.Lease <= cfg.Timeout {

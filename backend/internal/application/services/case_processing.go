@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	caseIdleWait             = 5 * time.Second
-	caseFinishTimeout        = 5 * time.Second
-	caseMaxAttemptsLimit     = 10
-	caseLogCategoryDomain    = "domain"
-	caseLogCategoryTechnical = "technical"
-	caseDefaultSourceKey     = "site"
+	caseIdleWait                  = 5 * time.Second
+	caseFinishTimeout             = 5 * time.Second
+	caseMaxAttemptsLimit          = 10
+	caseLogCategoryDomain         = "domain"
+	caseLogCategoryTechnical      = "technical"
+	caseDefaultSourceKey          = "site"
+	caseDefaultVerificationMaxAge = 60 * time.Second
 
 	caseStateRetryWait     = "retry_wait"
 	caseStateNeedsReview   = "needs_review"
@@ -40,6 +41,7 @@ const (
 	caseReasonVerificationFailed       = "verification_failed"
 	caseReasonVerificationUnknown      = "verification_unknown"
 	caseReasonVerificationInconsistent = "verification_inconsistent"
+	caseReasonVerificationStale        = "verification_stale"
 	caseReasonManualOnly               = "manual_only"
 	caseReasonWouldAutoLink            = "would_auto_link"
 	caseReasonSiteIDOccupied           = "site_id_occupied"
@@ -49,18 +51,19 @@ const (
 )
 
 type CaseOptions struct {
-	Owner           string
-	Lease           time.Duration
-	Timeout         time.Duration
-	MaxAttempts     int
-	BackoffBase     time.Duration
-	BackoffMax      time.Duration
-	IdleWait        time.Duration
-	Verifier        ports.CRMStrictVerifier
-	Safety          ports.CaseSafetyRepo
-	SourceKey       string
-	AutoLinkEnabled bool
-	AutoLinker      ports.CaseAutoLinkRepo
+	Owner              string
+	Lease              time.Duration
+	Timeout            time.Duration
+	MaxAttempts        int
+	BackoffBase        time.Duration
+	BackoffMax         time.Duration
+	IdleWait           time.Duration
+	VerificationMaxAge time.Duration
+	Verifier           ports.CRMStrictVerifier
+	Safety             ports.CaseSafetyRepo
+	SourceKey          string
+	AutoLinkEnabled    bool
+	AutoLinker         ports.CaseAutoLinkRepo
 }
 
 type CaseService struct {
@@ -112,6 +115,12 @@ func NewCaseService(search *ClientSearchService, repo ports.CaseRepo, clock port
 	}
 	if opts.IdleWait == 0 {
 		opts.IdleWait = caseIdleWait
+	}
+	if opts.VerificationMaxAge < 0 {
+		return nil, fmt.Errorf("case verification max age must not be negative")
+	}
+	if opts.VerificationMaxAge == 0 {
+		opts.VerificationMaxAge = caseDefaultVerificationMaxAge
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -272,7 +281,19 @@ func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claim
 	if parent.Err() != nil {
 		return caseProcessOutcome{}
 	}
-	result, autoLinkCRMID := classifyStrictVerification(ctx, base, verifyResult, verifyErr, strictVerificationClassifyOptions{
+	result, autoLinkCRMID := classifyStrictVerification(ctx, base, verifyResult, verifyErr, s.strictClassifyOptions(claimed, now, s.autoLinkEnabled))
+	category := caseLogCategoryDomain
+	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
+		category = caseLogCategoryTechnical
+	}
+	if autoLinkCRMID == "" {
+		return caseFinishOutcome(result, category)
+	}
+	return s.finalizeAutoLink(ctx, parent, claimed, lease, result, autoLinkCRMID)
+}
+
+func (s *CaseService) strictClassifyOptions(claimed ports.MatchingCase, now time.Time, autoLinkEnabled bool) strictVerificationClassifyOptions {
+	return strictVerificationClassifyOptions{
 		attempt:         claimed.AttemptCount + 1,
 		maxAttempts:     s.opts.MaxAttempts,
 		backoffBase:     s.opts.BackoffBase,
@@ -281,23 +302,64 @@ func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claim
 		siteID:          claimed.SiteID,
 		sourceKey:       s.sourceKey,
 		safety:          s.safety,
-		autoLinkEnabled: s.autoLinkEnabled,
-	})
+		autoLinkEnabled: autoLinkEnabled,
+	}
+}
+
+// finalizeAutoLink повторно читает SITE и строго проверяет CRM непосредственно перед записью.
+func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed ports.MatchingCase, lease ports.Lease, admitted ports.CaseResult, crmID string) caseProcessOutcome {
+	attemptStartedAt := s.clock.Now()
+	freshSite, err := s.search.SiteByID(ctx, claimed.SiteID)
+	if parent.Err() != nil {
+		return caseProcessOutcome{}
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, client.ErrSiteNotFound):
+			return caseFinishOutcome(caseDomainInsufficient("site_not_found"), caseLogCategoryDomain)
+		case errors.Is(err, client.ErrInvalidSourceData):
+			return caseFinishOutcome(caseDomainInsufficient("site_invalid_data"), caseLogCategoryDomain)
+		default:
+			return caseFinishOutcome(s.technicalResult(claimed, s.clock.Now(), caseSourceErrorReason(err), caseSearchStatusFailed), caseLogCategoryTechnical)
+		}
+	}
+	if s.verifier == nil {
+		return caseFinishOutcome(classifyVerificationUnsupported(admitted), caseLogCategoryDomain)
+	}
+	verifyResult, verifyErr := s.verifier.VerifyStrict(ctx, strictVerificationRequest(freshSite))
+	if parent.Err() != nil {
+		return caseProcessOutcome{}
+	}
+	classifyNow := s.clock.Now()
+	freshResult, freshCRMID := classifyStrictVerification(ctx, admitted, verifyResult, verifyErr, s.strictClassifyOptions(claimed, classifyNow, true))
 	category := caseLogCategoryDomain
 	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
 		category = caseLogCategoryTechnical
 	}
-	if autoLinkCRMID == "" {
-		return caseFinishOutcome(result, category)
+	if freshCRMID == "" {
+		freshResult.ShadowAutoLink = nil
+		return caseFinishOutcome(freshResult, category)
 	}
-	return s.attemptAutoLink(ctx, parent, claimed, lease, result, autoLinkCRMID)
-}
-
-func (s *CaseService) attemptAutoLink(ctx, parent context.Context, claimed ports.MatchingCase, lease ports.Lease, result ports.CaseResult, crmID string) caseProcessOutcome {
+	if freshCRMID != crmID {
+		freshResult.State = caseStateNeedsReview
+		freshResult.ReasonCode = caseStringPtr(caseReasonVerificationInconsistent)
+		freshResult.ShadowAutoLink = nil
+		return caseFinishOutcome(freshResult, caseLogCategoryDomain)
+	}
+	freshResult.ReasonCode = nil
+	freshResult.ShadowAutoLink = nil
+	checkNow := s.clock.Now()
+	if checkNow.Sub(attemptStartedAt) > s.opts.VerificationMaxAge {
+		state, next := caseRetryState(claimed.AttemptCount+1, s.opts.MaxAttempts, checkNow, s.opts.BackoffBase, s.opts.BackoffMax)
+		freshResult.State = state
+		freshResult.ReasonCode = caseStringPtr(caseReasonVerificationStale)
+		freshResult.NextAttemptAt = next
+		return caseFinishOutcome(freshResult, caseLogCategoryTechnical)
+	}
 	if s.autoLinker == nil {
-		return caseAutoLinkRejected(result, caseReasonAutoWritePaused)
+		return caseAutoLinkRejected(freshResult, caseReasonAutoWritePaused)
 	}
-	_, err := s.autoLinker.SaveLink(ctx, ports.LinkWrite{
+	_, err = s.autoLinker.SaveLink(ctx, ports.LinkWrite{
 		Decision: link.Decision{
 			CRMID:       crmID,
 			SiteID:      claimed.SiteID,
@@ -307,27 +369,27 @@ func (s *CaseService) attemptAutoLink(ctx, parent context.Context, claimed ports
 		SourceKey:      s.sourceKey,
 	})
 	if err == nil {
-		result.State = caseStateLinked
-		result.ReasonCode = nil
-		result.ShadowAutoLink = nil
-		return caseProcessOutcome{result: result, category: caseLogCategoryDomain, completed: true, linked: true}
+		freshResult.State = caseStateLinked
+		freshResult.ReasonCode = nil
+		freshResult.ShadowAutoLink = nil
+		return caseProcessOutcome{result: freshResult, category: caseLogCategoryDomain, completed: true, linked: true}
 	}
 	switch {
 	case errors.Is(err, ports.ErrLeaseLost):
 		return caseProcessOutcome{completed: true}
 	case errors.Is(err, ports.ErrAutomaticBlocked):
-		return caseAutoLinkRejected(result, caseReasonAutoWritePaused)
+		return caseAutoLinkRejected(freshResult, caseReasonAutoWritePaused)
 	case errors.Is(err, ports.ErrRevokedPair):
-		return caseAutoLinkRejected(result, caseReasonPairRevoked)
+		return caseAutoLinkRejected(freshResult, caseReasonPairRevoked)
 	case errors.Is(err, link.ErrSiteAlreadyLinked):
-		return caseAutoLinkRejected(result, caseReasonSiteIDOccupied)
+		return caseAutoLinkRejected(freshResult, caseReasonSiteIDOccupied)
 	case errors.Is(err, link.ErrCRMAlreadyLinked):
-		return caseAutoLinkRejected(result, caseReasonCRMIDOccupied)
+		return caseAutoLinkRejected(freshResult, caseReasonCRMIDOccupied)
 	}
 	if parent.Err() != nil {
 		return caseProcessOutcome{}
 	}
-	return caseProcessOutcome{result: result, category: caseLogCategoryDomain, completed: true, err: err}
+	return caseProcessOutcome{result: freshResult, category: caseLogCategoryDomain, completed: true, err: err}
 }
 
 func caseAutoLinkRejected(result ports.CaseResult, reason string) caseProcessOutcome {

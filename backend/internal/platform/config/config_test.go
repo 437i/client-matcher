@@ -12,7 +12,7 @@ func TestMain(m *testing.M) {
 	for _, key := range []string{
 		"DISCOVERY_ENABLED", "AUTO_LINK_ENABLED", "DISCOVERY_INTERVAL", "DISCOVERY_BATCH_SIZE", "DISCOVERY_MAX_BASELINE_IDS", "DISCOVERY_OVERLAP",
 		"RECONCILIATION_INTERVAL", "WORKER_CONCURRENCY", "MAX_ATTEMPTS",
-		"DISCOVERY_BACKOFF_BASE", "DISCOVERY_BACKOFF_MAX", "VERIFICATION_MAX_PAGES", "VERIFICATION_TIMEOUT",
+		"DISCOVERY_BACKOFF_BASE", "DISCOVERY_BACKOFF_MAX", "VERIFICATION_MAX_PAGES", "VERIFICATION_TIMEOUT", "VERIFICATION_MAX_AGE",
 		"DISCOVERY_LEASE", "DISCOVERY_TIMEOUT",
 	} {
 		if err := os.Unsetenv(key); err != nil {
@@ -270,6 +270,7 @@ func TestDiscoveryDefaults(t *testing.T) {
 		BackoffMax:             20 * time.Minute,
 		VerificationMaxPages:   20,
 		VerificationTimeout:    15 * time.Second,
+		VerificationMaxAge:     60 * time.Second,
 		Lease:                  2 * time.Minute,
 		Timeout:                30 * time.Second,
 	}
@@ -292,6 +293,7 @@ func TestDiscoveryOverrides(t *testing.T) {
 	t.Setenv("DISCOVERY_BACKOFF_MAX", "10m")
 	t.Setenv("VERIFICATION_MAX_PAGES", "100")
 	t.Setenv("VERIFICATION_TIMEOUT", "25s")
+	t.Setenv("VERIFICATION_MAX_AGE", "2m")
 	t.Setenv("DISCOVERY_LEASE", "5m")
 	t.Setenv("DISCOVERY_TIMEOUT", "45s")
 	cfg, err := Load()
@@ -311,6 +313,7 @@ func TestDiscoveryOverrides(t *testing.T) {
 		BackoffMax:             10 * time.Minute,
 		VerificationMaxPages:   100,
 		VerificationTimeout:    25 * time.Second,
+		VerificationMaxAge:     2 * time.Minute,
 		Lease:                  5 * time.Minute,
 		Timeout:                45 * time.Second,
 	}
@@ -382,6 +385,9 @@ func TestDiscoveryInvalidValues(t *testing.T) {
 		{"VERIFICATION_TIMEOUT", "bad-marker"},
 		{"VERIFICATION_TIMEOUT", "0"},
 		{"VERIFICATION_TIMEOUT", "-15s"},
+		{"VERIFICATION_MAX_AGE", "bad-marker"},
+		{"VERIFICATION_MAX_AGE", "0"},
+		{"VERIFICATION_MAX_AGE", "-60s"},
 		{"DISCOVERY_LEASE", "bad-marker"},
 		{"DISCOVERY_LEASE", "0"},
 		{"DISCOVERY_LEASE", "-2m"},
@@ -571,7 +577,7 @@ func TestDiscoveryProductionDirect(t *testing.T) {
 		Interval: 5 * time.Minute, BatchSize: 100, MaxBaselineIDs: 500000, Overlap: 24 * time.Hour,
 		ReconciliationInterval: 24 * time.Hour, WorkerConcurrency: 1, MaxAttempts: 3,
 		BackoffBase: 5 * time.Minute, BackoffMax: 20 * time.Minute,
-		VerificationMaxPages: 20, VerificationTimeout: 15 * time.Second, Lease: 2 * time.Minute, Timeout: 30 * time.Second,
+		VerificationMaxPages: 20, VerificationTimeout: 15 * time.Second, VerificationMaxAge: 60 * time.Second, Lease: 2 * time.Minute, Timeout: 30 * time.Second,
 	}) {
 		t.Fatalf("production discovery defaults = %+v", cfg.Discovery)
 	}
