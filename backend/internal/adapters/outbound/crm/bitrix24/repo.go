@@ -33,6 +33,8 @@ type policy struct {
 	maxPages, maxConditions    int
 	searchTimeout, callTimeout time.Duration
 	expandTypos                bool
+	verificationMaxPages       int
+	verificationTimeout        time.Duration
 }
 
 type Repo struct {
@@ -63,6 +65,11 @@ func (s *searchHTTPStats) snapshot() (int, int) {
 	return s.attempts, s.failures
 }
 
+type Options struct {
+	VerificationMaxPages int
+	VerificationTimeout  time.Duration
+}
+
 var _ ports.CRMReader = (*Repo)(nil)
 
 var loopbackTransport = &http.Transport{
@@ -71,7 +78,21 @@ var loopbackTransport = &http.Transport{
 }
 
 func New(webhook string) (*Repo, error) {
-	return newWebhookRepo(webhook, &http.Client{})
+	return NewWithOptions(webhook, Options{})
+}
+
+func NewWithOptions(webhook string, opts Options) (*Repo, error) {
+	repo, err := newWebhookRepo(webhook, &http.Client{})
+	if err != nil {
+		return nil, err
+	}
+	if opts.VerificationMaxPages > 0 {
+		repo.policy.verificationMaxPages = opts.VerificationMaxPages
+	}
+	if opts.VerificationTimeout > 0 {
+		repo.policy.verificationTimeout = opts.VerificationTimeout
+	}
+	return repo, nil
 }
 
 func newWebhookRepo(webhook string, transportClient *http.Client) (*Repo, error) {
@@ -248,7 +269,14 @@ func invalidPagination(cause error) error {
 }
 
 func NewWithClient(sdk *b24.Client) *Repo {
-	return &Repo{sdk: sdk, policy: policy{maxPages: 20, maxConditions: 128, searchTimeout: 12 * time.Second, callTimeout: 4 * time.Second}}
+	return &Repo{sdk: sdk, policy: policy{
+		maxPages:             20,
+		maxConditions:        128,
+		searchTimeout:        12 * time.Second,
+		callTimeout:          4 * time.Second,
+		verificationMaxPages: 20,
+		verificationTimeout:  15 * time.Second,
+	}}
 }
 
 type item struct {

@@ -293,7 +293,10 @@ func openCRM(cfg config.Config) (ports.CRMReader, error) {
 	case "", config.CRMCSV:
 		return crmCSV.NewCSVCRMRepo(cfg.CSV.CRMPath)
 	case config.CRMBitrix24:
-		return bitrix24.New(cfg.Bitrix24WebhookURL)
+		return bitrix24.NewWithOptions(cfg.Bitrix24WebhookURL, bitrix24.Options{
+			VerificationMaxPages: cfg.Discovery.VerificationMaxPages,
+			VerificationTimeout:  cfg.Discovery.VerificationTimeout,
+		})
 	default:
 		return nil, errors.New("invalid CRM source")
 	}
