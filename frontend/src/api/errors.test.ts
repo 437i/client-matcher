@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ApiError, messageForError, messageForLinksError } from './errors'
+import { ApiError, messageForError, messageForLinksError, messageForMatchingCasesError } from './errors'
 
 const forbiddenWords = [
   'endpoint',
@@ -16,6 +16,7 @@ const forbiddenWords = [
   'мутация',
   'кэш',
   'статус-код',
+  'UUID',
 ]
 
 describe('messageForError', () => {
@@ -76,6 +77,12 @@ describe('messageForError', () => {
       'timeout',
       'link_not_found',
       'service_unavailable',
+      'case_not_found',
+      'revision_conflict',
+      'case_not_retryable',
+      'correction_forbidden',
+      'invalid_comment',
+      'request_too_large',
     ]
 
     for (const code of codes) {
@@ -115,6 +122,23 @@ describe('messageForError', () => {
       'Введите имя или фамилию ребёнка',
     )
   })
+
+  it('оставляет прежний текст invalid_query для ручного поиска', () => {
+    expect(messageForError(new ApiError('invalid_query', 400))).toBe(
+      'Введите имя или фамилию ребёнка и попробуйте ещё раз.',
+    )
+  })
+
+  it.each([
+    ['case_not_found', 'Дело не найдено. Обновите список дел.'],
+    ['revision_conflict', 'Дело изменилось, пока вы его смотрели. Обновите данные и повторите действие.'],
+    ['case_not_retryable', 'Повторить поиск для этого дела нельзя. Обновите данные: возможно, дело уже изменилось.'],
+    ['correction_forbidden', 'Исправление и отмена связей сейчас недоступны. Обратитесь к ответственному сотруднику.'],
+    ['invalid_comment', 'Проверьте комментарий: он должен быть не длиннее 1000 символов.'],
+    ['request_too_large', 'Не удалось отправить данные: текст слишком большой. Сократите его и попробуйте ещё раз.'],
+  ] as const)('переводит код дела и исправления %s в понятный текст', (code, message) => {
+    expect(messageForError(new ApiError(code, 400))).toBe(message)
+  })
 })
 
 describe('messageForLinksError', () => {
@@ -127,5 +151,40 @@ describe('messageForLinksError', () => {
     ['internal_error', 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', true],
   ] as const)('разбирает ошибку списка %s', (code, message, retry) => {
     expect(messageForLinksError(new ApiError(code, 500))).toEqual({ message, retry })
+  })
+})
+
+describe('messageForMatchingCasesError', () => {
+  it('отдельно сообщает о неверных параметрах списка дел', () => {
+    const result = messageForMatchingCasesError(new ApiError('invalid_query', 400))
+
+    expect(result).toEqual({ message: 'Не удалось показать список дел. Попробуйте ещё раз.', retry: true })
+    expect(result.message).not.toContain('имя или фамилию')
+  })
+
+  it.each([
+    ['case_not_found', 404],
+    ['revision_conflict', 409],
+    ['case_not_retryable', 409],
+    ['correction_forbidden', 403],
+    ['invalid_comment', 400],
+    ['request_too_large', 413],
+    ['internal_error', 500],
+    ['unknown_code', 500],
+  ] as const)('для кода %s возвращает общий текст списка', (code, status) => {
+    expect(messageForMatchingCasesError(new ApiError(code, status))).toEqual({
+      message: 'Не удалось загрузить список дел. Попробуйте повторить загрузку.',
+      retry: true,
+    })
+  })
+
+  it.each([
+    ['TypeError', new TypeError('Failed to fetch')],
+    ['обычная ошибка', new Error('что-то пошло не так')],
+  ] as const)('для ошибки %s возвращает общий текст списка', (_, error) => {
+    expect(messageForMatchingCasesError(error)).toEqual({
+      message: 'Не удалось загрузить список дел. Попробуйте повторить загрузку.',
+      retry: true,
+    })
   })
 })

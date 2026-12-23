@@ -38,6 +38,15 @@ export type CreateLinkRequest = components['schemas']['handlers.CreateRequest']
 export type ApiErrorBody = components['schemas']['handlers.ErrorResponse']
 export type ManualSearchRequest = paths['/api/v1/crm-clients/search']['post']['requestBody']['content']['application/json']
 export type ManualSearchResponse = components['schemas']['handlers.ManualSearchResponse']
+export type MatchingCase = components['schemas']['handlers.CaseResponse']
+export type MatchingCaseDetail = components['schemas']['handlers.CaseDetailResponse']
+export type MatchingCaseList = components['schemas']['handlers.CaseListResponse']
+export type MatchingCaseCandidate = components['schemas']['handlers.CaseCandidateResponse']
+export type RetrySearchRequest = components['schemas']['handlers.RetrySearchRequest']
+export type RevokeLinkRequest = components['schemas']['handlers.RevokeLinkRequest']
+export type ReplaceLinkRequest = components['schemas']['handlers.ReplaceLinkRequest']
+export type CaseScope = paths['/api/v1/matching-cases']['get']['parameters']['query']['scope']
+export type CaseListQuery = paths['/api/v1/matching-cases']['get']['parameters']['query']
 
 /**
  * Ответ без JSON (страница шлюза при недоступном backend) не содержит кода
@@ -158,10 +167,137 @@ export function useCreateLink() {
       return data
     },
     onSuccess: () => {
-      // Список связей обновляется в фоне: подтверждение сохранения не должно
-      // ждать перезагрузку списка, а сбой обновления не отменяет уже
-      // сохранённую связь.
+      // Связи, список дел и карточка дела обновляются в фоне: подтверждение
+      // сохранения не должно ждать перезагрузку, а сбой обновления не отменяет
+      // уже сохранённую связь.
       void queryClient.invalidateQueries({ queryKey: ['links'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-case'] })
+    },
+  })
+}
+
+export function useMatchingCases(query: CaseListQuery) {
+  return useQuery({
+    queryKey: ['matching-cases', query],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET('/api/v1/matching-cases', {
+        params: { query },
+        signal,
+      })
+      if (!response.ok || !data || !Array.isArray(data.items)) {
+        throw toApiError(response.status, error, response)
+      }
+      return data
+    },
+  })
+}
+
+export function useMatchingCase(siteId: string | null) {
+  return useQuery({
+    queryKey: ['matching-case', siteId],
+    enabled: siteId !== null && siteId.trim() !== '',
+    retry: false,
+    // GET идемпотентно фиксирует first_opened_at; лишние фоновые перечитывания
+    // при возврате фокуса не нужны.
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      if (siteId === null) {
+        throw new Error('siteId is required')
+      }
+      const { data, error, response } = await api.GET('/api/v1/matching-cases/{site_id}', {
+        params: { path: { site_id: siteId } },
+        signal,
+      })
+      if (!response.ok || !data) {
+        throw toApiError(response.status, error, response)
+      }
+      return data
+    },
+  })
+}
+
+export function useRetryCaseSearch() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: async ({ siteId, expected_revision }: { siteId: string; expected_revision: number }) => {
+      const { data, error, response } = await api.POST('/api/v1/matching-cases/{site_id}/retry-search', {
+        params: { path: { site_id: siteId } },
+        body: { expected_revision },
+      })
+      if (!response.ok || !data) {
+        throw toApiError(response.status, error, response)
+      }
+      return data
+    },
+    onSuccess: (_, { siteId }) => {
+      void queryClient.invalidateQueries({ queryKey: ['matching-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-case', siteId] })
+    },
+    onError: (error, { siteId }) => {
+      if (!(error instanceof ApiError)) {
+        return
+      }
+      if (error.code === 'revision_conflict' || error.code === 'case_not_retryable') {
+        // Текст ошибки предлагает обновить данные — обновляем их сразу.
+        void queryClient.invalidateQueries({ queryKey: ['matching-case', siteId] })
+        void queryClient.invalidateQueries({ queryKey: ['matching-cases'] })
+      }
+    },
+  })
+}
+
+export function useRevokeLink() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: async ({ id, comment }: { id: string; comment?: string | null }) => {
+      const { error, response } = await api.POST('/api/v1/links/{id}/revoke', {
+        params: { path: { id } },
+        body: { comment: comment ?? null },
+      })
+      // Endpoint отвечает 204 без тела: успех определяется только статусом.
+      if (!response.ok) {
+        throw toApiError(response.status, error, response)
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['links'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-case'] })
+    },
+  })
+}
+
+export function useReplaceLink() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: async ({ id, body }: { id: string; body: ReplaceLinkRequest }) => {
+      const { data, error, response } = await api.POST('/api/v1/links/{id}/replace', {
+        params: { path: { id } },
+        body,
+      })
+      if (!response.ok || !data) {
+        throw toApiError(response.status, error, response)
+      }
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['links'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-cases'] })
+      void queryClient.invalidateQueries({ queryKey: ['matching-case'] })
     },
   })
 }

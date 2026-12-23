@@ -34,6 +34,12 @@ const messagesByCode: Record<string, string> = {
   invalid_query: 'Введите имя или фамилию ребёнка и попробуйте ещё раз.',
   query_empty: 'Введите имя или фамилию ребёнка — были введены только пробелы.',
   query_too_short: 'Введите не менее двух букв имени или фамилии.',
+  case_not_found: 'Дело не найдено. Обновите список дел.',
+  revision_conflict: 'Дело изменилось, пока вы его смотрели. Обновите данные и повторите действие.',
+  case_not_retryable: 'Повторить поиск для этого дела нельзя. Обновите данные: возможно, дело уже изменилось.',
+  correction_forbidden: 'Исправление и отмена связей сейчас недоступны. Обратитесь к ответственному сотруднику.',
+  invalid_comment: 'Проверьте комментарий: он должен быть не длиннее 1000 символов.',
+  request_too_large: 'Не удалось отправить данные: текст слишком большой. Сократите его и попробуйте ещё раз.',
   invalid_body: 'Что-то пошло не так при сохранении. Попробуйте ещё раз.',
   assessment_token_required: 'Для сохранения сначала проверьте пару.',
   invalid_assessment_token: 'Не удалось сохранить связь по предыдущей проверке.',
@@ -110,6 +116,14 @@ export function messageForLinksError(error: unknown): { message: string; retry: 
   }
 
   return { message: 'Не удалось загрузить список сохранённых связей. Попробуйте повторить загрузку.', retry: true }
+}
+
+export function messageForMatchingCasesError(error: unknown): { message: string; retry: boolean } {
+  if (error instanceof ApiError && error.code === 'invalid_query') {
+    return { message: 'Не удалось показать список дел. Попробуйте ещё раз.', retry: true }
+  }
+
+  return { message: 'Не удалось загрузить список дел. Попробуйте повторить загрузку.', retry: true }
 }
 
 export const expiredAssessmentNotice = 'Срок проверки истёк. Проверяем пару ещё раз.'
