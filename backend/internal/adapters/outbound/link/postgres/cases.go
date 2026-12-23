@@ -12,7 +12,10 @@ import (
 	"github.com/437i/client-matcher/backend/internal/domain/link"
 )
 
-var _ ports.CaseRepo = (*PGLinkRepo)(nil)
+var (
+	_ ports.CaseRepo       = (*PGLinkRepo)(nil)
+	_ ports.CaseSafetyRepo = (*PGLinkRepo)(nil)
+)
 
 const caseColumns = "site_id,source_created_at,discovered_at,state,reason_code,manual_only,search_status,search_completed_at,candidate_ids,candidate_count,verification_status,verification_checked_count,eligible_count,attempt_count,next_attempt_at,revision,linked_link_id,linked_crm_id,first_opened_at,updated_at"
 
@@ -36,8 +39,25 @@ func (r *PGLinkRepo) FinishCase(ctx context.Context, id int64, l ports.Lease, c 
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO matching_events(event_type,actor_type,site_id,reason_code) VALUES (CASE WHEN $3 IN ('retry_wait','search_failed') THEN 'source_error' ELSE 'search_completed' END,'automatic',$1,$2)", id, c.ReasonCode, c.State)
+		if err != nil {
+			return err
+		}
+		if c.ShadowAutoLink == nil {
+			return nil
+		}
+		shadow := c.ShadowAutoLink
+		_, err = tx.Exec(ctx, "INSERT INTO matching_events(event_type,actor_type,actor_ref,site_id,crm_id,rule_version,reason_code,snapshot) VALUES ('would_auto_link','automatic',NULL,$1,$2,$3,NULL,jsonb_build_object('coverage',$4::text,'reason',$5::text,'pages_read',$6::int,'records_examined',$7::int,'unique_records',$8::int,'eligible_count',$9::int,'competing_count',$10::int,'mode',$11::text))", id, shadow.CRMID, shadow.RuleVersion, shadow.Coverage, shadow.Reason, shadow.PagesRead, shadow.RecordsExamined, shadow.UniqueRecords, shadow.EligibleCount, shadow.CompetingCount, shadow.Mode)
 		return err
 	})
+}
+
+func (r *PGLinkRepo) AutoWritePaused(ctx context.Context, sourceKey string) (bool, error) {
+	var paused bool
+	err := r.pool.QueryRow(ctx, "SELECT auto_write_paused FROM site_discovery WHERE source_key=$1", sourceKey).Scan(&paused)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ports.ErrDiscoveryStateMissing
+	}
+	return paused, err
 }
 func (r *PGLinkRepo) GetCase(ctx context.Context, id int64) (ports.MatchingCase, error) {
 	var c ports.MatchingCase

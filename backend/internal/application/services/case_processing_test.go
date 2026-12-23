@@ -17,6 +17,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
+	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
 
 var caseBaseTime = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -190,6 +191,100 @@ func newTestCaseService(t *testing.T, site ports.SiteReader, crm ports.CRMReader
 	return svc
 }
 
+type caseVerifierFake struct {
+	mu       sync.Mutex
+	calls    int
+	requests []ports.CRMStrictVerificationRequest
+	result   ports.CRMStrictVerificationResult
+	err      error
+	fn       func(context.Context, ports.CRMStrictVerificationRequest) (ports.CRMStrictVerificationResult, error)
+}
+
+func (f *caseVerifierFake) VerifyStrict(ctx context.Context, req ports.CRMStrictVerificationRequest) (ports.CRMStrictVerificationResult, error) {
+	f.mu.Lock()
+	f.calls++
+	f.requests = append(f.requests, req)
+	fn, result, err := f.fn, f.result, f.err
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, req)
+	}
+	return result, err
+}
+
+func (f *caseVerifierFake) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func (f *caseVerifierFake) lastRequest(t *testing.T) ports.CRMStrictVerificationRequest {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) == 0 {
+		t.Fatal("verifier was not called")
+	}
+	return f.requests[len(f.requests)-1]
+}
+
+type caseSafetyFake struct {
+	mu            sync.Mutex
+	paused        bool
+	pausedErr     error
+	crmOccupied   bool
+	siteOccupied  bool
+	lookupErr     error
+	revoked       bool
+	revokedErr    error
+	lookupCalls   int
+	revokedCalls  int
+	pausedCalls   int
+	lastSourceKey string
+}
+
+func (f *caseSafetyFake) AutoWritePaused(_ context.Context, sourceKey string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pausedCalls++
+	f.lastSourceKey = sourceKey
+	return f.paused, f.pausedErr
+}
+
+func (f *caseSafetyFake) LookupBySourceIDs(_ context.Context, _ string, _ int64) (bool, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookupCalls++
+	return f.crmOccupied, f.siteOccupied, f.lookupErr
+}
+
+func (f *caseSafetyFake) WasPairRevoked(_ context.Context, _ int64, _ string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revokedCalls++
+	return f.revoked, f.revokedErr
+}
+
+func (f *caseSafetyFake) snapshot() (lookupCalls, revokedCalls, pausedCalls int, lastSourceKey string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lookupCalls, f.revokedCalls, f.pausedCalls, f.lastSourceKey
+}
+
+func admittedStrictResult(crmID string) ports.CRMStrictVerificationResult {
+	return ports.CRMStrictVerificationResult{
+		Coverage:        ports.StrictCoverageComplete,
+		Summary:         matcher.StrictSummary{EligibleCount: 1, Admitted: true},
+		EligibleIDs:     []string{crmID},
+		UniqueCRMID:     crmID,
+		RuleVersion:     matcher.StrictRuleVersion,
+		PagesRead:       2,
+		RecordsExamined: 6,
+		UniqueRecords:   5,
+		HTTPAttempts:    2,
+	}
+}
+
 func TestCaseServiceValidation(t *testing.T) {
 	clock := &discoveryClock{now: caseBaseTime}
 	search := NewClientSearchService(&caseCRMFake{}, &caseSiteFake{})
@@ -301,6 +396,9 @@ func TestCaseServiceDomainClassification(t *testing.T) {
 		wantCandidatesNil  bool
 		wantCandidates     []string
 		wantCandidateCount int
+		wantVerifyStatus   string
+		wantChecked        int
+		wantEligible       int
 	}{
 		{
 			name: "site not found", siteErr: client.ErrSiteNotFound,
@@ -357,15 +455,16 @@ func TestCaseServiceDomainClassification(t *testing.T) {
 				{ID: "crm-2", SourceFullName: "Петров Иван"},
 				{ID: "crm-1", SourceFullName: "Петров Иван"},
 			},
-			wantState: "needs_review", wantReason: "candidates_require_review",
+			wantState: "needs_review", wantReason: "verification_unsupported",
 			wantSearchStatus: "completed", wantCompletedAt: true,
 			wantCandidates: []string{"crm-2", "crm-1"}, wantCandidateCount: 2,
+			wantVerifyStatus: "unknown",
 		},
 		{
 			name:       "candidate snapshot limited to fifty",
 			site:       validSite,
 			crmClients: manyCandidates,
-			wantState:  "needs_review", wantReason: "candidates_require_review",
+			wantState:  "needs_review", wantReason: "verification_unsupported",
 			wantSearchStatus: "completed", wantCompletedAt: true,
 			wantCandidates: func() []string {
 				ids := make([]string, 50)
@@ -375,6 +474,7 @@ func TestCaseServiceDomainClassification(t *testing.T) {
 				return ids
 			}(),
 			wantCandidateCount: 50,
+			wantVerifyStatus:   "unknown",
 		},
 		{
 			name: "empty candidate IDs skipped",
@@ -384,9 +484,10 @@ func TestCaseServiceDomainClassification(t *testing.T) {
 				{ID: "  ", SourceFullName: "Петров Иван"},
 				{ID: "crm-2", SourceFullName: "Петров Иван"},
 			},
-			wantState: "needs_review", wantReason: "candidates_require_review",
+			wantState: "needs_review", wantReason: "verification_unsupported",
 			wantSearchStatus: "completed", wantCompletedAt: true,
 			wantCandidates: []string{"crm-1", "crm-2"}, wantCandidateCount: 2,
+			wantVerifyStatus: "unknown",
 		},
 	}
 	for _, tc := range cases {
@@ -434,9 +535,19 @@ func TestCaseServiceDomainClassification(t *testing.T) {
 			if result.CandidateCount != tc.wantCandidateCount {
 				t.Fatalf("candidate count = %d, want %d", result.CandidateCount, tc.wantCandidateCount)
 			}
-			if result.NextAttemptAt != nil || result.VerificationStatus != nil ||
-				result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
-				t.Fatalf("unexpected technical fields: %+v", result)
+			if result.NextAttemptAt != nil {
+				t.Fatalf("next attempt = %v, want nil", result.NextAttemptAt)
+			}
+			if tc.wantVerifyStatus == "" {
+				if result.VerificationStatus != nil || result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
+					t.Fatalf("unexpected verification fields: %+v", result)
+				}
+			} else if result.VerificationStatus == nil || *result.VerificationStatus != tc.wantVerifyStatus ||
+				result.VerificationCheckedCount != tc.wantChecked || result.EligibleCount != tc.wantEligible {
+				t.Fatalf("verification fields = %+v, want %s/%d/%d", result, tc.wantVerifyStatus, tc.wantChecked, tc.wantEligible)
+			}
+			if result.ShadowAutoLink != nil {
+				t.Fatalf("unexpected shadow auto link: %+v", result.ShadowAutoLink)
 			}
 		})
 	}
@@ -756,7 +867,7 @@ func TestCaseServiceLogsContainOnlyFixedFields(t *testing.T) {
 			t.Fatalf("log contains forbidden %q: %s", forbidden, output)
 		}
 	}
-	for _, field := range []string{"state=needs_review", "reason=candidates_require_review", "attempt=1", "category=domain"} {
+	for _, field := range []string{"state=needs_review", "reason=verification_unsupported", "attempt=1", "category=domain"} {
 		if !strings.Contains(output, field) {
 			t.Fatalf("log missing fixed field %q: %s", field, output)
 		}
@@ -814,4 +925,438 @@ func TestCaseServiceRunIdleAndQueue(t *testing.T) {
 			}
 		})
 	})
+}
+
+func newVerificationTestService(t *testing.T, verifier ports.CRMStrictVerifier, safety ports.CaseSafetyRepo, crm *caseCRMFake, site *caseSiteFake, repo *caseRepoFake, opts CaseOptions) *CaseService {
+	t.Helper()
+	opts.Verifier = verifier
+	opts.Safety = safety
+	return newTestCaseService(t, site, crm, repo, &discoveryClock{now: caseBaseTime}, caseTestLogger(), opts)
+}
+
+func TestCaseServiceStrictVerificationClassification(t *testing.T) {
+	birthday := &client.Date{Year: 2015, Month: 3, Day: 4}
+	site := client.SiteClient{FullName: "Иван Петров", Birthday: birthday}
+	candidates := []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}
+	cases := []struct {
+		name             string
+		result           ports.CRMStrictVerificationResult
+		err              error
+		attemptCount     int
+		wantState        string
+		wantReason       string
+		wantVerifyStatus string
+		wantChecked      int
+		wantEligible     int
+		wantBackoff      time.Duration
+		wantShadow       bool
+	}{
+		{
+			name: "ambiguous short form",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 3,
+				Summary: matcher.StrictSummary{EligibleCount: 0, CompetingCount: 1, Reason: matcher.ReasonGivenNameAmbiguousShort},
+			},
+			wantState: "needs_review", wantReason: "given_name_ambiguous_short",
+			wantVerifyStatus: "complete", wantChecked: 3,
+		},
+		{
+			name: "duplicate beyond top fifty",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 7,
+				Summary:     matcher.StrictSummary{EligibleCount: 2, Reason: matcher.ReasonMultipleEligibleCandidates},
+				EligibleIDs: []string{"101", "202"},
+			},
+			wantState: "needs_review", wantReason: "multiple_eligible_candidates",
+			wantVerifyStatus: "complete", wantChecked: 7, wantEligible: 2,
+		},
+		{
+			name: "duplicate without date",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 4,
+				Summary:     matcher.StrictSummary{EligibleCount: 1, CompetingCount: 1, Reason: matcher.ReasonCRMBirthdayMissing},
+				EligibleIDs: []string{"101"},
+			},
+			wantState: "needs_review", wantReason: "crm_birthday_missing",
+			wantVerifyStatus: "complete", wantChecked: 4, wantEligible: 1,
+		},
+		{
+			name: "one duplicate linked does not reduce duplicates",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 2,
+				Summary:     matcher.StrictSummary{EligibleCount: 2, Reason: matcher.ReasonMultipleEligibleCandidates},
+				EligibleIDs: []string{"101", "202"},
+			},
+			wantState: "needs_review", wantReason: "multiple_eligible_candidates",
+			wantVerifyStatus: "complete", wantChecked: 2, wantEligible: 2,
+		},
+		{
+			name: "competing parse",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 2,
+				Summary:     matcher.StrictSummary{EligibleCount: 1, CompetingCount: 1, Reason: matcher.ReasonTitleCompetingParse},
+				EligibleIDs: []string{"101"},
+			},
+			wantState: "needs_review", wantReason: "title_competing_parse",
+			wantVerifyStatus: "complete", wantChecked: 2, wantEligible: 1,
+		},
+		{
+			name: "useful card with another date",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 2,
+				Summary: matcher.StrictSummary{EligibleCount: 0, Reason: matcher.ReasonNoEligibleCandidate},
+			},
+			wantState: "needs_review", wantReason: "no_eligible_candidate",
+			wantVerifyStatus: "complete", wantChecked: 2,
+		},
+		{
+			name: "empty summary reason falls back to no eligible",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 1,
+			},
+			wantState: "needs_review", wantReason: "no_eligible_candidate",
+			wantVerifyStatus: "complete", wantChecked: 1,
+		},
+		{
+			name: "incomplete page budget",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonPageBudgetExhausted,
+				UniqueRecords: 4, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "retry_wait", wantReason: "verification_page_budget_exhausted",
+			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "incomplete attempts exhausted",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonReadFailed,
+				UniqueRecords: 4, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			attemptCount: 2,
+			wantState:    "search_failed", wantReason: "verification_read_failed",
+			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1,
+		},
+		{
+			name: "incomplete empty reason",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, UniqueRecords: 1,
+			},
+			wantState: "retry_wait", wantReason: "verification_failed",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name:      "verifier error treated as incomplete",
+			err:       errors.New("synthetic verifier failure"),
+			wantState: "retry_wait", wantReason: "verification_failed",
+			wantVerifyStatus: "incomplete", wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "unknown unsupported",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonUnsupported, UniqueRecords: 1,
+			},
+			wantState: "needs_review", wantReason: "verification_unsupported",
+			wantVerifyStatus: "unknown", wantChecked: 1,
+		},
+		{
+			name: "unknown access denied",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonAccessDenied,
+			},
+			wantState: "needs_review", wantReason: "verification_access_denied",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown empty reason",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown,
+			},
+			wantState: "needs_review", wantReason: "verification_unknown",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown site birthday missing",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonSiteBirthdayMissing,
+			},
+			wantState: "insufficient_data", wantReason: "site_birthday_missing",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown site birthday invalid",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonSiteBirthdayInvalid,
+			},
+			wantState: "insufficient_data", wantReason: "site_data_insufficient",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown site name unusable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonSiteNameUnusable,
+			},
+			wantState: "insufficient_data", wantReason: "site_data_insufficient",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "admitted but inconsistent invariants",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 3,
+				Summary:     matcher.StrictSummary{EligibleCount: 1, Admitted: true},
+				EligibleIDs: []string{"101", "202"}, UniqueCRMID: "101",
+			},
+			wantState: "needs_review", wantReason: "verification_inconsistent",
+			wantVerifyStatus: "complete", wantChecked: 3, wantEligible: 1,
+		},
+		{
+			name:      "admitted shadow would auto link",
+			result:    admittedStrictResult("101"),
+			wantState: "needs_review", wantReason: "would_auto_link",
+			wantVerifyStatus: "complete", wantChecked: 5, wantEligible: 1, wantShadow: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, AttemptCount: tc.attemptCount, Revision: 1}}}
+			siteFake := &caseSiteFake{record: site}
+			crmFake := &caseCRMFake{clients: candidates}
+			verifier := &caseVerifierFake{result: tc.result, err: tc.err}
+			safety := &caseSafetyFake{}
+			svc := newVerificationTestService(t, verifier, safety, crmFake, siteFake, repo, caseTestOptions())
+
+			processed, err := svc.ProcessNext(context.Background())
+			if err != nil || !processed {
+				t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+			}
+			result := repo.lastFinish(t).result
+			if result.State != tc.wantState || stringValue(result.ReasonCode) != tc.wantReason {
+				t.Fatalf("state/reason = %q/%q, want %q/%q", result.State, stringValue(result.ReasonCode), tc.wantState, tc.wantReason)
+			}
+			if stringValue(result.SearchStatus) != "completed" {
+				t.Fatalf("search status = %q, want completed", stringValue(result.SearchStatus))
+			}
+			if result.SearchCompletedAt == nil || !result.SearchCompletedAt.Equal(caseBaseTime) {
+				t.Fatalf("search completed at = %v, want %v", result.SearchCompletedAt, caseBaseTime)
+			}
+			if !reflect.DeepEqual(result.CandidateIDs, []string{"101"}) || result.CandidateCount != 1 {
+				t.Fatalf("candidates = %#v/%d, want [101]/1", result.CandidateIDs, result.CandidateCount)
+			}
+			if result.VerificationStatus == nil || *result.VerificationStatus != tc.wantVerifyStatus ||
+				result.VerificationCheckedCount != tc.wantChecked || result.EligibleCount != tc.wantEligible {
+				t.Fatalf("verification = %v/%d/%d, want %s/%d/%d", result.VerificationStatus,
+					result.VerificationCheckedCount, result.EligibleCount, tc.wantVerifyStatus, tc.wantChecked, tc.wantEligible)
+			}
+			if tc.wantBackoff == 0 {
+				if result.NextAttemptAt != nil {
+					t.Fatalf("next attempt = %v, want nil", result.NextAttemptAt)
+				}
+			} else if result.NextAttemptAt == nil || !result.NextAttemptAt.Equal(caseBaseTime.Add(tc.wantBackoff)) {
+				t.Fatalf("next attempt = %v, want %v", result.NextAttemptAt, caseBaseTime.Add(tc.wantBackoff))
+			}
+			if tc.wantShadow != (result.ShadowAutoLink != nil) {
+				t.Fatalf("shadow descriptor = %+v, want present=%t", result.ShadowAutoLink, tc.wantShadow)
+			}
+			if verifier.callCount() != 1 {
+				t.Fatalf("verifier calls = %d, want 1", verifier.callCount())
+			}
+		})
+	}
+}
+
+func TestCaseServiceStrictVerificationSafetyAndRequest(t *testing.T) {
+	site := client.SiteClient{FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}}
+	candidates := []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}
+	run := func(t *testing.T, safety ports.CaseSafetyRepo, result ports.CRMStrictVerificationResult) caseFinishCall {
+		t.Helper()
+		repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+		verifier := &caseVerifierFake{result: result}
+		svc := newVerificationTestService(t, verifier, safety, &caseCRMFake{clients: candidates}, &caseSiteFake{record: site}, repo, caseTestOptions())
+		processed, err := svc.ProcessNext(context.Background())
+		if err != nil || !processed {
+			t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+		}
+		call := repo.lastFinish(t)
+		if call.result.State != "needs_review" {
+			t.Fatalf("state = %q, want needs_review", call.result.State)
+		}
+		if call.result.ShadowAutoLink != nil && stringValue(call.result.ReasonCode) != "would_auto_link" {
+			t.Fatalf("unexpected shadow descriptor for reason %q", stringValue(call.result.ReasonCode))
+		}
+		if call.result.ShadowAutoLink == nil && stringValue(call.result.ReasonCode) == "would_auto_link" {
+			t.Fatal("would_auto_link reason without shadow descriptor")
+		}
+		return call
+	}
+
+	t.Run("shadow descriptor request and safe aggregates", func(t *testing.T) {
+		safety := &caseSafetyFake{}
+		repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+		verifier := &caseVerifierFake{result: admittedStrictResult("101")}
+		svc := newVerificationTestService(t, verifier, safety, &caseCRMFake{clients: candidates}, &caseSiteFake{record: site}, repo, caseTestOptions())
+		if _, err := svc.ProcessNext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		result := repo.lastFinish(t).result
+		if stringValue(result.ReasonCode) != "would_auto_link" || result.ShadowAutoLink == nil {
+			t.Fatalf("result = %+v", result)
+		}
+		shadow := result.ShadowAutoLink
+		if shadow.CRMID != "101" || shadow.RuleVersion != matcher.StrictRuleVersion ||
+			shadow.Coverage != "complete" || shadow.Reason != "" ||
+			shadow.PagesRead != 2 || shadow.RecordsExamined != 6 || shadow.UniqueRecords != 5 ||
+			shadow.EligibleCount != 1 || shadow.CompetingCount != 0 || shadow.Mode != "day_and_full" {
+			t.Fatalf("shadow descriptor = %+v", shadow)
+		}
+		req := verifier.lastRequest(t)
+		if req.Mode != ports.StrictVerificationDayAndFull || req.Purpose != "worker" ||
+			req.TitlePredicates != nil || req.TitleSupersetProven || req.Site.FullName != site.FullName {
+			t.Fatalf("verification request = %+v", req)
+		}
+		lookup, revoked, paused, sourceKey := safety.snapshot()
+		if lookup != 1 || revoked != 1 || paused != 1 || sourceKey != "site" {
+			t.Fatalf("safety calls = %d/%d/%d sourceKey=%q", lookup, revoked, paused, sourceKey)
+		}
+	})
+
+	t.Run("site occupied wins over crm occupied", func(t *testing.T) {
+		safety := &caseSafetyFake{siteOccupied: true, crmOccupied: true}
+		call := run(t, safety, admittedStrictResult("101"))
+		if stringValue(call.result.ReasonCode) != "site_id_occupied" || call.result.ShadowAutoLink != nil {
+			t.Fatalf("result = %+v", call.result)
+		}
+		lookup, revoked, paused, _ := safety.snapshot()
+		if lookup != 1 || revoked != 0 || paused != 0 {
+			t.Fatalf("safety calls = %d/%d/%d", lookup, revoked, paused)
+		}
+	})
+
+	t.Run("crm occupied", func(t *testing.T) {
+		safety := &caseSafetyFake{crmOccupied: true}
+		call := run(t, safety, admittedStrictResult("101"))
+		if stringValue(call.result.ReasonCode) != "crm_id_occupied" || call.result.ShadowAutoLink != nil {
+			t.Fatalf("result = %+v", call.result)
+		}
+	})
+
+	t.Run("revoked pair", func(t *testing.T) {
+		safety := &caseSafetyFake{revoked: true}
+		call := run(t, safety, admittedStrictResult("101"))
+		if stringValue(call.result.ReasonCode) != "pair_revoked" || call.result.ShadowAutoLink != nil {
+			t.Fatalf("result = %+v", call.result)
+		}
+		lookup, revoked, paused, _ := safety.snapshot()
+		if lookup != 1 || revoked != 1 || paused != 0 {
+			t.Fatalf("safety calls = %d/%d/%d", lookup, revoked, paused)
+		}
+	})
+
+	t.Run("paused blocks shadow", func(t *testing.T) {
+		safety := &caseSafetyFake{paused: true}
+		call := run(t, safety, admittedStrictResult("101"))
+		if stringValue(call.result.ReasonCode) != "auto_write_paused" || call.result.ShadowAutoLink != nil {
+			t.Fatalf("result = %+v", call.result)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		safety *caseSafetyFake
+	}{
+		{"missing discovery state fails closed", &caseSafetyFake{pausedErr: ports.ErrDiscoveryStateMissing}},
+		{"pause error fails closed", &caseSafetyFake{pausedErr: errors.New("synthetic pause failure")}},
+		{"lookup error fails closed", &caseSafetyFake{lookupErr: errors.New("synthetic lookup failure")}},
+		{"revoked lookup error fails closed", &caseSafetyFake{revokedErr: errors.New("synthetic revoked failure")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := run(t, tc.safety, admittedStrictResult("101"))
+			if stringValue(call.result.ReasonCode) != "auto_write_paused" || call.result.ShadowAutoLink != nil {
+				t.Fatalf("result = %+v", call.result)
+			}
+		})
+	}
+
+	t.Run("nil safety fails closed", func(t *testing.T) {
+		call := run(t, nil, admittedStrictResult("101"))
+		if stringValue(call.result.ReasonCode) != "auto_write_paused" || call.result.ShadowAutoLink != nil {
+			t.Fatalf("result = %+v", call.result)
+		}
+	})
+}
+
+func TestCaseServiceStrictVerifierNotCalled(t *testing.T) {
+	birthday := &client.Date{Year: 2015, Month: 3, Day: 4}
+	validSite := client.SiteClient{FullName: "Иван Петров", Birthday: birthday}
+	partial := func(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error) {
+		return []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}, ports.ErrCRMSearchIncomplete
+	}
+	cases := []struct {
+		name         string
+		site         client.SiteClient
+		siteErr      error
+		crmClients   []client.CRMClient
+		crmSearchFn  func(context.Context, string, ports.CRMSearchOptions) ([]client.CRMClient, error)
+		wantState    string
+		wantReason   string
+		wantCandsNil bool
+	}{
+		{name: "completed empty search", site: validSite, crmClients: nil, wantState: "no_candidates", wantReason: "", wantCandsNil: false},
+		{name: "partial search", site: validSite, crmSearchFn: partial, wantState: "retry_wait", wantReason: "search_page_budget_exceeded", wantCandsNil: true},
+		{name: "site birthday missing", site: client.SiteClient{FullName: "Иван Петров"}, crmClients: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}, wantState: "insufficient_data", wantReason: "site_birthday_missing"},
+		{name: "unstructured site", site: client.SiteClient{FullName: "Иван Петров", UnstructuredName: "extra", Birthday: birthday}, crmClients: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}, wantState: "insufficient_data", wantReason: "site_name_unstructured"},
+		{name: "site source error", site: validSite, siteErr: ports.ErrSiteSourceUnavailable, wantState: "retry_wait", wantReason: "site_unavailable", wantCandsNil: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+			verifier := &caseVerifierFake{result: admittedStrictResult("101")}
+			svc := newVerificationTestService(t, verifier, &caseSafetyFake{}, &caseCRMFake{clients: tc.crmClients, searchFn: tc.crmSearchFn},
+				&caseSiteFake{record: tc.site, err: tc.siteErr}, repo, caseTestOptions())
+			processed, err := svc.ProcessNext(context.Background())
+			if err != nil || !processed {
+				t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+			}
+			if verifier.callCount() != 0 {
+				t.Fatalf("verifier calls = %d, want 0", verifier.callCount())
+			}
+			result := repo.lastFinish(t).result
+			if result.State != tc.wantState || stringValue(result.ReasonCode) != wantReasonValue(tc.wantReason) {
+				t.Fatalf("state/reason = %q/%q, want %q/%q", result.State, stringValue(result.ReasonCode), tc.wantState, tc.wantReason)
+			}
+			if result.VerificationStatus != nil || result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
+				t.Fatalf("verification fields changed: %+v", result)
+			}
+			if result.ShadowAutoLink != nil {
+				t.Fatalf("unexpected shadow descriptor: %+v", result.ShadowAutoLink)
+			}
+			if tc.wantCandsNil && result.CandidateIDs != nil {
+				t.Fatalf("candidate IDs = %#v, want nil", result.CandidateIDs)
+			}
+		})
+	}
+}
+
+func TestCaseServiceNilVerifierKeepsCandidates(t *testing.T) {
+	site := &caseSiteFake{record: client.SiteClient{FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}}}
+	crm := &caseCRMFake{clients: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
+	repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+	svc := newTestCaseService(t, site, crm, repo, &discoveryClock{now: caseBaseTime}, caseTestLogger(), caseTestOptions())
+	processed, err := svc.ProcessNext(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	result := repo.lastFinish(t).result
+	if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_unsupported" {
+		t.Fatalf("state/reason = %q/%q", result.State, stringValue(result.ReasonCode))
+	}
+	if result.VerificationStatus == nil || *result.VerificationStatus != "unknown" ||
+		result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
+		t.Fatalf("verification fields = %+v", result)
+	}
+	if !reflect.DeepEqual(result.CandidateIDs, []string{"101"}) || result.CandidateCount != 1 ||
+		result.SearchCompletedAt == nil || !result.SearchCompletedAt.Equal(caseBaseTime) {
+		t.Fatalf("candidates/completed = %#v/%d/%v", result.CandidateIDs, result.CandidateCount, result.SearchCompletedAt)
+	}
+	if result.ShadowAutoLink != nil {
+		t.Fatalf("unexpected shadow descriptor: %+v", result.ShadowAutoLink)
+	}
 }

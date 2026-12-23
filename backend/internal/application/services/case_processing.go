@@ -11,6 +11,7 @@ import (
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
+	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
 
 const (
@@ -19,6 +20,7 @@ const (
 	caseMaxAttemptsLimit     = 10
 	caseLogCategoryDomain    = "domain"
 	caseLogCategoryTechnical = "technical"
+	caseDefaultSourceKey     = "site"
 
 	caseStateRetryWait     = "retry_wait"
 	caseStateNeedsReview   = "needs_review"
@@ -31,6 +33,17 @@ const (
 	caseReasonCandidates   = "candidates_require_review"
 	caseReasonReadFailed   = "search_read_failed"
 	caseReasonPageBudget   = "search_page_budget_exceeded"
+
+	caseReasonVerificationUnsupported  = "verification_unsupported"
+	caseReasonVerificationFailed       = "verification_failed"
+	caseReasonVerificationUnknown      = "verification_unknown"
+	caseReasonVerificationInconsistent = "verification_inconsistent"
+	caseReasonManualOnly               = "manual_only"
+	caseReasonWouldAutoLink            = "would_auto_link"
+	caseReasonSiteIDOccupied           = "site_id_occupied"
+	caseReasonCRMIDOccupied            = "crm_id_occupied"
+	caseReasonPairRevoked              = "pair_revoked"
+	caseReasonAutoWritePaused          = "auto_write_paused"
 )
 
 type CaseOptions struct {
@@ -41,14 +54,20 @@ type CaseOptions struct {
 	BackoffBase time.Duration
 	BackoffMax  time.Duration
 	IdleWait    time.Duration
+	Verifier    ports.CRMStrictVerifier
+	Safety      ports.CaseSafetyRepo
+	SourceKey   string
 }
 
 type CaseService struct {
-	search *ClientSearchService
-	repo   ports.CaseRepo
-	clock  ports.Clock
-	logger *slog.Logger
-	opts   CaseOptions
+	search    *ClientSearchService
+	repo      ports.CaseRepo
+	clock     ports.Clock
+	logger    *slog.Logger
+	opts      CaseOptions
+	verifier  ports.CRMStrictVerifier
+	safety    ports.CaseSafetyRepo
+	sourceKey string
 }
 
 func NewCaseService(search *ClientSearchService, repo ports.CaseRepo, clock ports.Clock, logger *slog.Logger, opts CaseOptions) (*CaseService, error) {
@@ -91,12 +110,19 @@ func NewCaseService(search *ClientSearchService, repo ports.CaseRepo, clock port
 	if logger == nil {
 		logger = slog.Default()
 	}
+	sourceKey := strings.TrimSpace(opts.SourceKey)
+	if sourceKey == "" {
+		sourceKey = caseDefaultSourceKey
+	}
 	return &CaseService{
-		search: search,
-		repo:   repo,
-		clock:  clock,
-		logger: logger,
-		opts:   opts,
+		search:    search,
+		repo:      repo,
+		clock:     clock,
+		logger:    logger,
+		opts:      opts,
+		verifier:  opts.Verifier,
+		safety:    opts.Safety,
+		sourceKey: sourceKey,
 	}, nil
 }
 
@@ -191,26 +217,58 @@ func (s *CaseService) processCase(parent context.Context, claimed ports.Matching
 		}
 		return s.technicalResult(claimed, now, reason, string(SiteCandidateSearchPartial)), caseLogCategoryTechnical, true
 	case SiteCandidateSearchCompleted, SiteCandidateSearchNotPerformed:
-		return classifyDomainSearch(result, now), caseLogCategoryDomain, true
+		if !needsStrictVerification(result) {
+			return classifyDomainSearch(result, now), caseLogCategoryDomain, true
+		}
+		return s.verifyStrictAndClassify(opCtx, parent, claimed, result, now)
 	default:
 		return s.technicalResult(claimed, now, caseReasonSourceError, caseSearchStatusFailed), caseLogCategoryTechnical, true
 	}
 }
 
+func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claimed ports.MatchingCase, search *SiteCandidateSearchResult, now time.Time) (ports.CaseResult, string, bool) {
+	base := strictVerificationBase(search, now)
+	if s.verifier == nil {
+		return classifyVerificationUnsupported(base), caseLogCategoryDomain, true
+	}
+	verifyResult, verifyErr := s.verifier.VerifyStrict(ctx, strictVerificationRequest(search.SiteClient))
+	if parent.Err() != nil {
+		return ports.CaseResult{}, "", false
+	}
+	result := classifyStrictVerification(ctx, base, verifyResult, verifyErr, strictVerificationClassifyOptions{
+		attempt:     claimed.AttemptCount + 1,
+		maxAttempts: s.opts.MaxAttempts,
+		backoffBase: s.opts.BackoffBase,
+		backoffMax:  s.opts.BackoffMax,
+		now:         now,
+		siteID:      claimed.SiteID,
+		sourceKey:   s.sourceKey,
+		safety:      s.safety,
+	})
+	category := caseLogCategoryDomain
+	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
+		category = caseLogCategoryTechnical
+	}
+	return result, category, true
+}
+
 func (s *CaseService) technicalResult(claimed ports.MatchingCase, now time.Time, reason, searchStatus string) ports.CaseResult {
-	attempt := claimed.AttemptCount + 1
-	result := ports.CaseResult{
-		State:        caseStateSearchFailed,
-		ReasonCode:   caseStringPtr(reason),
-		SearchStatus: caseStringPtr(searchStatus),
-		CandidateIDs: nil,
+	state, next := caseRetryState(claimed.AttemptCount+1, s.opts.MaxAttempts, now, s.opts.BackoffBase, s.opts.BackoffMax)
+	return ports.CaseResult{
+		State:         state,
+		ReasonCode:    caseStringPtr(reason),
+		SearchStatus:  caseStringPtr(searchStatus),
+		CandidateIDs:  nil,
+		NextAttemptAt: next,
 	}
-	if attempt < s.opts.MaxAttempts {
-		result.State = caseStateRetryWait
-		next := now.Add(caseBackoffDelay(s.opts.BackoffBase, s.opts.BackoffMax, attempt))
-		result.NextAttemptAt = &next
+}
+
+func caseRetryState(attempt, maxAttempts int, now time.Time, backoffBase, backoffMax time.Duration) (string, *time.Time) {
+	if attempt < maxAttempts {
+		next := now.Add(caseBackoffDelay(backoffBase, backoffMax, attempt))
+		return caseStateRetryWait, &next
 	}
-	return result
+	return caseStateSearchFailed, nil
 }
 
 func caseSourceErrorReason(err error) string {
@@ -316,6 +374,210 @@ func caseCandidateSnapshot(candidates []client.CRMClient) []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+type strictVerificationClassifyOptions struct {
+	manual      bool
+	attempt     int
+	maxAttempts int
+	backoffBase time.Duration
+	backoffMax  time.Duration
+	now         time.Time
+	siteID      int64
+	sourceKey   string
+	safety      ports.CaseSafetyRepo
+}
+
+func strictVerificationRequest(site client.SiteClient) ports.CRMStrictVerificationRequest {
+	return ports.CRMStrictVerificationRequest{
+		Site:    site,
+		Mode:    ports.StrictVerificationDayAndFull,
+		Purpose: "worker",
+	}
+}
+
+func strictVerificationBase(result *SiteCandidateSearchResult, now time.Time) ports.CaseResult {
+	snapshot := caseCandidateSnapshot(result.Candidates)
+	completedAt := now
+	return ports.CaseResult{
+		SearchStatus:      caseStringPtr(string(SiteCandidateSearchCompleted)),
+		SearchCompletedAt: &completedAt,
+		CandidateIDs:      snapshot,
+		CandidateCount:    len(snapshot),
+	}
+}
+
+func needsStrictVerification(result *SiteCandidateSearchResult) bool {
+	if result == nil || result.SearchStatus != SiteCandidateSearchCompleted {
+		return false
+	}
+	if len(client.TokenizeSearchQuery(result.SiteClient.FullName)) == 0 || result.SearchReason == SiteCandidateSearchNoName {
+		return false
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(result.SiteClient.FullName)) < 2 || result.SearchReason == SiteCandidateSearchTooShort {
+		return false
+	}
+	if result.SiteClient.UnstructuredName != "" {
+		return false
+	}
+	if result.SiteClient.Birthday == nil {
+		return false
+	}
+	return len(caseCandidateSnapshot(result.Candidates)) > 0
+}
+
+func classifyVerificationUnsupported(base ports.CaseResult) ports.CaseResult {
+	status := string(ports.StrictCoverageUnknown)
+	base.State = caseStateNeedsReview
+	base.ReasonCode = caseStringPtr(caseReasonVerificationUnsupported)
+	base.VerificationStatus = &status
+	base.VerificationCheckedCount = 0
+	base.EligibleCount = 0
+	return base
+}
+
+func setVerificationFields(result *ports.CaseResult, verifyResult ports.CRMStrictVerificationResult, coverage ports.StrictVerificationCoverage) {
+	status := string(coverage)
+	result.VerificationStatus = &status
+	result.VerificationCheckedCount = verifyResult.UniqueRecords
+	result.EligibleCount = verifyResult.Summary.EligibleCount
+}
+
+func classifyStrictVerification(ctx context.Context, base ports.CaseResult, verifyResult ports.CRMStrictVerificationResult, verifyErr error, opts strictVerificationClassifyOptions) ports.CaseResult {
+	if verifyErr != nil {
+		verifyResult.Coverage = ports.StrictCoverageIncomplete
+		verifyResult.Reason = ports.StrictReasonNone
+		result := base
+		setVerificationFields(&result, verifyResult, ports.StrictCoverageIncomplete)
+		result.ReasonCode = caseStringPtr(caseReasonVerificationFailed)
+		applyVerificationRetryState(&result, opts)
+		return result
+	}
+	coverage := verifyResult.Coverage
+	if coverage == "" {
+		coverage = ports.StrictCoverageUnknown
+	}
+	switch coverage {
+	case ports.StrictCoverageComplete:
+		return classifyCompleteStrictVerification(ctx, base, verifyResult, opts)
+	case ports.StrictCoverageIncomplete:
+		result := base
+		setVerificationFields(&result, verifyResult, ports.StrictCoverageIncomplete)
+		result.ReasonCode = caseStringPtr(verificationReasonCode(verifyResult.Reason, caseReasonVerificationFailed))
+		applyVerificationRetryState(&result, opts)
+		return result
+	default:
+		result := base
+		setVerificationFields(&result, verifyResult, ports.StrictCoverageUnknown)
+		switch verifyResult.Reason {
+		case ports.StrictReasonSiteBirthdayMissing:
+			result.State = caseStateInsufficient
+			result.ReasonCode = caseStringPtr("site_birthday_missing")
+		case ports.StrictReasonSiteBirthdayInvalid, ports.StrictReasonSiteNameUnusable:
+			result.State = caseStateInsufficient
+			result.ReasonCode = caseStringPtr("site_data_insufficient")
+		default:
+			result.State = caseStateNeedsReview
+			result.ReasonCode = caseStringPtr(verificationReasonCode(verifyResult.Reason, caseReasonVerificationUnknown))
+		}
+		return result
+	}
+}
+
+func applyVerificationRetryState(result *ports.CaseResult, opts strictVerificationClassifyOptions) {
+	if opts.manual {
+		result.State = caseStateSearchFailed
+		result.NextAttemptAt = nil
+		return
+	}
+	result.State, result.NextAttemptAt = caseRetryState(opts.attempt, opts.maxAttempts, opts.now, opts.backoffBase, opts.backoffMax)
+}
+
+func verificationReasonCode(reason ports.StrictVerificationReason, fallback string) string {
+	if reason == "" {
+		return fallback
+	}
+	return "verification_" + string(reason)
+}
+
+func classifyCompleteStrictVerification(ctx context.Context, base ports.CaseResult, verifyResult ports.CRMStrictVerificationResult, opts strictVerificationClassifyOptions) ports.CaseResult {
+	result := base
+	setVerificationFields(&result, verifyResult, ports.StrictCoverageComplete)
+	summary := verifyResult.Summary
+	if !summary.Admitted {
+		reason := string(summary.Reason)
+		if reason == "" {
+			reason = string(matcher.ReasonNoEligibleCandidate)
+		}
+		result.State = caseStateNeedsReview
+		result.ReasonCode = caseStringPtr(reason)
+		return result
+	}
+	if summary.EligibleCount != 1 || summary.CompetingCount != 0 || len(verifyResult.EligibleIDs) != 1 ||
+		verifyResult.UniqueCRMID == "" || verifyResult.UniqueCRMID != verifyResult.EligibleIDs[0] {
+		result.State = caseStateNeedsReview
+		result.ReasonCode = caseStringPtr(caseReasonVerificationInconsistent)
+		return result
+	}
+	if opts.manual {
+		result.State = caseStateNeedsReview
+		result.ReasonCode = caseStringPtr(caseReasonManualOnly)
+		return result
+	}
+	return classifyAdmittedShadow(ctx, result, verifyResult, opts)
+}
+
+func classifyAdmittedShadow(ctx context.Context, result ports.CaseResult, verifyResult ports.CRMStrictVerificationResult, opts strictVerificationClassifyOptions) ports.CaseResult {
+	result.State = caseStateNeedsReview
+	if opts.safety == nil {
+		result.ReasonCode = caseStringPtr(caseReasonAutoWritePaused)
+		return result
+	}
+	crmOccupied, siteOccupied, err := opts.safety.LookupBySourceIDs(ctx, verifyResult.UniqueCRMID, opts.siteID)
+	if err != nil {
+		result.ReasonCode = caseStringPtr(caseReasonAutoWritePaused)
+		return result
+	}
+	if siteOccupied {
+		result.ReasonCode = caseStringPtr(caseReasonSiteIDOccupied)
+		return result
+	}
+	if crmOccupied {
+		result.ReasonCode = caseStringPtr(caseReasonCRMIDOccupied)
+		return result
+	}
+	revoked, err := opts.safety.WasPairRevoked(ctx, opts.siteID, verifyResult.UniqueCRMID)
+	if err != nil {
+		result.ReasonCode = caseStringPtr(caseReasonAutoWritePaused)
+		return result
+	}
+	if revoked {
+		result.ReasonCode = caseStringPtr(caseReasonPairRevoked)
+		return result
+	}
+	sourceKey := opts.sourceKey
+	if sourceKey == "" {
+		sourceKey = caseDefaultSourceKey
+	}
+	paused, err := opts.safety.AutoWritePaused(ctx, sourceKey)
+	if err != nil || paused {
+		result.ReasonCode = caseStringPtr(caseReasonAutoWritePaused)
+		return result
+	}
+	result.ReasonCode = caseStringPtr(caseReasonWouldAutoLink)
+	result.ShadowAutoLink = &ports.ShadowAutoLink{
+		CRMID:           verifyResult.UniqueCRMID,
+		RuleVersion:     matcher.StrictRuleVersion,
+		Coverage:        string(ports.StrictCoverageComplete),
+		Reason:          string(verifyResult.Reason),
+		PagesRead:       verifyResult.PagesRead,
+		RecordsExamined: verifyResult.RecordsExamined,
+		UniqueRecords:   verifyResult.UniqueRecords,
+		EligibleCount:   verifyResult.Summary.EligibleCount,
+		CompetingCount:  verifyResult.Summary.CompetingCount,
+		Mode:            string(ports.StrictVerificationDayAndFull),
+	}
+	return result
 }
 
 func caseBackoffDelay(base, maxDelay time.Duration, attempt int) time.Duration {

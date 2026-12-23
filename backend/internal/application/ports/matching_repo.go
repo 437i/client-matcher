@@ -98,6 +98,30 @@ type CaseResult struct {
 	VerificationCheckedCount int
 	EligibleCount            int
 	NextAttemptAt            *time.Time
+	// ShadowAutoLink задаёт безопасное теневое событие would_auto_link при фоновом
+	// завершении дела; пишется только FinishCase в той же транзакции.
+	ShadowAutoLink *ShadowAutoLink
+}
+
+// ShadowAutoLink содержит только безопасные агрегаты строгой проверки.
+type ShadowAutoLink struct {
+	CRMID           string
+	RuleVersion     int
+	Coverage        string
+	Reason          string
+	PagesRead       int
+	RecordsExamined int
+	UniqueRecords   int
+	EligibleCount   int
+	CompetingCount  int
+	Mode            string
+}
+
+// CaseSafetyRepo — узкие проверки безопасности перед теневым/автоматическим решением.
+type CaseSafetyRepo interface {
+	AutoWritePaused(ctx context.Context, sourceKey string) (bool, error)
+	LookupBySourceIDs(ctx context.Context, crmID string, siteID int64) (crmOccupied, siteOccupied bool, err error)
+	WasPairRevoked(ctx context.Context, siteID int64, crmID string) (bool, error)
 }
 type CaseFilter struct {
 	States          []string

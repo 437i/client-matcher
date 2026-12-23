@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
+	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 	"github.com/437i/client-matcher/backend/migrations"
 )
 
@@ -473,5 +475,243 @@ func TestCaseQueryRepositoryPostgresIntegration(t *testing.T) {
 	exec("DELETE FROM matching_cases WHERE site_id=22")
 	if _, err := repo.MarkCaseOpened(ctx, 22); !errors.Is(err, ports.ErrCaseNotFound) {
 		t.Fatalf("mark disappeared case: %v", err)
+	}
+}
+
+func TestCaseShadowAutoLinkPostgresIntegration(t *testing.T) {
+	dsn := os.Getenv("CLIENT_MATCHER_MATCHING_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set CLIENT_MATCHER_MATCHING_TEST_DSN to disposable empty synthetic PostgreSQL")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var empty bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('client_links') IS NULL AND to_regclass('goose_db_version') IS NULL").Scan(&empty); err != nil || !empty {
+		t.Fatalf("requires empty database: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, "DROP TABLE IF EXISTS matching_events, matching_cases, site_discovery_baseline_ids, site_discovery, client_links, goose_db_version CASCADE")
+		_, _ = pool.Exec(cleanupCtx, "DROP FUNCTION IF EXISTS reject_matching_event_mutation()")
+	})
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	repo := NewPGLinkRepo(pool)
+
+	// AutoWritePaused reads site_discovery.auto_write_paused and reports missing state.
+	if paused, err := repo.AutoWritePaused(ctx, "site"); !errors.Is(err, ports.ErrDiscoveryStateMissing) || paused {
+		t.Fatalf("missing discovery state = %v/%v", paused, err)
+	}
+	exec("INSERT INTO site_discovery(source_key,auto_write_paused) VALUES ('site',true)")
+	if paused, err := repo.AutoWritePaused(ctx, "site"); err != nil || !paused {
+		t.Fatalf("paused state = %v/%v", paused, err)
+	}
+	exec("UPDATE site_discovery SET auto_write_paused=false WHERE source_key='site'")
+	if paused, err := repo.AutoWritePaused(ctx, "site"); err != nil || paused {
+		t.Fatalf("resumed state = %v/%v", paused, err)
+	}
+	if paused, err := repo.AutoWritePaused(ctx, "other"); !errors.Is(err, ports.ErrDiscoveryStateMissing) || paused {
+		t.Fatalf("missing other source = %v/%v", paused, err)
+	}
+
+	completedAt := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (100,'pending',0)")
+	claimed, lease, err := repo.ClaimCase(ctx, "worker", time.Minute)
+	if err != nil || claimed.SiteID != 100 {
+		t.Fatalf("claim shadow case = %+v / %+v err=%v", claimed, lease, err)
+	}
+	reviewReason, completedStatus, verifyStatus := "would_auto_link", "completed", "complete"
+	err = repo.FinishCase(ctx, 100, lease, ports.CaseResult{
+		State:                    "needs_review",
+		ReasonCode:               &reviewReason,
+		SearchStatus:             &completedStatus,
+		SearchCompletedAt:        &completedAt,
+		CandidateIDs:             []string{"101"},
+		CandidateCount:           1,
+		VerificationStatus:       &verifyStatus,
+		VerificationCheckedCount: 5,
+		EligibleCount:            1,
+		ShadowAutoLink: &ports.ShadowAutoLink{
+			CRMID: "101", RuleVersion: matcher.StrictRuleVersion, Coverage: "complete", Reason: "",
+			PagesRead: 2, RecordsExamined: 6, UniqueRecords: 5,
+			EligibleCount: 1, CompetingCount: 0, Mode: "day_and_full",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := repo.GetCase(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.State != "needs_review" || !detail.ManualOnly || detail.ReasonCode == nil || *detail.ReasonCode != reviewReason ||
+		detail.VerificationStatus == nil || *detail.VerificationStatus != "complete" ||
+		detail.VerificationCheckedCount != 5 || detail.EligibleCount != 1 ||
+		!reflect.DeepEqual(detail.CandidateIDs, []string{"101"}) || detail.CandidateCount != 1 ||
+		detail.SearchCompletedAt == nil || !detail.SearchCompletedAt.Equal(completedAt) ||
+		detail.AttemptCount != 1 || detail.NextAttemptAt != nil || detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+		t.Fatalf("shadow case = %+v", detail)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=100"); n != 0 {
+		t.Fatalf("shadow finish created %d links", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=100 AND event_type='search_completed'"); n != 1 {
+		t.Fatalf("search_completed events = %d, want 1", n)
+	}
+	var actorType string
+	var actorRef, crmID, reason *string
+	var eventSiteID int64
+	var ruleVersion *int
+	var snapshot []byte
+	if err := pool.QueryRow(ctx, "SELECT actor_type,actor_ref,site_id,crm_id,rule_version,reason_code,snapshot FROM matching_events WHERE site_id=100 AND event_type='would_auto_link'").Scan(&actorType, &actorRef, &eventSiteID, &crmID, &ruleVersion, &reason, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if actorType != "automatic" || actorRef != nil || eventSiteID != 100 || crmID == nil || *crmID != "101" ||
+		ruleVersion == nil || *ruleVersion != matcher.StrictRuleVersion || reason != nil {
+		t.Fatalf("would_auto_link event = %q/%v/%d/%v/%v/%v", actorType, actorRef, eventSiteID, crmID, ruleVersion, reason)
+	}
+	var snapshotMap map[string]json.RawMessage
+	if err := json.Unmarshal(snapshot, &snapshotMap); err != nil {
+		t.Fatal(err)
+	}
+	wantKeys := []string{"coverage", "reason", "pages_read", "records_examined", "unique_records", "eligible_count", "competing_count", "mode"}
+	if len(snapshotMap) != len(wantKeys) {
+		t.Fatalf("snapshot keys = %v, want exactly %v", snapshotMap, wantKeys)
+	}
+	for _, key := range wantKeys {
+		if _, ok := snapshotMap[key]; !ok {
+			t.Fatalf("snapshot missing key %q: %s", key, snapshot)
+		}
+	}
+	var snap struct {
+		Coverage        string `json:"coverage"`
+		Reason          string `json:"reason"`
+		PagesRead       int    `json:"pages_read"`
+		RecordsExamined int    `json:"records_examined"`
+		UniqueRecords   int    `json:"unique_records"`
+		EligibleCount   int    `json:"eligible_count"`
+		CompetingCount  int    `json:"competing_count"`
+		Mode            string `json:"mode"`
+	}
+	if err := json.Unmarshal(snapshot, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Coverage != "complete" || snap.Reason != "" || snap.PagesRead != 2 || snap.RecordsExamined != 6 ||
+		snap.UniqueRecords != 5 || snap.EligibleCount != 1 || snap.CompetingCount != 0 || snap.Mode != "day_and_full" {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	// Manual-only needs_review case is not claimable again and keeps a single shadow event.
+	if _, _, err := repo.ClaimCase(ctx, "worker", time.Minute); !errors.Is(err, ports.ErrCaseNotFound) {
+		t.Fatalf("finished shadow case claimed again: %v", err)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=100 AND event_type='would_auto_link'"); n != 1 {
+		t.Fatalf("would_auto_link events = %d, want 1", n)
+	}
+
+	// Stale lease/revision must not update the case or write a shadow event.
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (101,'pending',0)")
+	claimed101, lease101, err := repo.ClaimCase(ctx, "worker", time.Minute)
+	if err != nil || claimed101.SiteID != 101 {
+		t.Fatalf("claim stale case = %+v / %+v err=%v", claimed101, lease101, err)
+	}
+	for _, stale := range []ports.Lease{
+		{Owner: lease101.Owner, Generation: lease101.Generation - 1, Revision: lease101.Revision},
+		{Owner: lease101.Owner, Generation: lease101.Generation, Revision: lease101.Revision - 1},
+		{Owner: lease101.Owner + "-other", Generation: lease101.Generation, Revision: lease101.Revision},
+	} {
+		err := repo.FinishCase(ctx, 101, stale, ports.CaseResult{
+			State: "needs_review", ReasonCode: &reviewReason,
+			ShadowAutoLink: &ports.ShadowAutoLink{CRMID: "101", RuleVersion: matcher.StrictRuleVersion, Coverage: "complete", Mode: "day_and_full"},
+		})
+		if !errors.Is(err, ports.ErrLeaseLost) {
+			t.Fatalf("stale shadow finish = %v, want ErrLeaseLost", err)
+		}
+	}
+	detail, err = repo.GetCase(ctx, 101)
+	if err != nil || detail.State != "pending" || detail.ManualOnly || detail.AttemptCount != 0 || detail.Revision != claimed101.Revision {
+		t.Fatalf("stale shadow changed case = %+v err=%v", detail, err)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=101"); n != 0 {
+		t.Fatalf("stale shadow wrote %d events", n)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=101"); n != 0 {
+		t.Fatalf("stale shadow wrote %d links", n)
+	}
+
+	// ApplyManualRetry never writes would_auto_link and keeps manual_only with retry_requested + final event.
+	exec("INSERT INTO matching_cases(site_id,state,manual_only,candidate_ids,candidate_count,attempt_count,revision) VALUES (102,'needs_review',false,ARRAY['old'],1,0,1)")
+	manualOnlyReason := "manual_only"
+	updated, err := repo.ApplyManualRetry(ctx, 102, 1, ports.CaseResult{
+		State:                    "needs_review",
+		ReasonCode:               &manualOnlyReason,
+		SearchStatus:             &completedStatus,
+		SearchCompletedAt:        &completedAt,
+		CandidateIDs:             []string{"101"},
+		CandidateCount:           1,
+		VerificationStatus:       &verifyStatus,
+		VerificationCheckedCount: 5,
+		EligibleCount:            1,
+		ShadowAutoLink: &ports.ShadowAutoLink{
+			CRMID: "101", RuleVersion: matcher.StrictRuleVersion, Coverage: "complete", Mode: "day_and_full",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.State != "needs_review" || !updated.ManualOnly || updated.ReasonCode == nil || *updated.ReasonCode != manualOnlyReason ||
+		updated.Revision != 2 || updated.AttemptCount != 1 ||
+		!reflect.DeepEqual(updated.CandidateIDs, []string{"101"}) || updated.CandidateCount != 1 ||
+		updated.VerificationStatus == nil || *updated.VerificationStatus != "complete" ||
+		updated.VerificationCheckedCount != 5 || updated.EligibleCount != 1 || updated.NextAttemptAt != nil {
+		t.Fatalf("manual retry case = %+v", updated)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=102 AND event_type='would_auto_link'"); n != 0 {
+		t.Fatalf("manual retry wrote %d would_auto_link events", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=102"); n != 2 {
+		t.Fatalf("manual retry events = %d, want 2", n)
+	}
+	var eventType, actor string
+	var eventReason *string
+	if err := pool.QueryRow(ctx, "SELECT event_type,actor_type,reason_code FROM matching_events WHERE site_id=102 ORDER BY id LIMIT 1").Scan(&eventType, &actor, &eventReason); err != nil {
+		t.Fatal(err)
+	}
+	if eventType != "retry_requested" || actor != "manual" || eventReason != nil {
+		t.Fatalf("retry_requested event = %q/%q/%v", eventType, actor, eventReason)
+	}
+	if err := pool.QueryRow(ctx, "SELECT event_type,actor_type,reason_code FROM matching_events WHERE site_id=102 ORDER BY id DESC LIMIT 1").Scan(&eventType, &actor, &eventReason); err != nil {
+		t.Fatal(err)
+	}
+	if eventType != "search_completed" || actor != "manual" || eventReason == nil || *eventReason != manualOnlyReason {
+		t.Fatalf("final manual retry event = %q/%q/%v", eventType, actor, eventReason)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=102"); n != 0 {
+		t.Fatalf("manual retry created %d links", n)
 	}
 }

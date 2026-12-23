@@ -27,6 +27,9 @@ func defaultManualRetryTimeout() time.Duration { return 20 * time.Second }
 
 type CaseQueryOptions struct {
 	RetryTimeout time.Duration
+	Verifier     ports.CRMStrictVerifier
+	Safety       ports.CaseSafetyRepo
+	SourceKey    string
 }
 
 type CaseQueryService struct {
@@ -35,6 +38,9 @@ type CaseQueryService struct {
 	clock        ports.Clock
 	logger       *slog.Logger
 	retryTimeout time.Duration
+	verifier     ports.CRMStrictVerifier
+	safety       ports.CaseSafetyRepo
+	sourceKey    string
 }
 
 func NewCaseQueryService(cases ports.CaseRepo, search *ClientSearchService, clock ports.Clock, logger *slog.Logger, opts CaseQueryOptions) (*CaseQueryService, error) {
@@ -56,12 +62,19 @@ func NewCaseQueryService(cases ports.CaseRepo, search *ClientSearchService, cloc
 	if logger == nil {
 		logger = slog.Default()
 	}
+	sourceKey := strings.TrimSpace(opts.SourceKey)
+	if sourceKey == "" {
+		sourceKey = caseDefaultSourceKey
+	}
 	return &CaseQueryService{
 		cases:        cases,
 		search:       search,
 		clock:        clock,
 		logger:       logger,
 		retryTimeout: opts.RetryTimeout,
+		verifier:     opts.Verifier,
+		safety:       opts.Safety,
+		sourceKey:    sourceKey,
 	}, nil
 }
 
@@ -480,7 +493,22 @@ func (s *CaseQueryService) performManualRetrySearch(parent context.Context, site
 		}
 		return manualTechnicalResult(reason, string(SiteCandidateSearchPartial))
 	case SiteCandidateSearchCompleted, SiteCandidateSearchNotPerformed:
-		return classifyDomainSearch(result, now)
+		if !needsStrictVerification(result) {
+			return classifyDomainSearch(result, now)
+		}
+		base := strictVerificationBase(result, now)
+		if s.verifier == nil {
+			return classifyVerificationUnsupported(base)
+		}
+		verifyResult, verifyErr := s.verifier.VerifyStrict(searchCtx, strictVerificationRequest(result.SiteClient))
+		if parent.Err() != nil {
+			return ports.CaseResult{}
+		}
+		return classifyStrictVerification(searchCtx, base, verifyResult, verifyErr, strictVerificationClassifyOptions{
+			manual: true,
+			now:    now,
+			siteID: siteID,
+		})
 	default:
 		return manualTechnicalResult(caseReasonSourceError, caseSearchStatusFailed)
 	}

@@ -878,7 +878,7 @@ func TestMatchingCasesRetryHTTP(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if string(response["state"]) != `"needs_review"` || string(response["reason_code"]) != `"candidates_require_review"` ||
+	if string(response["state"]) != `"needs_review"` || string(response["reason_code"]) != `"verification_unsupported"` ||
 		string(response["manual_only"]) != "true" || string(response["revision"]) != "5" ||
 		string(response["attempt_count"]) != "2" || string(response["retry_at"]) != "null" ||
 		string(response["candidate_count"]) != "1" || string(response["allowed_actions"]) != `["retry_search"]` ||
@@ -899,8 +899,8 @@ func TestMatchingCasesRetryHTTP(t *testing.T) {
 	if !updated.ManualOnly || updated.Revision != 5 || updated.AttemptCount != 2 || updated.NextAttemptAt != nil {
 		t.Fatalf("updated case = %+v", updated)
 	}
-	if updated.VerificationStatus == nil || *updated.VerificationStatus != "complete" || updated.VerificationCheckedCount != 4 || updated.EligibleCount != 2 {
-		t.Fatalf("verification fields were overwritten: %+v", updated)
+	if updated.VerificationStatus == nil || *updated.VerificationStatus != "unknown" || updated.VerificationCheckedCount != 0 || updated.EligibleCount != 0 {
+		t.Fatalf("verification fields = %+v", updated)
 	}
 	for _, forbidden := range []string{"lease_owner", "lease_until", "generation"} {
 		if strings.Contains(rec.Body.String(), forbidden) {

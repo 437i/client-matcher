@@ -16,6 +16,7 @@ import (
 
 	linkPG "github.com/437i/client-matcher/backend/internal/adapters/outbound/link/postgres"
 	sitePG "github.com/437i/client-matcher/backend/internal/adapters/outbound/site/postgres"
+	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/platform/config"
 )
 
@@ -131,7 +132,8 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 			p.close()
 			return err
 		}
-		caseService, err := newCaseService(cfg.Discovery, crm, sitePG.NewSiteRepo(p.site), linkRepo)
+		verifier, _ := crm.(ports.CRMStrictVerifier)
+		caseService, err := newCaseService(cfg.Discovery, crm, sitePG.NewSiteRepo(p.site), linkRepo, linkRepo, verifier)
 		if err != nil {
 			p.close()
 			return err

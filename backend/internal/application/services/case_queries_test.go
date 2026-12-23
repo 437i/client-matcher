@@ -16,6 +16,7 @@ import (
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/link"
+	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 )
 
 type queryCaseRepoFake struct {
@@ -755,6 +756,10 @@ func TestCaseQueryServiceRetryClassification(t *testing.T) {
 		wantCandidates   []string
 		wantPreserve     bool
 		wantResultNilIDs bool
+		wantVerifyResult string
+		wantVerifyStatus string
+		wantChecked      int
+		wantEligible     int
 	}{
 		{
 			name: "completed without candidates", site: validSite,
@@ -767,12 +772,13 @@ func TestCaseQueryServiceRetryClassification(t *testing.T) {
 				{ID: "crm-2", SourceFullName: "Петров Иван"},
 				{ID: "crm-1", SourceFullName: "Петров Иван"},
 			},
-			wantState: "needs_review", wantReason: "candidates_require_review", wantSearchStatus: "completed",
+			wantState: "needs_review", wantReason: "verification_unsupported", wantSearchStatus: "completed",
 			wantCompletedAt: true, wantCandidates: []string{"crm-2", "crm-1"},
+			wantVerifyResult: "unknown", wantVerifyStatus: "unknown", wantChecked: 0, wantEligible: 0,
 		},
 		{
 			name: "candidate snapshot limited", site: validSite, crmResults: manyCandidates,
-			wantState: "needs_review", wantReason: "candidates_require_review", wantSearchStatus: "completed",
+			wantState: "needs_review", wantReason: "verification_unsupported", wantSearchStatus: "completed",
 			wantCompletedAt: true, wantCandidates: func() []string {
 				ids := make([]string, 50)
 				for i := range ids {
@@ -780,6 +786,7 @@ func TestCaseQueryServiceRetryClassification(t *testing.T) {
 				}
 				return ids
 			}(),
+			wantVerifyResult: "unknown", wantVerifyStatus: "unknown", wantChecked: 0, wantEligible: 0,
 		},
 		{
 			name: "site not found", siteErr: client.ErrSiteNotFound,
@@ -895,8 +902,19 @@ func TestCaseQueryServiceRetryClassification(t *testing.T) {
 				t.Fatal("retry marked case opened")
 			}
 			result := repo.lastApplyResult
-			if result.NextAttemptAt != nil || result.VerificationStatus != nil || result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
-				t.Fatalf("unexpected technical fields: %+v", result)
+			if result.NextAttemptAt != nil {
+				t.Fatalf("unexpected next attempt: %+v", result)
+			}
+			if tc.wantVerifyResult == "" {
+				if result.VerificationStatus != nil || result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
+					t.Fatalf("unexpected technical fields: %+v", result)
+				}
+			} else if result.VerificationStatus == nil || *result.VerificationStatus != tc.wantVerifyResult ||
+				result.VerificationCheckedCount != tc.wantChecked || result.EligibleCount != tc.wantEligible {
+				t.Fatalf("result verification fields = %+v", result)
+			}
+			if result.ShadowAutoLink != nil {
+				t.Fatalf("manual retry must not produce shadow descriptor: %+v", result.ShadowAutoLink)
 			}
 			if result.State == "retry_wait" || result.State == "linked" {
 				t.Fatalf("manual retry produced forbidden state %q", result.State)
@@ -930,9 +948,13 @@ func TestCaseQueryServiceRetryClassification(t *testing.T) {
 			if !updated.ManualOnly || updated.NextAttemptAt != nil || updated.Revision != 3 || updated.AttemptCount != 2 {
 				t.Fatalf("updated case = %+v", updated)
 			}
-			if updated.VerificationStatus == nil || *updated.VerificationStatus != "complete" ||
-				updated.VerificationCheckedCount != 4 || updated.EligibleCount != 2 {
-				t.Fatalf("verification fields changed: %+v", updated)
+			wantStatus, wantChecked, wantEligible := "complete", 4, 2
+			if tc.wantVerifyStatus != "" {
+				wantStatus, wantChecked, wantEligible = tc.wantVerifyStatus, tc.wantChecked, tc.wantEligible
+			}
+			if updated.VerificationStatus == nil || *updated.VerificationStatus != wantStatus ||
+				updated.VerificationCheckedCount != wantChecked || updated.EligibleCount != wantEligible {
+				t.Fatalf("verification fields = %+v, want %s/%d/%d", updated, wantStatus, wantChecked, wantEligible)
 			}
 		})
 	}
@@ -1086,12 +1108,134 @@ func TestCaseQueryServiceRetryRejectsAndContext(t *testing.T) {
 		}
 		site.records[7] = client.SiteClient{ID: 7, FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}}
 		second, err := svc.RetrySearch(context.Background(), 7, 3)
-		if err != nil || second.State != "needs_review" || stringValue(second.ReasonCode) != "candidates_require_review" ||
-			len(second.CandidateIDs) != 1 || second.CandidateIDs[0] != "101" || second.Revision != 4 {
+		if err != nil || second.State != "needs_review" || stringValue(second.ReasonCode) != "verification_unsupported" ||
+			len(second.CandidateIDs) != 1 || second.CandidateIDs[0] != "101" || second.Revision != 4 ||
+			second.VerificationStatus == nil || *second.VerificationStatus != "unknown" {
 			t.Fatalf("second = %+v err=%v", second, err)
 		}
 		if crm.searchCalls != 1 {
 			t.Fatalf("CRM search calls = %d, want 1", crm.searchCalls)
 		}
 	})
+}
+
+func TestCaseQueryServiceRetryStrictVerification(t *testing.T) {
+	clock := &discoveryClock{now: caseBaseTime}
+	birthday := &client.Date{Year: 2015, Month: 3, Day: 4}
+	validSite := client.SiteClient{ID: 7, FullName: "Иван Петров", Birthday: birthday}
+	cases := []struct {
+		name             string
+		result           ports.CRMStrictVerificationResult
+		err              error
+		wantState        string
+		wantReason       string
+		wantVerifyStatus string
+		wantChecked      int
+		wantEligible     int
+	}{
+		{
+			name:      "admitted candidate stays manual only",
+			result:    admittedStrictResult("101"),
+			wantState: "needs_review", wantReason: "manual_only",
+			wantVerifyStatus: "complete", wantChecked: 5, wantEligible: 1,
+		},
+		{
+			name: "duplicate candidate",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageComplete, UniqueRecords: 2,
+				Summary:     matcher.StrictSummary{EligibleCount: 2, Reason: matcher.ReasonMultipleEligibleCandidates},
+				EligibleIDs: []string{"101", "102"},
+			},
+			wantState: "needs_review", wantReason: "multiple_eligible_candidates",
+			wantVerifyStatus: "complete", wantChecked: 2, wantEligible: 2,
+		},
+		{
+			name: "incomplete verification is search failed without retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonPageBudgetExhausted,
+				UniqueRecords: 4, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "search_failed", wantReason: "verification_page_budget_exhausted",
+			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1,
+		},
+		{
+			name:      "verifier error is search failed",
+			err:       errors.New("synthetic verifier failure"),
+			wantState: "search_failed", wantReason: "verification_failed",
+			wantVerifyStatus: "incomplete",
+		},
+		{
+			name: "unknown coverage stays needs review",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonUnsupported,
+			},
+			wantState: "needs_review", wantReason: "verification_unsupported",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown site birthday missing",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonSiteBirthdayMissing,
+			},
+			wantState: "insufficient_data", wantReason: "site_birthday_missing",
+			wantVerifyStatus: "unknown",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := ports.MatchingCase{
+				SiteID: 7, State: "needs_review", CandidateIDs: []string{"old"}, CandidateCount: 1,
+				VerificationStatus: caseStringPtr("complete"), VerificationCheckedCount: 4, EligibleCount: 2,
+				AttemptCount: 1, Revision: 2, DiscoveredAt: caseBaseTime.Add(-time.Hour), UpdatedAt: caseBaseTime,
+			}
+			repo := &queryCaseRepoFake{now: caseBaseTime, cases: map[int64]ports.MatchingCase{7: initial}}
+			site := &querySiteFake{records: map[int64]client.SiteClient{7: validSite}}
+			crm := &queryCRMFake{results: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
+			verifier := &caseVerifierFake{result: tc.result, err: tc.err}
+			safety := &caseSafetyFake{paused: true}
+			svc := newQueryTestService(t, repo, crm, site, clock, CaseQueryOptions{Verifier: verifier, Safety: safety})
+
+			updated, err := svc.RetrySearch(context.Background(), 7, 2)
+			if err != nil {
+				t.Fatalf("RetrySearch: %v", err)
+			}
+			if verifier.callCount() != 1 {
+				t.Fatalf("verifier calls = %d, want 1", verifier.callCount())
+			}
+			lookup, revoked, paused, _ := safety.snapshot()
+			if lookup != 0 || revoked != 0 || paused != 0 {
+				t.Fatalf("manual retry must not call safety: %d/%d/%d", lookup, revoked, paused)
+			}
+			result := repo.lastApplyResult
+			if result.State != "search_failed" && result.State != "needs_review" && result.State != "insufficient_data" {
+				t.Fatalf("unexpected result state %q", result.State)
+			}
+			if result.State != tc.wantState || stringValue(result.ReasonCode) != tc.wantReason {
+				t.Fatalf("state/reason = %q/%q, want %q/%q", result.State, stringValue(result.ReasonCode), tc.wantState, tc.wantReason)
+			}
+			if result.NextAttemptAt != nil {
+				t.Fatalf("manual retry must not schedule retry: %v", result.NextAttemptAt)
+			}
+			if result.ShadowAutoLink != nil {
+				t.Fatalf("manual retry must not write shadow event: %+v", result.ShadowAutoLink)
+			}
+			if !reflect.DeepEqual(result.CandidateIDs, []string{"101"}) || result.CandidateCount != 1 {
+				t.Fatalf("candidates = %#v/%d", result.CandidateIDs, result.CandidateCount)
+			}
+			if result.SearchCompletedAt == nil || !result.SearchCompletedAt.Equal(caseBaseTime) {
+				t.Fatalf("search completed at = %v, want %v", result.SearchCompletedAt, caseBaseTime)
+			}
+			if result.VerificationStatus == nil || *result.VerificationStatus != tc.wantVerifyStatus ||
+				result.VerificationCheckedCount != tc.wantChecked || result.EligibleCount != tc.wantEligible {
+				t.Fatalf("verification fields = %+v, want %s/%d/%d", result, tc.wantVerifyStatus, tc.wantChecked, tc.wantEligible)
+			}
+			if updated.State != tc.wantState || !updated.ManualOnly ||
+				stringValue(updated.ReasonCode) != tc.wantReason ||
+				!reflect.DeepEqual(updated.CandidateIDs, []string{"101"}) || updated.CandidateCount != 1 ||
+				updated.VerificationStatus == nil || *updated.VerificationStatus != tc.wantVerifyStatus ||
+				updated.VerificationCheckedCount != tc.wantChecked || updated.EligibleCount != tc.wantEligible {
+				t.Fatalf("updated case = %+v", updated)
+			}
+		})
+	}
 }

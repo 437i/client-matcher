@@ -72,7 +72,7 @@ func (w *serviceWorker) wait(ctx context.Context) error {
 	}
 }
 
-func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo) (*services.CaseService, error) {
+func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo, safety ports.CaseSafetyRepo, verifier ports.CRMStrictVerifier) (*services.CaseService, error) {
 	return services.NewCaseService(
 		services.NewClientSearchService(crmRepo, siteRepo),
 		repo,
@@ -86,6 +86,9 @@ func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRep
 			BackoffBase: cfg.BackoffBase,
 			BackoffMax:  cfg.BackoffMax,
 			IdleWait:    0,
+			Verifier:    verifier,
+			Safety:      safety,
+			SourceKey:   discoverySourceKey,
 		},
 	)
 }
@@ -197,7 +200,8 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
-		caseService, err := newCaseService(cfg.Discovery, crmRepo, siteRepo, linkRepo)
+		verifier, _ := crmRepo.(ports.CRMStrictVerifier)
+		caseService, err := newCaseService(cfg.Discovery, crmRepo, siteRepo, linkRepo, linkRepo, verifier)
 		if err != nil {
 			return err
 		}
@@ -263,7 +267,12 @@ func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *p
 	}
 	tokenCodec := tokenOutbound.NewHMACToken(tokenKey, ports.SystemClock{})
 	linkService := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenCodec, ports.SystemClock{})
-	caseQueryService, err := services.NewCaseQueryService(linkRepo, searchService, ports.SystemClock{}, slog.Default(), services.CaseQueryOptions{})
+	verifier, _ := crmRepo.(ports.CRMStrictVerifier)
+	caseQueryService, err := services.NewCaseQueryService(linkRepo, searchService, ports.SystemClock{}, slog.Default(), services.CaseQueryOptions{
+		Verifier:  verifier,
+		Safety:    linkRepo,
+		SourceKey: discoverySourceKey,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create case query service: %w", err)
 	}
