@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
-  assessmentPath, automaticSearchError, baseRoutes, confirmationAssessment, failedAutomaticSearch, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
-  manualSearchPath, manualSearchResponse, renderApp, savedLinkA, selectFirstCandidate,
+  assessmentPath, automaticSearchError, baseRoutes, caseDetail, confirmationAssessment, failedAutomaticSearch, crmClientA, crmClientC, deferred, installFetchMock, jsonResponse, lookupSiteRecord,
+  manualSearchPath, manualSearchResponse, matchingCase, renderApp, savedLinkA, selectFirstCandidate,
   siteCandidatesPath, siteCandidatesResponse, siteClientB, siteClientD,
 } from '@/test/utils'
 
@@ -802,5 +802,41 @@ describe('частичный ручной поиск', () => {
     const results = within(screen.getByRole('region', { name: 'Кандидаты из Bitrix' }))
     expect(results.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^выбрать:/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('результаты и дела на проверке', () => {
+  it('открывает дело без сохранения и повторяет поиск только по явному действию', async () => {
+    const item = matchingCase({
+      site_id: '3586', state: 'needs_review', allowed_actions: ['retry_search'], revision: 3,
+    })
+    const { calls } = installFetchMock(baseRoutes([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: ({ url }) => {
+          const scope = new URL(url, 'http://localhost').searchParams.get('scope')
+          return jsonResponse({ items: scope === 'open' ? [item] : [] })
+        },
+      },
+      { method: 'GET', path: '/api/v1/matching-cases/3586', handler: () => jsonResponse(caseDetail(item)) },
+      { method: 'POST', path: '/api/v1/matching-cases/3586/retry-search', handler: () => jsonResponse({ ...item, revision: 4 }) },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    const region = await screen.findByRole('region', { name: 'Требуют внимания' })
+    expect(await within(region).findByText('Нужно выбрать карточку')).toBeVisible()
+
+    await user.click(await screen.findByRole('button', { name: 'Открыть: запись на сайте № 3586' }))
+    expect(await screen.findByRole('heading', { name: 'Открытое дело: запись на сайте № 3586' })).toBeVisible()
+    expect(input()).toHaveValue('3586')
+    expect(calls.filter(({ method }) => method === 'POST')).toEqual([])
+
+    await user.click(await screen.findByRole('button', { name: 'Повторить поиск: запись на сайте № 3586' }))
+    expect(await screen.findByText('Поиск для записи на сайте № 3586 повторён. Список дел и открытое дело обновляются.')).toBeVisible()
+    expect(calls.filter(({ method }) => method === 'POST')).toMatchObject([
+      { method: 'POST', pathname: '/api/v1/matching-cases/3586/retry-search', body: { expected_revision: 3 } },
+    ])
+    expect(calls.filter(({ method, pathname }) => method === 'POST' && pathname === '/api/v1/links')).toEqual([])
   })
 })

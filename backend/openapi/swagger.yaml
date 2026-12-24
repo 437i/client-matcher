@@ -23,9 +23,6 @@ components:
         handlers.AssessmentConflictResponse:
             properties:
                 code:
-                    enum:
-                        - crm_title_uf_conflict
-                        - crm_title_uf_role_uncertain
                     type: string
                 field:
                     enum:

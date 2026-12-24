@@ -13,7 +13,7 @@ const headings = {
 }
 
 const fieldLabels = {
-  first_name: 'имя', last_name: 'фамилия', full_name: 'полное имя', patronymic: 'отчество', birthday: 'дата рождения',
+  first_name: 'имя', last_name: 'фамилия', full_name: 'полное имя', birthday: 'дата рождения',
 }
 
 const checkMessages = {
@@ -23,11 +23,6 @@ const checkMessages = {
   probable_match: 'похоже, сверьте записи.',
   mismatch: 'значения в записи сайта и в Bitrix различаются.',
   missing: 'не указано в одной из записей.',
-}
-
-const conflictMessages = {
-  crm_title_uf_conflict: 'в карточке Bitrix указаны разные значения. Сверьте данные в карточке.',
-  crm_title_uf_role_uncertain: 'по данным карточки Bitrix неясно, какая часть ФИО относится к этому полю. Сверьте данные в карточке.',
 }
 
 const blockedMessages: Record<string, string> = {
@@ -131,10 +126,6 @@ export function LinkReviewStep({
     if (field === 'full_name') continue
     const messages = code === 'exact' || code === 'normalized_match' ? matches : differences
     messages.push(fieldLabels[field] + ' — ' + checkMessages[code])
-  }
-  for (const { field, code } of result?.crm_name_conflicts ?? []) {
-    if (!field || !code || !Object.hasOwn(fieldLabels, field) || !Object.hasOwn(conflictMessages, code)) continue
-    differences.push(fieldLabels[field] + ' — ' + conflictMessages[code])
   }
   const reasons = (result?.blocked_reasons ?? []).map((code) =>
     Object.hasOwn(blockedMessages, code) ? blockedMessages[code] ?? blockedFallback : blockedFallback,

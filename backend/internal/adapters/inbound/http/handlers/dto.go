@@ -68,7 +68,7 @@ type AssessmentCheckResponse struct {
 
 type AssessmentConflictResponse struct {
 	Field string `json:"field" enums:"last_name,first_name,patronymic"`
-	Code  string `json:"code" enums:"crm_title_uf_conflict,crm_title_uf_role_uncertain"`
+	Code  string `json:"code"`
 }
 
 type AssessmentResponse struct {

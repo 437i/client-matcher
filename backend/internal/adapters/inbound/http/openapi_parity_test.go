@@ -675,8 +675,13 @@ func unstructuredAssessmentSite() client.SiteClient {
 
 func TestRuntimeJSONMatchesOpenAPISchemas(t *testing.T) {
 	doc := loadOpenAPIDoc(t)
+	conflictSchema := doc.Components.Schemas["handlers.AssessmentConflictResponse"].Value.Properties["code"].Value
 	for _, code := range []string{"crm_title_uf_conflict", "crm_title_uf_role_uncertain"} {
-		assertEnum(t, doc, "handlers.AssessmentConflictResponse", "code", code)
+		for _, candidate := range conflictSchema.Enum {
+			if candidate == code {
+				t.Errorf("handlers.AssessmentConflictResponse.code must not include legacy UF enum %q", code)
+			}
+		}
 	}
 	for _, tc := range []struct {
 		name  string

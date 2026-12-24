@@ -713,5 +713,6 @@ describe('пометки дел после отмены и автозаписи'
     const notice = noticeHeading.closest('[data-slot="card"]') as HTMLElement
     expect(within(notice).getByText('Связь создана автоматически')).toBeVisible()
     expect(within(notice).getByText('Связь создана с карточкой Bitrix № 1352.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
   })
 })

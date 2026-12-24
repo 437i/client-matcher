@@ -1470,8 +1470,7 @@ export interface components {
             field?: "last_name" | "first_name" | "full_name" | "birthday";
         };
         "handlers.AssessmentConflictResponse": {
-            /** @enum {string} */
-            code?: "crm_title_uf_conflict" | "crm_title_uf_role_uncertain";
+            code?: string;
             /** @enum {string} */
             field?: "last_name" | "first_name" | "patronymic";
         };

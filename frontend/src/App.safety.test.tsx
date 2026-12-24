@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, blockedAssessment, confirmationAssessment, crmClientA, crmClientC,
-  deferred, failedAssessment, installFetchMock, lookupSiteRecord, manualSearchPath, manualSearchResponse, readyAssessment, renderApp,
+  assessmentPath, automaticSearchError, baseRoutes, failedAutomaticSearch, blockedAssessment, caseDetail, confirmationAssessment, crmClientA, crmClientC,
+  deferred, failedAssessment, installFetchMock, lookupSiteRecord, matchingCase, manualSearchPath, manualSearchResponse, readyAssessment, renderApp,
   selectFirstCandidate, siteCandidatesResponse, siteCandidatesPath, siteClientB, siteClientD,
   jsonResponse, savedLinkA, type FetchCall, type Route,
 } from '@/test/utils'
@@ -569,7 +569,7 @@ describe('автоматическая проверка пары', () => {
     expect(assessmentBodies(calls)).toEqual([originalPair])
   })
 
-  it('показывает янтарные различия и объясняет оба кода CRM по полям', async () => {
+  it('показывает янтарные различия по проверкам без UF-сообщений', async () => {
     const user = setup(confirmationAssessment)
     await choosePair(user)
     expect(await screen.findByRole('heading', { name: 'Требуется подтверждение' })).toBeVisible()
@@ -578,11 +578,29 @@ describe('автоматическая проверка пары', () => {
       'имя — похоже, сверьте записи.',
       'фамилия — значения в записи сайта и в Bitrix различаются.',
       'дата рождения — не указано в одной из записей.',
-      'имя — в карточке Bitrix указаны разные значения. Сверьте данные в карточке.',
-      'отчество — по данным карточки Bitrix неясно, какая часть ФИО относится к этому полю. Сверьте данные в карточке.',
     ])
+    expect(screen.queryByText(/в карточке Bitrix указаны разные значения/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/неясно, какая часть ФИО/)).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox')).not.toBeChecked()
     expect(review().getByRole('textbox')).toHaveValue('')
+  })
+
+  it('не показывает старые UF-сообщения, даже если backend вернул legacy-конфликты', async () => {
+    const user = setup(() => confirmationAssessment({
+      crm_name_conflicts: [
+        { field: 'first_name', code: 'crm_title_uf_conflict' },
+        { field: 'patronymic', code: 'crm_title_uf_role_uncertain' },
+      ],
+    }))
+    await choosePair(user)
+    expect(await screen.findByRole('heading', { name: 'Требуется подтверждение' })).toBeVisible()
+    expect(review().getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'имя — похоже, сверьте записи.',
+      'фамилия — значения в записи сайта и в Bitrix различаются.',
+      'дата рождения — не указано в одной из записей.',
+    ])
+    expect(screen.queryByText(/в карточке Bitrix указаны разные значения/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/неясно, какая часть ФИО/)).not.toBeInTheDocument()
   })
 
   it('объясняет перестановку и остаток полного имени без ложного расхождения фамилии', async () => {
@@ -762,6 +780,48 @@ async function expectStartAfterSave() {
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: 'Причина подтверждения' })).not.toBeInTheDocument()
 }
+
+describe('автоматическая связь из фона', () => {
+  it('показывается как сохранённая и не предлагает ручное сохранение', async () => {
+    const linked = matchingCase({
+      site_id: '3586', state: 'linked', allowed_actions: [],
+      linked_crm_id: crmClientA.id, manual_only: false, candidate_count: 1,
+    })
+    const { calls } = installFetchMock(baseRoutes([
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases',
+        handler: ({ url }) => {
+          const scope = new URL(url, 'http://localhost').searchParams.get('scope')
+          return jsonResponse({ items: scope === 'closed' ? [linked] : [] })
+        },
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/matching-cases/3586',
+        handler: () => jsonResponse(caseDetail({
+          state: 'linked', allowed_actions: [], linked_crm_id: crmClientA.id, manual_only: false,
+        })),
+      },
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse([savedLinkA]) },
+    ]))
+    renderApp()
+    const closed = await screen.findByRole('region', { name: 'Связи созданы' })
+    expect(await within(closed).findByText('Связь создана автоматически')).toBeVisible()
+    const saved = await screen.findByRole('table')
+    expect(within(saved).getByText(savedLinkA.crm_id)).toBeVisible()
+    expect(within(saved).getByText(savedLinkA.site_id)).toBeVisible()
+
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Открыть: запись на сайте № 3586' }))
+    const noticeHeading = await screen.findByRole('heading', { name: 'Открытое дело: запись на сайте № 3586' })
+    const notice = noticeHeading.closest('[data-slot="card"]') as HTMLElement
+    expect(within(notice).getByText('Связь создана автоматически')).toBeVisible()
+    expect(within(notice).getByText('Связь создана с карточкой Bitrix № 1352.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Сохранить связь' })).not.toBeInTheDocument()
+    expect(calls.filter(({ method, pathname }) => method === 'POST' && pathname === '/api/v1/links')).toEqual([])
+  })
+})
 
 describe('явное сохранение пары', () => {
   it('сохраняет готовую пару вручную с токеном и возвращает старт после 201', async () => {

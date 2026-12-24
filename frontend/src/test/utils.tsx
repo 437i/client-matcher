@@ -229,10 +229,7 @@ export function confirmationAssessment(overrides: Partial<Assessment> = {}): Res
       { field: 'last_name', code: 'mismatch' },
       { field: 'birthday', code: 'missing' },
     ],
-    crm_name_conflicts: [
-      { field: 'first_name', code: 'crm_title_uf_conflict' },
-      { field: 'patronymic', code: 'crm_title_uf_role_uncertain' },
-    ],
+    crm_name_conflicts: [],
     ...overrides,
   })
 }
