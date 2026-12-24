@@ -94,12 +94,20 @@ export function SavedLinksSection({
     if (sectionError) sectionErrorRef.current?.focus()
   }, [sectionError])
 
+  function clearRevoke() {
+    setRevokeLinkId(null)
+    setRevokeComment('')
+    setRevokeError(undefined)
+  }
+
   function handleEditClick(link: Link) {
     if (disabled || correctionUnavailable || !link.id) return
+    if (revokeLinkId === link.id) return
     if (hasDraft && activeReplacementLinkId !== link.id) {
       setEditConfirmLinkId(link.id)
       return
     }
+    clearRevoke()
     onStartReplacement(link)
   }
 
@@ -111,6 +119,7 @@ export function SavedLinksSection({
 
   function openRevoke(link: Link) {
     if (disabled || correctionUnavailable || !link.id) return
+    if (editConfirmLinkId === link.id || activeReplacementLinkId) return
     setSectionError(undefined)
     setRevokeLinkId(link.id)
     setRevokeComment('')
@@ -120,14 +129,12 @@ export function SavedLinksSection({
   function cancelRevoke() {
     const linkId = revokeLinkId
     if (!linkId) return
-    setRevokeLinkId(null)
-    setRevokeComment('')
-    setRevokeError(undefined)
+    clearRevoke()
     pendingFocusRef.current = { kind: 'revoke', linkId }
   }
 
   async function confirmRevoke(link: Link) {
-    if (!link.id || disabled || correctionUnavailable || revokeSubmittingRef.current) return
+    if (!link.id || disabled || correctionUnavailable || activeReplacementLinkId || revokeSubmittingRef.current) return
     if (correctionCommentError(revokeComment)) return
     revokeSubmittingRef.current = true
     setRevokePending(true)
@@ -242,8 +249,8 @@ export function SavedLinksSection({
                   const crmId = link.crm_id ?? '—'
                   const siteId = link.site_id ?? '—'
                   const rowDisabled = disabled || revokePending || correctionUnavailable
-                  const editDisabled = rowDisabled || activeReplacementLinkId === link.id
-                  const revokeDisabled = rowDisabled || activeReplacementLinkId === link.id
+                  const editDisabled = rowDisabled || activeReplacementLinkId === link.id || revokeLinkId === link.id
+                  const revokeDisabled = rowDisabled || Boolean(activeReplacementLinkId) || editConfirmLinkId === link.id
                   return (
                     <Fragment key={link.id ?? `${link.crm_id ?? ''}-${link.site_id ?? ''}`}>
                       <TableRow>
@@ -288,13 +295,13 @@ export function SavedLinksSection({
                           ) : null}
                         </TableCell>
                       </TableRow>
-                      {hasId && revokeLinkId === link.id ? (
+                      {hasId && revokeLinkId === link.id && !activeReplacementLinkId ? (
                         <LinkRevokeConfirmation
                           link={link}
                           comment={revokeComment}
                           onCommentChange={setRevokeComment}
                           pending={revokePending}
-                          disabled={disabled}
+                          disabled={disabled || Boolean(activeReplacementLinkId)}
                           correctionUnavailable={correctionUnavailable}
                           errorMessage={revokeError}
                           onConfirm={() => void confirmRevoke(link)}
@@ -307,6 +314,7 @@ export function SavedLinksSection({
                           disabled={rowDisabled}
                           onConfirm={() => {
                             setEditConfirmLinkId(null)
+                            clearRevoke()
                             onStartReplacement(link)
                           }}
                           onCancel={cancelEditConfirmation}

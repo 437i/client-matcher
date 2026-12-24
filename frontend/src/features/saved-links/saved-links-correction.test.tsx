@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { correctionForbiddenMessage } from '@/api/errors'
 import {
   baseRoutes, installFetchMock, jsonResponse, lookupSiteRecord, matchingCase, noContent, renderApp,
-  revokeLinkPath, savedLinkA, siteCandidatesPath, type Route,
+  revokeLinkPath, savedLinkA, savedLinkC, siteCandidatesPath, type Route,
 } from '@/test/utils'
 
 const linksPath = '/api/v1/links'
@@ -314,5 +314,40 @@ describe('подтверждение перехода к исправлению 
     await waitFor(() => expect(candidateRequests()).toHaveLength(2))
     expect((await screen.findAllByRole('button', { name: /^выбрать:/ }))[0]).toBeVisible()
     expect(within(screen.getByRole('table')).getByText(savedLinkA.crm_id as string)).toBeVisible()
+  })
+
+  it('не позволяет открыть конфликтующую панель и закрывает отмену при активной замене', async () => {
+    const editButtonCName = `Исправить связь: карточка Bitrix № ${savedLinkC.crm_id} и запись на сайте № ${savedLinkC.site_id}`
+    const { calls } = installFetchMock(baseRoutes([
+      linksRoute(() => jsonResponse([savedLinkA, savedLinkC])),
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    await lookupSiteRecord(user, '3586')
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    const editA = await within(region).findByRole('button', { name: editButtonName })
+    const revokeA = within(region).getByRole('button', { name: revokeButtonName })
+    const editC = within(region).getByRole('button', { name: editButtonCName })
+
+    await user.click(editA)
+    const editAGroup = await screen.findByRole('group', { name: 'Открыть запись для исправления?' })
+    expect(revokeA).toBeDisabled()
+    await user.click(within(editAGroup).getByRole('button', { name: 'Оставить текущую работу' }))
+
+    await user.click(revokeA)
+    expect(await screen.findByRole('group', { name: 'Отменить связь?' })).toBeVisible()
+    expect(editA).toBeDisabled()
+
+    await user.click(editC)
+    const editCGroup = await screen.findByRole('group', { name: 'Открыть запись для исправления?' })
+    await user.click(within(editCGroup).getByRole('button', { name: 'Открыть для исправления' }))
+    expect(await screen.findByRole('heading', { name: 'Исправление сохранённой связи' })).toBeVisible()
+    await waitFor(() => expect(
+      screen.queryByRole('group', { name: 'Отменить связь?' }),
+    ).not.toBeInTheDocument())
+    expect(revokeA).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Отменить связь' })).not.toBeInTheDocument()
+    expect(calls.filter(({ method, pathname }) =>
+      method === 'POST' && pathname === revokeLinkPath(savedLinkA.id as string))).toHaveLength(0)
   })
 })
