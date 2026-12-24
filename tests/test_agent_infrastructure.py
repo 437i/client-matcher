@@ -16,6 +16,30 @@ class AgentInfrastructureTests(unittest.TestCase):
         self.assertIsNotNone(match, f"missing frontmatter in {rel}")
         return match.group(1), text
 
+    def permissions(self, fm, rel="frontmatter"):
+        lines = fm.splitlines()
+        if "permissions:" not in lines:
+            self.fail(f"{rel}: missing permissions block")
+        start = lines.index("permissions:")
+        rules = []
+        current = None
+        for line in lines[start + 1 :]:
+            if not line.startswith(" "):
+                break
+            stripped = line.strip()
+            if stripped.startswith("- "):
+                current = {}
+                rules.append(current)
+                stripped = stripped[2:]
+            self.assertIsNotNone(current, f"{rel}: unexpected permissions line: {line}")
+            key, _, value = stripped.partition(":")
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            current[key.strip()] = value
+        self.assertTrue(rules, f"{rel}: empty permissions block")
+        return rules
+
     def test_opencode_instructions_are_trimmed(self):
         config = json.loads(self.read("opencode.json"))
         self.assertEqual(
@@ -34,46 +58,80 @@ class AgentInfrastructureTests(unittest.TestCase):
         ):
             fm, body = self.frontmatter(rel)
             self.assertIn(f"steps: {expected_steps}", fm)
-            for line in (
-                "read: deny",
-                "edit: deny",
-                "bash: deny",
-                "task: deny",
-                "skill: deny",
-                "external_directory: deny",
-                "webfetch: deny",
-                "websearch: deny",
+            rules = self.permissions(fm, rel)
+            for action in (
+                "read",
+                "glob",
+                "grep",
+                "list",
+                "edit",
+                "shell",
+                "subagent",
+                "skill",
+                "external_directory",
+                "webfetch",
+                "websearch",
+                "todowrite",
             ):
-                self.assertIn(line, fm, f"{rel}: missing {line}")
+                self.assertIn(
+                    {"action": action, "resource": "*", "effect": "deny"},
+                    rules,
+                    f"{rel}: missing deny rule for {action}",
+                )
             self.assertNotIn("Загрузи", body)
             self.assertIn("read-only", body.lower())
 
     def test_scout_agent_is_readonly_and_uses_free_model(self):
         fm, body = self.frontmatter(".opencode/agents/scout.md")
         self.assertIn("mode: subagent", fm)
-        self.assertIn("model: opencode/deepseek-v4.1-flash-free", fm)
+        self.assertIn("model: opencode/deepseek-v4.1-flash-free#scout", fm)
         self.assertIn("steps: 10", fm)
-        for line in (
-            "edit: deny",
-            "bash: deny",
-            "task: deny",
-            "skill: deny",
-            "external_directory: deny",
-            "webfetch: deny",
-            "websearch: deny",
+        rules = self.permissions(fm, ".opencode/agents/scout.md")
+        for action in (
+            "edit",
+            "shell",
+            "subagent",
+            "skill",
+            "external_directory",
+            "webfetch",
+            "websearch",
+            "todowrite",
         ):
-            self.assertIn(line, fm)
+            self.assertIn(
+                {"action": action, "resource": "*", "effect": "deny"},
+                rules,
+                f".opencode/agents/scout.md: missing deny rule for {action}",
+            )
+        self.assertFalse(
+            any(rule["action"] == "read" and rule["effect"] == "deny" for rule in rules),
+            "scout must not deny read access",
+        )
         coordinator_fm, _ = self.frontmatter(".opencode/agents/coordinator.md")
-        self.assertIn("scout: allow", coordinator_fm)
+        coordinator_rules = self.permissions(
+            coordinator_fm, ".opencode/agents/coordinator.md"
+        )
+        self.assertIn(
+            {"action": "subagent", "resource": "scout", "effect": "allow"},
+            coordinator_rules,
+        )
         self.assertIn("Статус: COMPLETE / PARTIAL / BLOCKED", body)
         self.assertIn("read-only", body)
 
     def test_coordinator_can_invoke_both_reviewers(self):
-        fm, _ = self.frontmatter(".opencode/agents/coordinator.md")
-        permissions = {line.strip() for line in fm.splitlines()}
-        self.assertIn('"*": deny', permissions)
-        self.assertIn("reviewer: allow", permissions)
-        self.assertIn("frontend-reviewer: allow", permissions)
+        rel = ".opencode/agents/coordinator.md"
+        fm, _ = self.frontmatter(rel)
+        rules = self.permissions(fm, rel)
+        deny_all = {"action": "subagent", "resource": "*", "effect": "deny"}
+        self.assertIn(deny_all, rules)
+        deny_index = rules.index(deny_all)
+        for name in ("reviewer", "frontend-reviewer"):
+            allow_rule = {"action": "subagent", "resource": name, "effect": "allow"}
+            self.assertIn(allow_rule, rules)
+            self.assertLess(
+                deny_index,
+                rules.index(allow_rule),
+                f"{name}: allow rule must come after subagent deny-all",
+            )
 
     def test_modern_web_guidance_and_one_off_script_removed(self):
         self.assertFalse((ROOT / ".agents/skills/modern-web-guidance").exists())
