@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
 
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { confirmationReasonError, type PairAssessment } from '@/lib/workflow'
+import { confirmationReasonError, type PairAssessment, type ReplacementTarget } from '@/lib/workflow'
+import { ReplaceLinkConfirmation } from './ReplaceLinkConfirmation'
 
 const headings = {
   ready: 'Связь можно сохранить',
@@ -39,23 +40,33 @@ const blockedMessages: Record<string, string> = {
 const blockedFallback = 'Проверьте выбранные записи или сообщите администратору.'
 
 export function LinkReviewStep({
-  crmId, bitrixUrl, assessment, confirmed, reason, isSaving, canSave, alreadySaved, saveError, reassessmentNotice,
-  onSave, onConfirm, onReasonChange, onRetryAssessment,
+  crmId, siteId, bitrixUrl, assessment, confirmed, reason, isSaving, canSave, canReplace, replacement,
+  sameReplacementPair, replacementComment, alreadySaved, saveError, reassessmentNotice,
+  onSave, onReplace, onConfirm, onReasonChange, onReplacementCommentChange, onRetryAssessment,
+  confirmationCancelFocusRef,
 }: {
   crmId: string | undefined
+  siteId: string | undefined
   bitrixUrl: string | undefined
   assessment: PairAssessment | undefined
   confirmed: boolean
   reason: string
   isSaving: boolean
   canSave: boolean
+  canReplace: boolean
+  replacement: ReplacementTarget | undefined
+  sameReplacementPair: boolean
+  replacementComment: string
   alreadySaved: boolean
   saveError: string | undefined
   reassessmentNotice: string | undefined
   onSave: () => void
+  onReplace: () => void
   onConfirm: (checked: boolean) => void
   onReasonChange: (value: string) => void
+  onReplacementCommentChange: (value: string) => void
   onRetryAssessment: () => void
+  confirmationCancelFocusRef?: RefObject<HTMLButtonElement | null>
 }) {
   const headingId = useId()
   const blockedHeadingId = useId()
@@ -66,6 +77,9 @@ export function LinkReviewStep({
   const saveHintId = useId()
   const statusRef = useRef<HTMLDivElement>(null)
   const previousAssessmentStatus = useRef<PairAssessment['status'] | undefined>(undefined)
+  const saveErrorRef = useRef<HTMLDivElement>(null)
+  const confirmTriggerRef = useRef<HTMLButtonElement>(null)
+  const [confirmingKey, setConfirmingKey] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     if (crmId && previousAssessmentStatus.current === 'failed' && assessment === undefined) {
@@ -73,6 +87,27 @@ export function LinkReviewStep({
     }
     previousAssessmentStatus.current = assessment?.status
   }, [assessment, crmId])
+
+  const confirmationKey = replacement && assessment && assessment.status !== 'failed'
+    && !sameReplacementPair && !alreadySaved && crmId && siteId
+    ? [replacement.linkId, crmId, siteId, assessment.status, assessment.result.token ?? ''].join('|')
+    : undefined
+  const showConfirmation = confirmingKey !== undefined && confirmingKey === confirmationKey
+  const wasConfirming = useRef(false)
+  const replacementMode = Boolean(replacement)
+
+  useEffect(() => {
+    if (replacementMode && saveError) saveErrorRef.current?.focus()
+  }, [replacementMode, saveError])
+
+  useEffect(() => {
+    const wasOpen = wasConfirming.current
+    wasConfirming.current = showConfirmation
+    if (showConfirmation || !wasOpen || !replacementMode) return
+    const trigger = confirmTriggerRef.current
+    if (trigger && !trigger.disabled) trigger.focus()
+    else confirmationCancelFocusRef?.current?.focus()
+  }, [confirmationCancelFocusRef, replacementMode, showConfirmation])
 
   const result = assessment?.status === 'failed' ? undefined : assessment?.result
   const matches: string[] = []
@@ -105,11 +140,34 @@ export function LinkReviewStep({
     Object.hasOwn(blockedMessages, code) ? blockedMessages[code] ?? blockedFallback : blockedFallback,
   )
   const reasonError = confirmationReasonError(reason)
-  const saveHint = alreadySaved
-    ? 'Эта пара уже сохранена. Повторно сохранять её не нужно.'
-    : assessment?.status === 'requires_confirmation' && !confirmed
-      ? 'Отметьте совпадение, чтобы сохранить связь.'
-      : undefined
+  const treatedAsSaved = alreadySaved || (replacementMode && sameReplacementPair)
+  const saveHint = replacementMode && treatedAsSaved
+    ? 'Эта связь уже сохранена. Выберите другую карточку или закройте исправление без изменений.'
+    : alreadySaved
+      ? 'Эта пара уже сохранена. Повторно сохранять её не нужно.'
+      : assessment?.status === 'requires_confirmation' && !confirmed
+        ? replacementMode
+          ? 'Отметьте совпадение, чтобы заменить связь.'
+          : 'Отметьте совпадение, чтобы сохранить связь.'
+        : undefined
+  const canSubmit = replacementMode ? canReplace && !treatedAsSaved : canSave
+  const actionLabel = replacementMode
+    ? isSaving ? 'Заменяем связь…' : 'Заменить связь'
+    : isSaving ? 'Сохраняем связь…' : 'Сохранить связь'
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (isSaving) return
+    if (replacementMode) {
+      if (canSubmit && confirmationKey) setConfirmingKey(confirmationKey)
+      return
+    }
+    onSave()
+  }
+
+  function cancelConfirmation() {
+    setConfirmingKey(undefined)
+  }
 
   return (
     <section aria-labelledby={headingId} hidden={!crmId}>
@@ -119,8 +177,8 @@ export function LinkReviewStep({
           <div ref={statusRef} role="status" aria-atomic="true" tabIndex={-1} className="empty:sr-only">
             {crmId && (!assessment ? <p>{reassessmentNotice ?? 'Проверяем пару…'}</p> : assessment.status !== 'failed' && (
               <>
-                <h3 className="text-lg font-semibold">{alreadySaved ? 'Связь уже сохранена' : headings[assessment.status]}</h3>
-                {!alreadySaved && assessment.status === 'ready' && <p>существенных расхождений в данных пары нет.</p>}
+                <h3 className="text-lg font-semibold">{treatedAsSaved ? 'Связь уже сохранена' : headings[assessment.status]}</h3>
+                {!treatedAsSaved && assessment.status === 'ready' && <p>существенных расхождений в данных пары нет.</p>}
               </>
             ))}
           </div>
@@ -164,13 +222,17 @@ export function LinkReviewStep({
             </a>
           )}
           {saveError && (
-            <Alert variant="destructive" className="border-destructive text-base">{saveError}</Alert>
+            <Alert
+              ref={saveErrorRef}
+              variant="destructive"
+              tabIndex={-1}
+              className="border-destructive text-base focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {saveError}
+            </Alert>
           )}
           {assessment && assessment.status !== 'failed' && (
-            <form className="flex flex-col gap-3" aria-labelledby={headingId} onSubmit={(event) => {
-              event.preventDefault()
-              onSave()
-            }}>
+            <form className="flex flex-col gap-3" aria-labelledby={headingId} onSubmit={handleSubmit}>
               {assessment.status === 'requires_confirmation' && (
                 <>
                   <div className="flex items-center gap-3">
@@ -208,17 +270,35 @@ export function LinkReviewStep({
                   </div>
                 </>
               )}
-              <Button
-                type="submit"
-                disabled={isSaving || !canSave}
-                aria-describedby={saveHintId}
-                className="w-fit max-w-full whitespace-normal text-base"
-              >
-                {isSaving ? 'Сохраняем связь…' : 'Сохранить связь'}
-              </Button>
+              {!showConfirmation && (
+                <Button
+                  ref={confirmTriggerRef}
+                  type="submit"
+                  disabled={isSaving || !canSubmit}
+                  aria-describedby={saveHintId}
+                  className="w-fit max-w-full whitespace-normal text-base"
+                >
+                  {actionLabel}
+                </Button>
+              )}
               <p id={saveHintId} className="text-base text-muted-foreground empty:sr-only">{saveHint}</p>
             </form>
           )}
+          {replacement && showConfirmation && assessment && assessment.status !== 'failed'
+            && crmId && siteId && (
+              <ReplaceLinkConfirmation
+                oldCrmId={replacement.crmId}
+                oldSiteId={replacement.siteId}
+                newCrmId={crmId}
+                newSiteId={siteId}
+                comment={replacementComment}
+                onCommentChange={onReplacementCommentChange}
+                pending={isSaving}
+                canConfirm={canReplace}
+                onConfirm={onReplace}
+                onCancel={cancelConfirmation}
+              />
+            )}
         </CardContent>
       </Card>
     </section>

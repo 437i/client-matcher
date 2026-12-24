@@ -614,3 +614,104 @@ describe('результаты и дела на проверке', () => {
     expect(url.searchParams.get('limit')).toBe('50')
   })
 })
+
+describe('пометки дел после отмены и автозаписи', () => {
+  it('различает отменённую связь и автоматически созданную связь в списке', async () => {
+    const openCases = [
+      matchingCase({
+        site_id: '3586', state: 'needs_review', reason_code: 'link_revoked',
+        manual_only: true, candidate_count: 1, allowed_actions: ['retry_search'],
+      }),
+      matchingCase({
+        site_id: '3587', state: 'needs_review', reason_code: 'link_revoked',
+        manual_only: false, candidate_count: 2, allowed_actions: [],
+      }),
+    ]
+    const closedCases = [
+      matchingCase({
+        site_id: '3588', state: 'linked', allowed_actions: [], linked_crm_id: crmClientA.id,
+        manual_only: false, candidate_count: 1,
+      }),
+      matchingCase({
+        site_id: '3589', state: 'linked', allowed_actions: [], linked_crm_id: crmClientC.id,
+        manual_only: true, candidate_count: 1,
+      }),
+    ]
+    installFetchMock(baseRoutes([
+      listRoute((scope) => jsonResponse({ items: scope === 'open' ? openCases : closedCases })),
+    ]))
+    renderApp()
+
+    const openRegion = await screen.findByRole('region', { name: 'Требуют внимания' })
+    expect(await within(openRegion).findAllByText('Связь отменена. Проверьте и выберите карточку'))
+      .toHaveLength(2)
+    expect(within(openRegion).queryByText('Нужно выбрать карточку')).not.toBeInTheDocument()
+    expect(screen.queryByText(/link_revoked|manual_only/)).not.toBeInTheDocument()
+
+    const closedRegion = await screen.findByRole('region', { name: 'Связи созданы' })
+    expect(await within(closedRegion).findAllByText('Связь создана автоматически')).toHaveLength(1)
+    const automatic = (await within(closedRegion).findByText('Запись на сайте № 3588')).closest('article') as HTMLElement
+    const manual = (await within(closedRegion).findByText('Запись на сайте № 3589')).closest('article') as HTMLElement
+    expect(within(automatic).getByText('Связь создана автоматически')).toBeVisible()
+    expect(within(automatic).getByText('Связь создана')).toBeVisible()
+    expect(within(manual).queryByText('Связь создана автоматически')).not.toBeInTheDocument()
+    expect(within(manual).getByText('Связь создана')).toBeVisible()
+  })
+
+  it('показывает отмену связи в открытом деле и предлагает ручной выбор', async () => {
+    const revoked = matchingCase({
+      site_id: '3586', state: 'needs_review', reason_code: 'link_revoked',
+      manual_only: true, candidate_count: 1, allowed_actions: ['retry_search'],
+    })
+    installFetchMock(baseRoutes([
+      listRoute((scope) => jsonResponse({ items: scope === 'open' ? [revoked] : [] })),
+      {
+        method: 'GET',
+        path: caseDetailPath('3586'),
+        handler: () => jsonResponse(caseDetail({
+          state: 'needs_review', reason_code: 'link_revoked', manual_only: true,
+          allowed_actions: ['retry_search'], linked_crm_id: null,
+          candidates: [{ crm_id: crmClientA.id, crm: crmClientA }],
+        })),
+      },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+
+    await user.click(await screen.findByRole('button', { name: 'Открыть: запись на сайте № 3586' }))
+    const noticeHeading = await screen.findByRole('heading', { name: 'Открытое дело: запись на сайте № 3586' })
+    const notice = noticeHeading.closest('[data-slot="card"]') as HTMLElement
+    expect(within(notice).getByText('Связь отменена. Проверьте и выберите карточку')).toBeVisible()
+    expect(within(notice).getByText(
+      'Поиск по этому делу не запускается автоматически. Выберите карточку вручную или повторите поиск.',
+    )).toBeVisible()
+    expect(within(notice).queryByText('Связь создана автоматически')).not.toBeInTheDocument()
+    expect(screen.queryByText(/link_revoked|manual_only/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^выбрать: Иванов Иван/ })).toBeVisible()
+  })
+
+  it('показывает пометку автозаписи и в открытом связанном деле', async () => {
+    const linked = matchingCase({
+      site_id: '3586', state: 'linked', allowed_actions: [],
+      linked_crm_id: crmClientA.id, manual_only: false, candidate_count: 1,
+    })
+    installFetchMock(baseRoutes([
+      listRoute((scope) => jsonResponse({ items: scope === 'closed' ? [linked] : [] })),
+      {
+        method: 'GET',
+        path: caseDetailPath('3586'),
+        handler: () => jsonResponse(caseDetail({
+          state: 'linked', allowed_actions: [], linked_crm_id: crmClientA.id, manual_only: false,
+        })),
+      },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+
+    await user.click(await screen.findByRole('button', { name: 'Открыть: запись на сайте № 3586' }))
+    const noticeHeading = await screen.findByRole('heading', { name: 'Открытое дело: запись на сайте № 3586' })
+    const notice = noticeHeading.closest('[data-slot="card"]') as HTMLElement
+    expect(within(notice).getByText('Связь создана автоматически')).toBeVisible()
+    expect(within(notice).getByText('Связь создана с карточкой Bitrix № 1352.')).toBeVisible()
+  })
+})

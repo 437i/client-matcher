@@ -49,7 +49,10 @@ export function OpenedCaseNotice({
         >
           Открытое дело: запись на сайте № {openedCase.siteId}
         </h2>
-        <p>{caseStateText(openedCase.state)}</p>
+        <p>{caseStateText(openedCase.state, openedCase.reasonCode)}</p>
+        {openedCase.state === 'linked' && !openedCase.manualOnly ? (
+          <p>Связь создана автоматически</p>
+        ) : null}
         {openedCase.state === 'linked' && openedCase.linkedCrmId ? (
           <p>Связь создана с карточкой Bitrix № {openedCase.linkedCrmId}.</p>
         ) : null}

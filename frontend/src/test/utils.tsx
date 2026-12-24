@@ -127,6 +127,27 @@ export const savedLinkA = {
   crm_birthday: '2015-03-07',
 } satisfies Link
 
+export const savedLinkC = {
+  id: 'a1d2c3b4-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+  crm_id: crmClientC.id,
+  site_id: siteClientB.id,
+  created_at: '2026-11-13T09:15:00Z',
+  crm_title: 'Королёв Пётр Сергеевич',
+  crm_birthday: '2001-09-09',
+} satisfies Link
+
+export function revokeLinkPath(id: string): string {
+  return `/api/v1/links/${id}/revoke`
+}
+
+export function replaceLinkPath(id: string): string {
+  return `/api/v1/links/${id}/replace`
+}
+
+export function noContent(): Response {
+  return new Response(null, { status: 204 })
+}
+
 export function siteCandidatesPath(siteId: string): string {
   return '/api/v1/site-clients/' + siteId + '/candidates'
 }

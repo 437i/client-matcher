@@ -30,6 +30,8 @@ export class ApiError extends Error {
  */
 const candidateSearchErrorMessage = 'Не удалось получить кандидатов. Попробуйте ещё раз.'
 
+export const correctionForbiddenMessage = 'Исправление и отмена связей сейчас недоступны. Обратитесь к ответственному сотруднику.'
+
 const messagesByCode: Record<string, string> = {
   invalid_query: 'Введите имя или фамилию ребёнка и попробуйте ещё раз.',
   query_empty: 'Введите имя или фамилию ребёнка — были введены только пробелы.',
@@ -37,7 +39,7 @@ const messagesByCode: Record<string, string> = {
   case_not_found: 'Дело не найдено. Обновите список дел.',
   revision_conflict: 'Дело изменилось, пока вы его смотрели. Обновите данные и повторите действие.',
   case_not_retryable: 'Повторить поиск для этого дела нельзя. Обновите данные: возможно, дело уже изменилось.',
-  correction_forbidden: 'Исправление и отмена связей сейчас недоступны. Обратитесь к ответственному сотруднику.',
+  correction_forbidden: correctionForbiddenMessage,
   invalid_comment: 'Проверьте комментарий: он должен быть не длиннее 1000 символов.',
   request_too_large: 'Не удалось отправить данные: текст слишком большой. Сократите его и попробуйте ещё раз.',
   invalid_body: 'Что-то пошло не так при сохранении. Попробуйте ещё раз.',
@@ -90,6 +92,10 @@ export function messageForError(error: unknown): string {
     return networkMessage
   }
   return unknownMessage
+}
+
+export function isCorrectionForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'correction_forbidden'
 }
 
 export function messageForCandidateSearchError(error: unknown): string | undefined {

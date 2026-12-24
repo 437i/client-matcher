@@ -57,7 +57,10 @@ export function MatchingCaseItem({
           <h4 id={titleId} className="text-base font-semibold wrap-anywhere">
             Запись на сайте № {item.site_id}
           </h4>
-          <p className="text-base font-medium">{caseStateText(item.state)}</p>
+          <p className="text-base font-medium">{caseStateText(item.state, item.reason_code)}</p>
+          {item.state === 'linked' && !item.manual_only ? (
+            <p className="text-base">Связь создана автоматически</p>
+          ) : null}
           {candidatesText ? <p className="text-base">{candidatesText}</p> : null}
           {item.state === 'linked' && item.linked_crm_id ? (
             <p className="text-base">Карточка Bitrix № {item.linked_crm_id}</p>

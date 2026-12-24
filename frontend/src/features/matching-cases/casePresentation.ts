@@ -11,7 +11,10 @@ const stateTexts: Record<MatchingCase['state'], string> = {
   linked: 'Связь создана',
 }
 
-export function caseStateText(state: string): string {
+export function caseStateText(state: string, reasonCode?: string | null): string {
+  if (state === 'needs_review' && reasonCode === 'link_revoked') {
+    return 'Связь отменена. Проверьте и выберите карточку'
+  }
   return Object.hasOwn(stateTexts, state)
     ? stateTexts[state as MatchingCase['state']]
     : 'Состояние дела не распознано'

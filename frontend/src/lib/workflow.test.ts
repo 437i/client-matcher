@@ -5,7 +5,11 @@ import { automaticSearchError, caseDetail, crmClientA, siteClientB } from '@/tes
 
 import {
   assessmentExpiry,
+  correctionCommentError,
+  isReplacementSamePair,
   mapMatchingCaseDetail,
+  prepareReplaceRequest,
+  replacementReadyForConfirmation,
   saveRequest,
   siteRecordMatches,
   currentSiteRecord,
@@ -730,5 +734,237 @@ describe('полнота ручной выдачи', () => {
     expect(failed.manual).toMatchObject({ status: 'failed', candidates: [] })
     expect(failed.manual.searchStatus).toBeUndefined()
     expect(failed.manual.searchReason).toBeUndefined()
+  })
+})
+
+describe('исправление и отмена сохранённой связи', () => {
+  const replacementTarget = { linkId: 'link-old', crmId: clientA.id, siteId: siteRecord.id }
+
+  function replacementState(overrides: Partial<WorkflowState> = {}): WorkflowState {
+    let state = workflowReducer(initialWorkflowState, {
+      type: 'replacement-started', target: replacementTarget, requestId: 1,
+    })
+    state = workflowReducer(state, {
+      type: 'site-lookup-succeeded', requestId: 1, siteId: siteRecord.id, record: siteRecord,
+    })
+    state = workflowReducer(state, { type: 'select-crm', client: clientC })
+    state = workflowReducer(state, {
+      type: 'assessment-finished', now: 0, version: state.version,
+      assessment: { status: 'ready', result: { status: 'ready', token: 'replace-token', expires_at: '2030-01-01T00:00:00Z' } },
+    })
+    return { ...state, ...overrides }
+  }
+
+  it('проверяет комментарий к исправлению на границах 1000/1001 и NUL', () => {
+    expect(correctionCommentError('')).toBeUndefined()
+    expect(correctionCommentError('  ' + 'я'.repeat(1000) + '  ')).toBeUndefined()
+    expect(correctionCommentError('я'.repeat(1001))).toBe('Сократите комментарий до 1000 символов.')
+    expect(correctionCommentError('текст\0')).toBe('Удалите недопустимый символ из комментария.')
+  })
+
+  it('передаёт в замену пару, токен, подтверждение, причину и необязательный комментарий', () => {
+    const state = replacementState()
+    expect(isReplacementSamePair(state)).toBe(false)
+    expect(replacementReadyForConfirmation(state)).toBe(true)
+    expect(prepareReplaceRequest(state)).toEqual({
+      id: 'link-old',
+      body: { crm_id: clientC.id, site_id: siteRecord.id, assessment_token: 'replace-token', comment: null },
+    })
+    expect(prepareReplaceRequest({ ...state, replacementComment: '  Ошибочная карточка  ' })).toEqual({
+      id: 'link-old',
+      body: {
+        crm_id: clientC.id, site_id: siteRecord.id, assessment_token: 'replace-token',
+        comment: 'Ошибочная карточка',
+      },
+    })
+    expect(prepareReplaceRequest({ ...state, replacementComment: 'я'.repeat(1001) })).toBeUndefined()
+    expect(prepareReplaceRequest({ ...state, replacementComment: 'x\0' })).toBeUndefined()
+  })
+
+  it('требует подтверждение и причину для пары, которая требует подтверждения', () => {
+    const base = {
+      ...replacementState(),
+      assessment: {
+        status: 'requires_confirmation',
+        result: { status: 'requires_confirmation', token: 'confirm-token', expires_at: '2030-01-01T00:00:00Z' },
+      },
+    } satisfies WorkflowState
+    expect(replacementReadyForConfirmation(base)).toBe(false)
+    expect(prepareReplaceRequest(base)).toBeUndefined()
+    expect(replacementReadyForConfirmation({ ...base, confirmed: true })).toBe(true)
+    expect(prepareReplaceRequest({ ...base, confirmed: true })).toEqual({
+      id: 'link-old',
+      body: { crm_id: clientC.id, site_id: siteRecord.id, assessment_token: 'confirm-token', comment: null, confirmed: true },
+    })
+    expect(prepareReplaceRequest({ ...base, confirmed: true, reason: '  Сверено вручную  ' })).toEqual({
+      id: 'link-old',
+      body: {
+        crm_id: clientC.id, site_id: siteRecord.id, assessment_token: 'confirm-token',
+        comment: null, confirmed: true, reason: 'Сверено вручную',
+      },
+    })
+    expect(replacementReadyForConfirmation({ ...base, confirmed: true, reason: 'я'.repeat(1001) })).toBe(false)
+    expect(prepareReplaceRequest({ ...base, confirmed: true, reason: 'x\0' })).toBeUndefined()
+  })
+
+  it('блокирует замену той же парой, уже сохранённой парой и без оценки', () => {
+    const base = replacementState()
+    const samePair = replacementState({ selected: clientA })
+    expect(isReplacementSamePair(samePair)).toBe(true)
+    expect(replacementReadyForConfirmation(samePair)).toBe(false)
+    expect(prepareReplaceRequest(samePair)).toBeUndefined()
+
+    const alreadySaved = replacementState({
+      savedPairs: [{ crmId: clientC.id, siteId: siteRecord.id }],
+    })
+    expect(replacementReadyForConfirmation(alreadySaved)).toBe(false)
+    expect(prepareReplaceRequest(alreadySaved)).toBeUndefined()
+
+    expect(replacementReadyForConfirmation({ ...base, assessment: undefined })).toBe(false)
+    expect(replacementReadyForConfirmation({ ...base, assessment: { status: 'failed', message: 'Ошибка' } })).toBe(false)
+    expect(replacementReadyForConfirmation({ ...base, replacement: undefined })).toBe(false)
+    expect(isReplacementSamePair({ ...base, replacement: undefined })).toBe(false)
+  })
+
+  it('начинает замену, очищает прежнюю работу и сбрасывает её при отмене', () => {
+    const opened = workflowReducer(initialWorkflowState, { type: 'case-opened', detail: caseDetail() })
+    const started = workflowReducer({
+      ...opened, correctionNotice: 'Прежнее уведомление',
+    }, { type: 'replacement-started', target: replacementTarget, requestId: 7 })
+    expect(started.replacement).toEqual(replacementTarget)
+    expect(started.replacementComment).toBe('')
+    expect(started.correctionNotice).toBeUndefined()
+    expect(started.siteIdInput).toBe(replacementTarget.siteId)
+    expect(started.site).toEqual({ status: 'loading', requestedId: replacementTarget.siteId, requestId: 7 })
+    expect(started.openedCase).toBeUndefined()
+    expect(started.selected).toBeUndefined()
+    expect(started.assessment).toBeUndefined()
+    expect(started.version).toBe(opened.version + 1)
+
+    const withComment = workflowReducer(started, { type: 'set-replacement-comment', value: '  Черновик  ' })
+    expect(withComment.replacementComment).toBe('  Черновик  ')
+    const cancelled = workflowReducer(
+      { ...withComment, correctionNotice: 'Уведомление' },
+      { type: 'cancel-replacement' },
+    )
+    expect(cancelled.replacement).toBeUndefined()
+    expect(cancelled.replacementComment).toBe('')
+    expect(cancelled.correctionNotice).toBeUndefined()
+    expect(cancelled.version).toBe(withComment.version + 1)
+  })
+
+  it('после успешной замены убирает прежнюю пару и сохраняет новую', () => {
+    const state = replacementState({
+      savedPairs: [{ crmId: clientA.id, siteId: siteRecord.id }, { crmId: '9999', siteId: '3587' }],
+      replacementComment: 'Ошибочная карточка',
+    })
+    const replaced = workflowReducer(state, {
+      type: 'link-replaced', version: state.version,
+      oldCrmId: clientA.id, oldSiteId: siteRecord.id, crmId: clientC.id, siteId: siteRecord.id,
+    })
+    expect(replaced.replacement).toBeUndefined()
+    expect(replaced.replacementComment).toBe('')
+    expect(replaced.savedPairs).toEqual([
+      { crmId: '9999', siteId: '3587' },
+      { crmId: clientC.id, siteId: siteRecord.id },
+    ])
+    expect(replaced.version).toBe(state.version)
+  })
+
+  it('поздняя замена не сбрасывает новую работу, но обновляет сохранённые пары', () => {
+    const state = replacementState({ version: 5 })
+    const stale = workflowReducer(state, {
+      type: 'link-replaced', version: 4,
+      oldCrmId: clientA.id, oldSiteId: siteRecord.id, crmId: clientC.id, siteId: siteRecord.id,
+    })
+    expect(stale.replacement).toEqual(state.replacement)
+    expect(stale.savedPairs).toEqual([{ crmId: clientC.id, siteId: siteRecord.id }])
+  })
+
+  it('ошибка замены сохраняет выбранную пару и комментарий, а при устаревшей версии не меняет состояние', () => {
+    const state = replacementState({ replacementComment: 'Ошибочная карточка' })
+    const failed = workflowReducer(state, {
+      type: 'replacement-failed', version: state.version, message: 'Данные временно недоступны.',
+    })
+    expect(failed).toEqual({ ...state, saveError: 'Данные временно недоступны.' })
+    expect(workflowReducer(state, {
+      type: 'replacement-failed', version: state.version - 1, message: 'Поздняя ошибка',
+    })).toBe(state)
+
+    const reassessing = workflowReducer(state, {
+      type: 'replacement-failed', version: state.version, message: 'Срок проверки истёк.',
+      reassessmentNotice: 'Срок проверки истёк. Проверяем пару ещё раз.',
+    })
+    expect(reassessing.assessment).toBeUndefined()
+    expect(reassessing.saveError).toBe('Срок проверки истёк.')
+    expect(reassessing.reassessmentNotice).toBe('Срок проверки истёк. Проверяем пару ещё раз.')
+    expect(reassessing.replacement).toEqual(state.replacement)
+    expect(reassessing.replacementComment).toBe('Ошибочная карточка')
+    expect(reassessing.version).toBe(state.version + 1)
+  })
+
+  it('отмена связи переводит открытое связанное дело в ручную проверку и убирает пару', () => {
+    const linked = workflowReducer(initialWorkflowState, {
+      type: 'case-opened',
+      detail: caseDetail({
+        state: 'linked', allowed_actions: [], linked_crm_id: crmClientA.id,
+        linked_link_id: 'link-old', manual_only: false,
+      }),
+    })
+    const state: WorkflowState = {
+      ...linked,
+      savedPairs: [{ crmId: crmClientA.id, siteId: siteClientB.id }],
+      savedConfirmation: { crmId: crmClientA.id, siteId: siteClientB.id },
+    }
+    const revoked = workflowReducer(state, { type: 'link-revoked', crmId: crmClientA.id, siteId: siteClientB.id })
+    expect(revoked.openedCase).toMatchObject({
+      state: 'needs_review', reasonCode: 'link_revoked', manualOnly: true,
+      linkedCrmId: undefined, linkedLinkId: undefined,
+    })
+    expect(revoked.savedPairs).toEqual([])
+    expect(revoked.savedConfirmation).toBeUndefined()
+
+    const foreign = workflowReducer(state, { type: 'link-revoked', crmId: clientC.id, siteId: siteClientB.id })
+    expect(foreign.openedCase).toEqual(state.openedCase)
+    expect(foreign.savedPairs).toEqual(state.savedPairs)
+  })
+
+  it('переносит причину дела и сохраняет пару из существующей связи один раз', () => {
+    const detail = caseDetail({
+      state: 'needs_review', reason_code: 'link_revoked', manual_only: true, linked_crm_id: null,
+    })
+    expect(mapMatchingCaseDetail(detail)).toMatchObject({
+      state: 'needs_review', reasonCode: 'link_revoked', manualOnly: true, linkedCrmId: undefined,
+    })
+    expect(mapMatchingCaseDetail(caseDetail()).reasonCode).toBeUndefined()
+
+    const pair = { crmId: clientA.id, siteId: siteRecord.id }
+    let state = workflowReducer(initialWorkflowState, {
+      type: 'set-existing-link-notice', message: 'Эта пара уже сохранена.', pair,
+    })
+    expect(state.existingLinkNotice).toBe('Эта пара уже сохранена.')
+    expect(state.savedPairs).toEqual([pair])
+    state = workflowReducer(state, {
+      type: 'set-existing-link-notice', message: 'Снова та же пара.', pair,
+    })
+    expect(state.savedPairs).toEqual([pair])
+
+    const reset = workflowReducer(state, { type: 'select-crm', client: clientC })
+    expect(reset.existingLinkNotice).toBeUndefined()
+    expect(reset.savedPairs).toEqual([pair])
+
+    const started = workflowReducer({
+      ...state, saveError: 'Ошибка', correctionNotice: 'Уведомление',
+    }, { type: 'link-save-started' })
+    expect(started.existingLinkNotice).toBeUndefined()
+    expect(started.correctionNotice).toBeUndefined()
+    expect(started.saveError).toBeUndefined()
+  })
+
+  it('снимает устаревшее уведомление исправления действием clear-save-error', () => {
+    const state = { ...replacementState(), saveError: 'Ошибка' }
+    const cleared = workflowReducer(state, { type: 'clear-save-error' })
+    expect(cleared.saveError).toBeUndefined()
+    expect(cleared.replacement).toEqual(state.replacement)
   })
 })

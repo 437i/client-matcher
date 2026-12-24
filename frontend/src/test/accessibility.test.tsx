@@ -172,4 +172,56 @@ describe('доступность рабочего экрана', () => {
     expect(screen.getByRole('button', { name: 'Сохранить связь' })).toBeDisabled()
     await expectNoSeriousViolations(container)
   })
+
+  it('подтверждение отмены связи доступно с клавиатуры и не содержит серьёзных нарушений', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse([savedLinkA]) },
+    ]))
+    const { container } = renderApp()
+    const user = userEvent.setup()
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    await user.click(within(region).getByRole('button', {
+      name: `Отменить связь: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}`,
+    }))
+    const group = await screen.findByRole('group', { name: 'Отменить связь?' })
+    const comment = within(group).getByRole('textbox', { name: 'Комментарий к отмене' })
+    const hint = 'Необязательно. До 1000 символов.'
+    expect(comment).toHaveAccessibleDescription(hint)
+    expect(comment).toHaveAttribute('aria-invalid', 'false')
+    expect(within(group).getByRole('button', { name: 'Оставить связь' })).toHaveFocus()
+    await expectNoSeriousViolations(container)
+
+    fireEvent.change(comment, { target: { value: 'я'.repeat(1001) } })
+    const error = within(group).getByText('Сократите комментарий до 1000 символов.')
+    expect(error).toHaveAttribute('role', 'alert')
+    expect(comment).toHaveAttribute('aria-invalid', 'true')
+    expect(comment).toHaveAccessibleDescription(hint + ' ' + error.textContent)
+    expect(within(group).getByRole('button', { name: 'Отменить связь' })).toBeDisabled()
+    await expectNoSeriousViolations(container)
+  })
+
+  it('подтверждение замены связи доступно и не содержит серьёзных нарушений', async () => {
+    installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse([savedLinkA]) },
+    ]))
+    const { container } = renderApp()
+    const user = userEvent.setup()
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    await user.click(within(region).getByRole('button', {
+      name: `Исправить связь: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}`,
+    }))
+    expect(await screen.findByRole('heading', { name: 'Исправление сохранённой связи' })).toBeVisible()
+    await user.click(await screen.findByRole('button', { name: /^выбрать: Королёв Пётр/ }))
+    expect(await screen.findByRole('heading', { name: 'Связь можно сохранить' })).toBeVisible()
+    await expectNoSeriousViolations(container)
+
+    await user.click(screen.getByRole('button', { name: 'Заменить связь' }))
+    const panel = await screen.findByRole('group', { name: 'Заменить связь?' })
+    const comment = within(panel).getByRole('textbox', { name: 'Комментарий к исправлению' })
+    const hint = 'Необязательно. До 1000 символов.'
+    expect(comment).toHaveAccessibleDescription(hint)
+    expect(comment).toHaveAttribute('aria-invalid', 'false')
+    expect(within(panel).getByRole('button', { name: 'Оставить как есть' })).toHaveFocus()
+    await expectNoSeriousViolations(container)
+  })
 })

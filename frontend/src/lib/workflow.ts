@@ -1,6 +1,6 @@
 import type {
   Assessment, CreateLinkRequest, CrmClient, ManualSearchResponse, MatchingCase, MatchingCaseDetail,
-  SiteCandidateSearch, SiteClient,
+  ReplaceLinkRequest, SiteCandidateSearch, SiteClient,
 } from '@/api/client'
 
 export type SelectedCrmClient = {
@@ -90,6 +90,7 @@ export function parseManualQuery(input: string): ManualQuery {
 export type OpenedCaseState = {
   siteId: string
   state: MatchingCase['state']
+  reasonCode?: string | undefined
   allowedActions: string[]
   revision: number
   updatedAt: string
@@ -100,6 +101,12 @@ export type OpenedCaseState = {
   siteAvailable: boolean
 }
 
+export type ReplacementTarget = {
+  linkId: string
+  crmId: string
+  siteId: string
+}
+
 export type WorkflowState = {
   selected?: SelectedCrmClient | undefined
   choosingCrm: boolean
@@ -107,6 +114,10 @@ export type WorkflowState = {
   site: SiteLookupState
   manual: ManualSearchState
   openedCase?: OpenedCaseState | undefined
+  replacement?: ReplacementTarget | undefined
+  replacementComment: string
+  correctionNotice?: string | undefined
+  existingLinkNotice?: string | undefined
   // Версия меняется даже при повторном выборе той же пары.
   version: number
   assessment?: PairAssessment | undefined
@@ -132,6 +143,7 @@ export function mapMatchingCaseDetail(detail: MatchingCaseDetail): OpenedCaseSta
   return {
     siteId: detail.site_id,
     state: detail.state,
+    reasonCode: detail.reason_code ?? undefined,
     allowedActions: [...detail.allowed_actions],
     revision: detail.revision,
     updatedAt: detail.updated_at,
@@ -148,6 +160,7 @@ export const initialWorkflowState: WorkflowState = {
   siteIdInput: '',
   site: { status: 'idle' },
   manual: initialManualSearch,
+  replacementComment: '',
   version: 0,
   confirmed: false,
   reason: '',
@@ -167,6 +180,15 @@ export type WorkflowAction =
   | { type: 'select-crm'; client: SelectedCrmClient }
   | { type: 'case-opened'; detail: MatchingCaseDetail }
   | { type: 'case-updated'; detail: MatchingCaseDetail }
+  | { type: 'replacement-started'; target: ReplacementTarget; requestId: number }
+  | { type: 'cancel-replacement' }
+  | { type: 'set-replacement-comment'; value: string }
+  | { type: 'link-revoked'; crmId: string; siteId: string }
+  | { type: 'link-replaced'; version: number; oldCrmId: string; oldSiteId: string; crmId: string; siteId: string }
+  | { type: 'replacement-failed'; version: number; message: string; reassessmentNotice?: string }
+  | { type: 'clear-save-error' }
+  | { type: 'set-correction-notice'; message?: string }
+  | { type: 'set-existing-link-notice'; message?: string; pair?: Pair }
   | { type: 'change-site-id'; value: string }
   | { type: 'site-lookup-started'; requestId: number }
   | { type: 'site-lookup-succeeded'; requestId: number; siteId: string; record: SiteRecord }
@@ -203,6 +225,7 @@ function invalidateAssessment(state: WorkflowState): WorkflowState {
     savedConfirmation: undefined,
     saveError: undefined,
     reassessmentNotice: undefined,
+    existingLinkNotice: undefined,
   }
 }
 
@@ -267,10 +290,106 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
           manual: initialManualSearch,
           selected: undefined,
           choosingCrm: false,
+          replacement: undefined,
+          replacementComment: '',
         }),
         openedCase,
       }
     }
+
+    case 'replacement-started':
+      return invalidateAssessment({
+        ...state,
+        selected: undefined,
+        choosingCrm: false,
+        manual: initialManualSearch,
+        openedCase: undefined,
+        replacement: action.target,
+        replacementComment: '',
+        correctionNotice: undefined,
+        siteIdInput: action.target.siteId,
+        site: {
+          status: 'loading',
+          requestedId: action.target.siteId,
+          requestId: action.requestId,
+        },
+      })
+
+    case 'cancel-replacement':
+      return invalidateAssessment({
+        ...state,
+        replacement: undefined,
+        replacementComment: '',
+        correctionNotice: undefined,
+      })
+
+    case 'set-replacement-comment':
+      return { ...state, replacementComment: action.value }
+
+    case 'set-correction-notice':
+      return { ...state, correctionNotice: action.message }
+
+    case 'set-existing-link-notice': {
+      const savedPairs = action.pair && !state.savedPairs.some((saved) => samePair(saved, action.pair!))
+        ? [...state.savedPairs, action.pair]
+        : state.savedPairs
+      return { ...state, existingLinkNotice: action.message, savedPairs }
+    }
+
+    case 'link-revoked': {
+      const pair = { crmId: action.crmId, siteId: action.siteId }
+      const openedCase = state.openedCase && state.openedCase.siteId === action.siteId
+        && state.openedCase.state === 'linked' && state.openedCase.linkedCrmId === action.crmId
+        ? {
+            ...state.openedCase,
+            state: 'needs_review' as const,
+            reasonCode: 'link_revoked',
+            manualOnly: true,
+            linkedCrmId: undefined,
+            linkedLinkId: undefined,
+          }
+        : state.openedCase
+      return {
+        ...state,
+        openedCase,
+        savedPairs: state.savedPairs.filter((saved) => !samePair(saved, pair)),
+        savedConfirmation: state.savedConfirmation && samePair(state.savedConfirmation, pair)
+          ? undefined
+          : state.savedConfirmation,
+      }
+    }
+
+    case 'link-replaced': {
+      const oldPair = { crmId: action.oldCrmId, siteId: action.oldSiteId }
+      const newPair = { crmId: action.crmId, siteId: action.siteId }
+      const current = action.version === state.version
+      return {
+        ...state,
+        ...(current
+          ? {
+              replacement: undefined,
+              replacementComment: '',
+              saveError: undefined,
+              savedConfirmation: undefined,
+            }
+          : {}),
+        savedPairs: [
+          ...state.savedPairs.filter((saved) => !samePair(saved, oldPair) && !samePair(saved, newPair)),
+          newPair,
+        ],
+      }
+    }
+
+    case 'replacement-failed': {
+      if (state.version !== action.version) return state
+      const failed = { ...state, saveError: action.message }
+      return action.reassessmentNotice
+        ? workflowReducer(failed, { type: 'retry-assessment', version: action.version, notice: action.reassessmentNotice })
+        : failed
+    }
+
+    case 'clear-save-error':
+      return { ...state, saveError: undefined }
 
     case 'case-updated': {
       const openedCase = mapMatchingCaseDetail(action.detail)
@@ -435,6 +554,8 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
           site: { status: 'idle' },
           manual: initialManualSearch,
           openedCase: undefined,
+          replacement: undefined,
+          replacementComment: '',
           selected: undefined,
           choosingCrm: false,
         }) : state),
@@ -468,7 +589,7 @@ export function workflowReducer(state: WorkflowState, action: WorkflowAction): W
       }
 
     case 'link-save-started':
-      return { ...state, saveError: undefined }
+      return { ...state, saveError: undefined, existingLinkNotice: undefined, correctionNotice: undefined }
   }
 }
 
@@ -535,6 +656,12 @@ export function confirmationReasonError(reason: string): string | undefined {
   return undefined
 }
 
+export function correctionCommentError(comment: string): string | undefined {
+  if (Array.from(comment.trim()).length > 1000) return 'Сократите комментарий до 1000 символов.'
+  if (comment.includes('\0')) return 'Удалите недопустимый символ из комментария.'
+  return undefined
+}
+
 export function saveRequest(state: WorkflowState, now: number): CreateLinkRequest | undefined {
   const expiry = assessmentExpiry(state.assessment)
   return expiry !== undefined && now < expiry ? prepareSaveRequest(state) : undefined
@@ -557,6 +684,57 @@ export function prepareSaveRequest(state: WorkflowState): CreateLinkRequest | un
   if (!state.confirmed || confirmationReasonError(state.reason)) return undefined
   const reason = state.reason.trim()
   return { ...request, confirmed: true, ...(reason && { reason }) }
+}
+
+export function isReplacementSamePair(state: WorkflowState): boolean {
+  const replacement = state.replacement
+  if (!replacement) return false
+  const crmId = state.selected?.id.trim()
+  const siteId = currentSiteRecord(state)?.id
+  return crmId === replacement.crmId && siteId === replacement.siteId
+}
+
+export function replacementReadyForConfirmation(state: WorkflowState): boolean {
+  const replacement = state.replacement
+  const crmId = state.selected?.id.trim()
+  const siteId = currentSiteRecord(state)?.id
+  if (!replacement || !crmId || !siteId || !isPairCurrent(state)) return false
+  if (crmId === replacement.crmId && siteId === replacement.siteId) return false
+  if (isPairAlreadySaved(state)) return false
+  const assessment = state.assessment
+  if (assessment?.status !== 'ready' && assessment?.status !== 'requires_confirmation') return false
+  if (!assessment.result.token) return false
+  if (assessment.status === 'requires_confirmation') {
+    if (!state.confirmed || confirmationReasonError(state.reason)) return false
+  }
+  return true
+}
+
+export function prepareReplaceRequest(state: WorkflowState): { id: string; body: ReplaceLinkRequest } | undefined {
+  const replacement = state.replacement
+  if (!replacement || !replacementReadyForConfirmation(state)) return undefined
+  if (correctionCommentError(state.replacementComment)) return undefined
+  const crmId = state.selected?.id.trim()
+  const siteId = currentSiteRecord(state)?.id
+  const assessment = state.assessment
+  if (!crmId || !siteId || (assessment?.status !== 'ready' && assessment?.status !== 'requires_confirmation')) {
+    return undefined
+  }
+  const token = assessment.result.token
+  if (!token) return undefined
+  const comment = state.replacementComment.trim()
+  const body: ReplaceLinkRequest = {
+    crm_id: crmId,
+    site_id: siteId,
+    assessment_token: token,
+    comment: comment || null,
+  }
+  if (assessment.status === 'requires_confirmation') {
+    body.confirmed = true
+    const reason = state.reason.trim()
+    if (reason) body.reason = reason
+  }
+  return { id: replacement.linkId, body }
 }
 
 export function savedPairMessage(state: WorkflowState): string | undefined {

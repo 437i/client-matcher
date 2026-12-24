@@ -1,10 +1,11 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import {
   baseRoutes, caseDetail, crmClientA, deferred, failedAutomaticSearch, installFetchMock, jsonResponse,
-  manualSearchPath, manualSearchResponse, matchingCase, renderApp, savedLinkA,
+  manualSearchPath, manualSearchResponse, matchingCase, noContent, renderApp, replaceLinkPath,
+  revokeLinkPath, savedLinkA, savedLinkC,
 } from '@/test/utils'
 
 describe('SITE-first с клавиатуры', () => {
@@ -27,9 +28,23 @@ describe('SITE-first с клавиатуры', () => {
     expect(region).toHaveFocus()
     expect(region).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-ring')
     await user.tab()
+    const edit = screen.getByRole('button', {
+      name: `Исправить связь: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}`,
+    })
+    expect(edit).toHaveFocus()
+    await user.tab()
+    const revoke = screen.getByRole('button', {
+      name: `Отменить связь: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}`,
+    })
+    expect(revoke).toHaveFocus()
+    await user.tab()
     const download = screen.getByRole('link', { name: 'Скачать CSV' })
     expect(download).toHaveFocus()
     expect(download).toHaveAttribute('download')
+    await user.tab({ shift: true })
+    expect(revoke).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(edit).toHaveFocus()
     await user.tab({ shift: true })
     expect(region).toHaveFocus()
   })
@@ -216,6 +231,100 @@ describe('SITE-first с клавиатуры', () => {
     await user.keyboard('{Enter}')
     expect(await screen.findByRole('button', { name: 'Сохранить связь' })).toBeEnabled()
     expect(screen.getByText(/^Проверены не все карточки\./)).toBeVisible()
+  })
+
+  it('отменяет связь с клавиатуры через панель подтверждения и возвращает фокус на уведомление', async () => {
+    let revoked = false
+    const { calls } = installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse(revoked ? [] : [savedLinkA]) },
+      {
+        method: 'POST',
+        path: revokeLinkPath(savedLinkA.id as string),
+        handler: () => {
+          revoked = true
+          return noContent()
+        },
+      },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    const revokeButton = within(region).getByRole('button', {
+      name: `Отменить связь: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}`,
+    })
+    revokeButton.focus()
+    await user.keyboard('{Enter}')
+    const group = await screen.findByRole('group', { name: 'Отменить связь?' })
+    expect(within(group).getByRole('button', { name: 'Оставить связь' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(within(group).getByRole('button', { name: 'Отменить связь' })).toHaveFocus()
+    await user.tab({ shift: true })
+    const comment = within(group).getByRole('textbox', { name: 'Комментарий к отмене' })
+    expect(comment).toHaveFocus()
+    await user.keyboard('Ошибочная связь')
+    expect(comment).toHaveValue('Ошибочная связь')
+    await user.tab()
+    expect(within(group).getByRole('button', { name: 'Отменить связь' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => expect(
+      calls.filter(({ method, pathname }) => method === 'POST' && pathname === revokeLinkPath(savedLinkA.id as string)),
+    ).toMatchObject([{ body: { comment: 'Ошибочная связь' } }]))
+    const notice = await screen.findByText(
+      `Связь отменена: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}. Автоматически эта пара больше не создаётся.`,
+    )
+    expect(notice).toHaveFocus()
+  })
+
+  it('заменяет связь с клавиатуры через панель подтверждения и возвращает фокус на уведомление', async () => {
+    let replaced = false
+    const { calls } = installFetchMock(baseRoutes([
+      { method: 'GET', path: '/api/v1/links', handler: () => jsonResponse(replaced ? [savedLinkC] : [savedLinkA]) },
+      {
+        method: 'POST',
+        path: replaceLinkPath(savedLinkA.id as string),
+        handler: () => {
+          replaced = true
+          return jsonResponse(savedLinkC, 201)
+        },
+      },
+    ]))
+    const user = userEvent.setup()
+    renderApp()
+    const region = await screen.findByRole('region', { name: 'Сохранённые связи' })
+    const editButton = within(region).getByRole('button', {
+      name: `Исправить связь: карточка Bitrix № ${savedLinkA.crm_id} и запись на сайте № ${savedLinkA.site_id}`,
+    })
+    editButton.focus()
+    await user.keyboard('{Enter}')
+    const candidate = await screen.findByRole('button', { name: /^выбрать: Королёв Пётр/ })
+    candidate.focus()
+    await user.keyboard('{Enter}')
+    const trigger = await screen.findByRole('button', { name: 'Заменить связь' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const panel = await screen.findByRole('group', { name: 'Заменить связь?' })
+    expect(within(panel).getByRole('button', { name: 'Оставить как есть' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(within(panel).getByRole('button', { name: 'Заменить связь' })).toHaveFocus()
+    await user.tab({ shift: true })
+    const comment = within(panel).getByRole('textbox', { name: 'Комментарий к исправлению' })
+    expect(comment).toHaveFocus()
+    await user.keyboard('Ошибочная карточка')
+    expect(comment).toHaveValue('Ошибочная карточка')
+    await user.tab()
+    expect(within(panel).getByRole('button', { name: 'Заменить связь' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => expect(
+      calls.filter(({ method, pathname }) => method === 'POST' && pathname === replaceLinkPath(savedLinkA.id as string)),
+    ).toMatchObject([{
+      body: { crm_id: '1354', site_id: '3586', assessment_token: 'assessment-token', comment: 'Ошибочная карточка' },
+    }]))
+    const notice = await screen.findByText(
+      'Связь исправлена. Теперь сохранена связь: карточка ребёнка № 1354 в Bitrix и запись на сайте № 3586.',
+    )
+    expect(notice).toHaveFocus()
   })
 
 })
