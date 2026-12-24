@@ -10,6 +10,12 @@ import (
 
 const StrictRuleVersion = 1
 
+// StrictRuleVersionCompatible сообщает, совместима ли версия строгого правила
+// с текущей классификацией и доказанным свойством надмножества ветви B.
+func StrictRuleVersionCompatible(version int) bool {
+	return version == StrictRuleVersion
+}
+
 type StrictClass string
 
 const (
@@ -181,6 +187,19 @@ func notEligible(reason StrictReason) StrictClassification {
 
 func competing(reason StrictReason) StrictClassification {
 	return StrictClassification{Class: StrictCompetingAmbiguous, Reason: reason}
+}
+
+// StrictSiteSurname возвращает нормализованную фамилию из существующего
+// строгого разбора SITE. Для StrictRuleVersion=1 карточка, признаваемая
+// competing_ambiguous при отсутствии валидной даты, требует строгого совпадения
+// имени и равенства нормализованной фамилии SITE, поэтому фамилия SITE —
+// необходимый поисковый признак ветви B.
+func StrictSiteSurname(site client.SiteClient) (string, StrictReason, bool) {
+	parsed, reason, ok := parseStrictSite(site)
+	if !ok {
+		return "", reason, false
+	}
+	return parsed.surname, "", true
 }
 
 func validateStrictSite(site client.SiteClient) (strictSite, StrictReason, bool) {
