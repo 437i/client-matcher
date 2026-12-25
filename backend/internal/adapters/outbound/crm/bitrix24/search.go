@@ -55,6 +55,10 @@ func (r *Repo) Search(ctx context.Context, query string, options ports.CRMSearch
 	default:
 		origin = "unknown"
 	}
+	if origin != "diagnostic" {
+		endInteractive := r.beginInteractive()
+		defer endInteractive()
+	}
 	stats := &searchHTTPStats{}
 	searchCtx, cancel := context.WithTimeout(ctx, r.policy.searchTimeout)
 	defer cancel()

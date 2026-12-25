@@ -142,6 +142,12 @@ type CaseRepo interface {
 	// обновляет дело и записывает события retry_requested и итоговое событие.
 	ApplyManualRetry(context.Context, int64, int64, CaseResult) (MatchingCase, error)
 }
+
+// CaseLeaseReleaser — внутренний узкий порт освобождения захваченного дела без
+// смены состояния и расхода попытки (например, на общем cooldown квоты CRM).
+type CaseLeaseReleaser interface {
+	ReleaseCase(ctx context.Context, siteID int64, lease Lease, nextAttemptAt *time.Time) error
+}
 type LinkWrite struct {
 	Decision link.Decision
 	ActorRef string

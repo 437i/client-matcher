@@ -30,33 +30,81 @@ const (
 )
 
 type policy struct {
-	maxPages, maxConditions    int
-	searchTimeout, callTimeout time.Duration
-	expandTypos                bool
-	verificationMaxPages       int
-	verificationTimeout        time.Duration
+	maxPages, maxConditions     int
+	searchTimeout, callTimeout  time.Duration
+	expandTypos                 bool
+	verificationMaxPages        int
+	verificationTimeout         time.Duration
+	verificationPredicateLimit  int
+	verificationMaxHTTPAttempts int
+	verificationCooldownBase    time.Duration
+	verificationCooldownMax     time.Duration
+	verificationPagePause       time.Duration
 }
 
 type Repo struct {
 	sdk    *b24.Client
 	policy policy
+
+	now                     func() time.Time
+	verifySem               chan struct{}
+	interactiveMutex        sync.Mutex
+	interactiveActive       int
+	interactiveChanged      chan struct{}
+	backgroundPagesInFlight int
+	backgroundAdmissions    uint64
+	cooldownMutex           sync.Mutex
+	cooldownUntil           time.Time
+	cooldownLevel           int
 }
 
 type searchHTTPStats struct {
-	mu       sync.Mutex
-	attempts int
-	failures int
+	mu               sync.Mutex
+	attempts         int
+	failures         int
+	limit            int
+	exceeded         bool
+	retryAfterHeader string
 }
 
 type searchHTTPStatsKey struct{}
 
+var errStrictHTTPAttemptsExceeded = errors.New("bitrix24 strict verification HTTP attempt limit exceeded")
+
+func (s *searchHTTPStats) acquire() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.limit > 0 && s.attempts >= s.limit {
+		s.exceeded = true
+		return false
+	}
+	s.attempts++
+	return true
+}
+
 func (s *searchHTTPStats) add(failed bool) {
 	s.mu.Lock()
-	s.attempts++
 	if failed {
 		s.failures++
 	}
 	s.mu.Unlock()
+}
+
+func (s *searchHTTPStats) setRetryAfterHeader(value string) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return
+	}
+	s.mu.Lock()
+	s.retryAfterHeader = trimmed
+	s.mu.Unlock()
+}
+
+func (s *searchHTTPStats) retryAfter(now time.Time) time.Duration {
+	s.mu.Lock()
+	raw := s.retryAfterHeader
+	s.mu.Unlock()
+	return parseRetryAfter(raw, now)
 }
 
 func (s *searchHTTPStats) snapshot() (int, int) {
@@ -65,9 +113,100 @@ func (s *searchHTTPStats) snapshot() (int, int) {
 	return s.attempts, s.failures
 }
 
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		if seconds <= 0 || seconds > int64((1<<63-1)/int64(time.Second)) {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	when, err := http.ParseTime(trimmed)
+	if err != nil {
+		return 0
+	}
+	delay := when.Sub(now)
+	if delay <= 0 {
+		return 0
+	}
+	return delay
+}
+
 type Options struct {
-	VerificationMaxPages int
-	VerificationTimeout  time.Duration
+	VerificationMaxPages        int
+	VerificationTimeout         time.Duration
+	VerificationPredicateLimit  int
+	VerificationMaxHTTPAttempts int
+	VerificationPagePause       time.Duration
+}
+
+// Interactive gate and cooldown helpers are in verify.go; Search marks
+// interactive activity there.
+func (r *Repo) beginInteractive() func() {
+	r.interactiveMutex.Lock()
+	r.interactiveActive++
+	if r.interactiveChanged == nil {
+		r.interactiveChanged = make(chan struct{})
+	}
+	r.interactiveMutex.Unlock()
+	return func() {
+		r.interactiveMutex.Lock()
+		r.interactiveActive--
+		if r.interactiveActive <= 0 {
+			r.interactiveActive = 0
+			if r.interactiveChanged != nil {
+				close(r.interactiveChanged)
+				r.interactiveChanged = nil
+			}
+		}
+		r.interactiveMutex.Unlock()
+	}
+}
+
+func (r *Repo) interactiveWaitChannel() <-chan struct{} {
+	r.interactiveMutex.Lock()
+	defer r.interactiveMutex.Unlock()
+	if r.interactiveActive == 0 {
+		return nil
+	}
+	if r.interactiveChanged == nil {
+		r.interactiveChanged = make(chan struct{})
+	}
+	return r.interactiveChanged
+}
+
+// admitBackgroundPage под одной блокировкой с beginInteractive решает, можно ли
+// начать фоновую страницу. При активном интерактивном поиске допуск не
+// фиксируется и возвращается канал ожидания. При отсутствии интерактива допуск
+// фиксируется явным состоянием backgroundPagesInFlight, страница считается
+// начатой, и возвращается функция освобождения; последующий интерактивный
+// запрос её не прерывает, но следующая страница снова проходит допуск.
+func (r *Repo) admitBackgroundPage() (release func(), wait <-chan struct{}) {
+	r.interactiveMutex.Lock()
+	defer r.interactiveMutex.Unlock()
+	if r.interactiveActive > 0 {
+		if r.interactiveChanged == nil {
+			r.interactiveChanged = make(chan struct{})
+		}
+		return nil, r.interactiveChanged
+	}
+	r.backgroundPagesInFlight++
+	r.backgroundAdmissions++
+	released := false
+	return func() {
+		r.interactiveMutex.Lock()
+		defer r.interactiveMutex.Unlock()
+		if released {
+			return
+		}
+		released = true
+		if r.backgroundPagesInFlight > 0 {
+			r.backgroundPagesInFlight--
+		}
+	}, nil
 }
 
 var _ ports.CRMReader = (*Repo)(nil)
@@ -91,6 +230,15 @@ func NewWithOptions(webhook string, opts Options) (*Repo, error) {
 	}
 	if opts.VerificationTimeout > 0 {
 		repo.policy.verificationTimeout = opts.VerificationTimeout
+	}
+	if opts.VerificationPredicateLimit > 0 {
+		repo.policy.verificationPredicateLimit = opts.VerificationPredicateLimit
+	}
+	if opts.VerificationMaxHTTPAttempts > 0 {
+		repo.policy.verificationMaxHTTPAttempts = opts.VerificationMaxHTTPAttempts
+	}
+	if opts.VerificationPagePause > 0 {
+		repo.policy.verificationPagePause = opts.VerificationPagePause
 	}
 	return repo, nil
 }
@@ -129,13 +277,20 @@ type searchStatsTransport struct{ base http.RoundTripper }
 
 func (t searchStatsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	stats, _ := req.Context().Value(searchHTTPStatsKey{}).(*searchHTTPStats)
+	if stats == nil || !isItemListRequest(req.URL) {
+		return t.base.RoundTrip(req)
+	}
+	if !stats.acquire() {
+		return nil, errStrictHTTPAttemptsExceeded
+	}
 	resp, err := t.base.RoundTrip(req)
-	if stats != nil && isItemListRequest(req.URL) {
-		failed := err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300
-		stats.add(failed)
-		if err != nil {
-			err = searchTransportError{err}
-		}
+	if err == nil && resp != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+		stats.setRetryAfterHeader(resp.Header.Get("Retry-After"))
+	}
+	failed := err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300
+	stats.add(failed)
+	if err != nil {
+		err = searchTransportError{err}
 	}
 	return resp, err
 }
@@ -270,13 +425,17 @@ func invalidPagination(cause error) error {
 
 func NewWithClient(sdk *b24.Client) *Repo {
 	return &Repo{sdk: sdk, policy: policy{
-		maxPages:             20,
-		maxConditions:        128,
-		searchTimeout:        12 * time.Second,
-		callTimeout:          4 * time.Second,
-		verificationMaxPages: 20,
-		verificationTimeout:  15 * time.Second,
-	}}
+		maxPages:                    20,
+		maxConditions:               128,
+		searchTimeout:               12 * time.Second,
+		callTimeout:                 4 * time.Second,
+		verificationMaxPages:        20,
+		verificationTimeout:         15 * time.Second,
+		verificationPredicateLimit:  16,
+		verificationMaxHTTPAttempts: 24,
+		verificationCooldownBase:    60 * time.Second,
+		verificationCooldownMax:     5 * time.Minute,
+	}, now: time.Now, verifySem: make(chan struct{}, 1)}
 }
 
 type item struct {

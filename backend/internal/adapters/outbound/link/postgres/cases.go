@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	_ ports.CaseRepo       = (*PGLinkRepo)(nil)
-	_ ports.CaseSafetyRepo = (*PGLinkRepo)(nil)
+	_ ports.CaseRepo          = (*PGLinkRepo)(nil)
+	_ ports.CaseSafetyRepo    = (*PGLinkRepo)(nil)
+	_ ports.CaseLeaseReleaser = (*PGLinkRepo)(nil)
 )
 
 const caseColumns = "site_id,source_created_at,discovered_at,state,reason_code,manual_only,search_status,search_completed_at,candidate_ids,candidate_count,verification_status,verification_checked_count,eligible_count,attempt_count,next_attempt_at,revision,linked_link_id,linked_crm_id,first_opened_at,updated_at"
@@ -49,6 +50,13 @@ func (r *PGLinkRepo) FinishCase(ctx context.Context, id int64, l ports.Lease, c 
 		_, err = tx.Exec(ctx, "INSERT INTO matching_events(event_type,actor_type,actor_ref,site_id,crm_id,rule_version,reason_code,snapshot) VALUES ('would_auto_link','automatic',NULL,$1,$2,$3,NULL,jsonb_build_object('coverage',$4::text,'reason',$5::text,'pages_read',$6::int,'records_examined',$7::int,'unique_records',$8::int,'eligible_count',$9::int,'competing_count',$10::int,'mode',$11::text))", id, shadow.CRMID, shadow.RuleVersion, shadow.Coverage, shadow.Reason, shadow.PagesRead, shadow.RecordsExamined, shadow.UniqueRecords, shadow.EligibleCount, shadow.CompetingCount, shadow.Mode)
 		return err
 	})
+}
+
+// ReleaseCase освобождает захваченное дело без смены состояния и без расхода
+// попытки: очищает lease, увеличивает revision и назначает next_attempt_at.
+// События дела не создаются; связь не затрагивается.
+func (r *PGLinkRepo) ReleaseCase(ctx context.Context, siteID int64, l ports.Lease, nextAttemptAt *time.Time) error {
+	return requireAffected(r.pool.Exec(ctx, "UPDATE matching_cases SET lease_owner=NULL,lease_until=NULL,revision=revision+1,next_attempt_at=$5,updated_at=clock_timestamp() WHERE site_id=$1 AND lease_owner=$2 AND generation=$3 AND revision=$4 AND lease_until>clock_timestamp()", siteID, l.Owner, l.Generation, l.Revision, nextAttemptAt))
 }
 
 func (r *PGLinkRepo) AutoWritePaused(ctx context.Context, sourceKey string) (bool, error) {

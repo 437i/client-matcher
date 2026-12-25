@@ -18,6 +18,7 @@ import (
 const (
 	caseIdleWait                  = 5 * time.Second
 	caseFinishTimeout             = 5 * time.Second
+	caseQuotaDefaultRetry         = 60 * time.Second
 	caseMaxAttemptsLimit          = 10
 	caseLogCategoryDomain         = "domain"
 	caseLogCategoryTechnical      = "technical"
@@ -177,12 +178,14 @@ func (s *CaseService) Run(ctx context.Context) {
 }
 
 type caseProcessOutcome struct {
-	result    ports.CaseResult
-	category  string
-	completed bool
-	finish    bool
-	linked    bool
-	err       error
+	result             ports.CaseResult
+	category           string
+	completed          bool
+	finish             bool
+	linked             bool
+	release            bool
+	releaseNextAttempt *time.Time
+	err                error
 }
 
 func caseFinishOutcome(result ports.CaseResult, category string) caseProcessOutcome {
@@ -205,6 +208,22 @@ func (s *CaseService) ProcessNext(ctx context.Context) (bool, error) {
 	}
 	if outcome.err != nil {
 		return true, outcome.err
+	}
+	if outcome.release {
+		if releaser, ok := s.repo.(ports.CaseLeaseReleaser); ok {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), caseFinishTimeout)
+			defer cancel()
+			if err := releaser.ReleaseCase(releaseCtx, claimed.SiteID, lease, outcome.releaseNextAttempt); err != nil {
+				if errors.Is(err, ports.ErrLeaseLost) {
+					return true, nil
+				}
+				return true, err
+			}
+			s.logCaseReleased(claimed, outcome.category)
+			return true, nil
+		}
+		// Репозиторий без ReleaseCase сохраняет прежнюю политику повторов.
+		outcome.finish = true
 	}
 	if !outcome.finish {
 		if outcome.linked {
@@ -232,6 +251,30 @@ func (s *CaseService) logCaseProcessed(claimed ports.MatchingCase, result ports.
 		"attempt", claimed.AttemptCount+1,
 		"category", category,
 	)
+}
+
+func (s *CaseService) logCaseReleased(claimed ports.MatchingCase, category string) {
+	s.logger.Info("matching case released",
+		"reason", "verification_quota",
+		"attempt", claimed.AttemptCount,
+		"category", category,
+	)
+}
+
+func strictQuotaReleaseOutcome(result ports.CaseResult, category string, now time.Time, retryAfter time.Duration, fallback *time.Time) caseProcessOutcome {
+	next := now.Add(caseQuotaDefaultRetry)
+	if retryAfter > 0 {
+		next = now.Add(retryAfter)
+	} else if fallback != nil {
+		next = *fallback
+	}
+	return caseProcessOutcome{
+		result:             result,
+		category:           category,
+		completed:          true,
+		release:            true,
+		releaseNextAttempt: &next,
+	}
 }
 
 func (s *CaseService) processCase(parent context.Context, claimed ports.MatchingCase, lease ports.Lease) caseProcessOutcome {
@@ -299,6 +342,9 @@ func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claim
 	category := caseLogCategoryDomain
 	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
 		category = caseLogCategoryTechnical
+	}
+	if verifyErr == nil && verifyResult.Reason == ports.StrictReasonQuota && verifyResult.RetryAfter > 0 {
+		return strictQuotaReleaseOutcome(result, category, s.clock.Now(), verifyResult.RetryAfter, result.NextAttemptAt)
 	}
 	if autoLinkCRMID == "" {
 		return caseFinishOutcome(result, category)
@@ -371,6 +417,10 @@ func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed port
 	category := caseLogCategoryDomain
 	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
 		category = caseLogCategoryTechnical
+	}
+	if verifyErr == nil && verifyResult.Reason == ports.StrictReasonQuota && verifyResult.RetryAfter > 0 {
+		freshResult.ShadowAutoLink = nil
+		return strictQuotaReleaseOutcome(freshResult, category, s.clock.Now(), verifyResult.RetryAfter, freshResult.NextAttemptAt)
 	}
 	if freshCRMID == "" {
 		freshResult.ShadowAutoLink = nil

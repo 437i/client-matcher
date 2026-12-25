@@ -155,6 +155,43 @@ JSON в stdout содержит `overall_status` и `rows`. Каждая стр�
 
 Перед отдельным реальным запуском оператор подтверждает права чтения, логирование маршрута и допустимую нагрузку.
 
+## Диагностический двойной проход строгой проверки
+
+Режим `--only strict-verification-diagnostic` выполняет диагностический двойной проход без записи: читает SITE по ID штатным production `SiteRepo.GetByID`, строит план строгой проверки из первой записи, вызывает `VerifyStrict` стадии `initial` с `Purpose=diagnostic`, повторно читает SITE, заново строит план и вызывает `VerifyStrict` стадии `final` с `Purpose=diagnostic`. Связи не сохраняются, дело и OD не изменяются; у сценария нет доступа к `SaveLink` и репозиторию дел. Используются те же требования к окружению и loopback-маршруту, что и для `--only all` (`WEBHOOK_URL=http://127.0.0.1:8081/`, production-конфигурация SITE и OD); аргументы, кроме `--only` и `--input`, запрещены.
+
+Входной файл создаётся с правами `0600` (обычный файл текущего пользователя, без симлинка, до 16 KiB). `site_id` — положительная десятичная строка без ведущих нулей. Профиль подтверждения задаётся явно и проверяется до подключений: совместимая версия правила (`rule_version=1`), версия предикатов (`predicate_version=1`), непустые валидные классы (`cyrillic`, `yo`, `hyphen`, `unicode_nfc`), `substring=true` и `or_logic=true` в семантике, `entity_type_id=135`, поля `id`/`title`/`ufCrm7_1656048422`, валидная область видимости (`owner_assumption_all` или `verified_all`), сроки `verified_at`/`valid_until` в RFC3339 с текущим временем внутри окна и непустое условие пересмотра.
+
+```json
+{
+  "site_id": "123",
+  "profile": {
+    "rule_version": 1,
+    "predicate_version": 1,
+    "character_classes": ["cyrillic", "yo", "hyphen", "unicode_nfc"],
+    "filter_semantics": {
+      "substring": true,
+      "or_logic": true,
+      "case_insensitive": true,
+      "unicode_normalized": true,
+      "yo_equivalent": true,
+      "hyphen_literal": true
+    },
+    "entity_type_id": 135,
+    "fields": {"id": "id", "title": "title", "birthday": "ufCrm7_1656048422"},
+    "visibility": "owner_assumption_all",
+    "verified_at": "2026-12-25T10:00:00Z",
+    "valid_until": "2026-12-25T14:00:00Z",
+    "review_condition": "reconfirm on platform, entity, fields, rights or predicate changes"
+  }
+}
+```
+
+```bash
+./integration-diagnostic --only strict-verification-diagnostic --input "$diagnostic_input"
+```
+
+В stdout выводится один обезличенный JSON с `scope`, `overall_status` и `strict_diagnostic`: стадии `initial`/`final`, `mode`, `coverage`, `reason`, `classification_reason`, версии правила и предикатов, `predicates_count`, счётчики страниц/записей/ветвей/HTTP-попыток и длительность, а также `plan_changed`. Фамилия, имя, дата рождения, ID SITE/CRM, значения фильтров, URL webhook и тела не выводятся. Информационные события `bitrix24: strict verification measurement` для обеих стадий пишутся в stderr без ПДн. Код 0 означает, что обе стадии завершились `complete` и план между чтениями не изменился; код 1 — `INCOMPLETE` или техническую ошибку; код 2 — некорректный ввод или конфигурацию. Запуск на портале выполняется только с отдельным разрешением владельца при `AUTO_LINK_ENABLED=false`.
+
 ## Интерпретация
 
 | Код | Значение |

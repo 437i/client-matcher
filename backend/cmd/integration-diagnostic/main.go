@@ -23,14 +23,15 @@ type group struct {
 func newGroup() *group { return &group{Checks: map[string]string{}, Observations: map[string]any{}} }
 
 type report struct {
-	Scope     string             `json:"scope"`
-	Overall   string             `json:"overall_status"`
-	Error     string             `json:"error,omitempty"`
-	Parameter string             `json:"parameter,omitempty"`
-	Bitrix    *group             `json:"bitrix,omitempty"`
-	Site      *group             `json:"site,omitempty"`
-	OD        *group             `json:"od,omitempty"`
-	Rows      []anomalyRowReport `json:"rows,omitempty"`
+	Scope            string                  `json:"scope"`
+	Overall          string                  `json:"overall_status"`
+	Error            string                  `json:"error,omitempty"`
+	Parameter        string                  `json:"parameter,omitempty"`
+	Bitrix           *group                  `json:"bitrix,omitempty"`
+	Site             *group                  `json:"site,omitempty"`
+	OD               *group                  `json:"od,omitempty"`
+	Rows             []anomalyRowReport      `json:"rows,omitempty"`
+	StrictDiagnostic *strictDiagnosticReport `json:"strict_diagnostic,omitempty"`
 }
 
 func main() {
@@ -65,7 +66,7 @@ func executeWithBitrixTransport(ctx context.Context, args []string, transport ht
 	path := fs.String("input", "", "")
 	var budget anomalyBudget
 	budget.flags(fs)
-	if fs.Parse(args) != nil || fs.NArg() != 0 || !oneOf(*only, "all", "bitrix", "site", "od", anomalyScope) {
+	if fs.Parse(args) != nil || fs.NArg() != 0 || !oneOf(*only, "all", "bitrix", "site", "od", anomalyScope, strictDiagnosticScope) {
 		return report{Scope: scope, Overall: "BLOCKED", Error: "INVALID_ARGUMENTS"}, 2
 	}
 	scope = *only
@@ -114,6 +115,9 @@ func executeWithBitrixTransport(ctx context.Context, args []string, transport ht
 	if r.Parameter != "" {
 		r.Overall, r.Error = "BLOCKED", "INVALID_CONFIGURATION"
 		return r, 2
+	}
+	if scope == strictDiagnosticScope {
+		return executeStrictDiagnostic(ctx, *path, cfg, transport)
 	}
 	var input diagnosticInput
 	if *path != "" {

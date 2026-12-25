@@ -11,15 +11,32 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
 	b24 "github.com/bitrix24/b24gosdk"
+	"golang.org/x/text/unicode/norm"
 )
 
 var _ ports.CRMStrictVerifier = (*Repo)(nil)
+
+const (
+	// strictTitleFragmentMinRunes — эвристика селективности фрагмента при
+	// неподтверждённой Unicode-нормализации сервера, а не математическая гарантия.
+	// Полная фамилия без фрагмента этим порогом не ограничивается.
+	strictTitleFragmentMinRunes = 3
+
+	strictPredicateDefaultLimit   = 16
+	strictPredicateTechnicalLimit = 128
+	strictHTTPAttemptsDefault     = 24
+	strictCooldownBaseDefault     = 60 * time.Second
+	strictCooldownMaxDefault      = 5 * time.Minute
+)
 
 type strictVerifyFailure struct {
 	reason   ports.StrictVerificationReason
@@ -33,18 +50,45 @@ func (e *strictVerifyFailure) Error() string {
 
 func (e *strictVerifyFailure) Unwrap() error { return e.cause }
 
+type strictBranchCounter struct {
+	pages   int
+	records int
+}
+
 func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerificationRequest) (result ports.CRMStrictVerificationResult, err error) {
 	started := time.Now()
 	result.RuleVersion = matcher.StrictRuleVersion
 	purpose := normalizeVerificationPurpose(req.Purpose)
-	stats := &searchHTTPStats{}
+	result.Stage = strictVerificationStage(req.Stage, purpose)
+	switch req.Mode {
+	case ports.StrictVerificationDayAndFull, ports.StrictVerificationDayAndTitle:
+		result.Mode = req.Mode
+	default:
+		result.Mode = ports.StrictVerificationUnverified
+	}
+	stats := &searchHTTPStats{limit: r.effectiveHTTPAttemptLimit()}
 	errorCategory := "none"
+	branchA := &strictBranchCounter{}
+	branchB := &strictBranchCounter{}
 	defer func() {
 		attempts, failures := stats.snapshot()
 		result.HTTPAttempts = attempts
 		result.HTTPFailures = failures
+		result.BranchAPages = branchA.pages
+		result.BranchARecords = branchA.records
+		result.BranchBPages = branchB.pages
+		result.BranchBRecords = branchB.records
 		slog.InfoContext(ctx, "bitrix24: strict verification measurement",
 			"purpose", purpose,
+			"mode", string(result.Mode),
+			"stage", string(result.Stage),
+			"rule_version", result.RuleVersion,
+			"predicate_version", ports.StrictPredicateVersion,
+			"predicates_count", result.PredicatesCount,
+			"branch_a_pages", result.BranchAPages,
+			"branch_a_records", result.BranchARecords,
+			"branch_b_pages", result.BranchBPages,
+			"branch_b_records", result.BranchBRecords,
 			"coverage", string(result.Coverage),
 			"reason", string(result.Reason),
 			"classification_reason", string(result.Summary.Reason),
@@ -67,7 +111,6 @@ func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerification
 		return result, ctxErr
 	}
 
-	predicates := normalizedTitlePredicates(req.TitlePredicates)
 	switch req.Mode {
 	case ports.StrictVerificationUnverified:
 		result.Coverage = ports.StrictCoverageUnknown
@@ -79,12 +122,10 @@ func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerification
 		result.Reason = ports.StrictReasonUnsupported
 		return result, nil
 	}
-	if req.Mode == ports.StrictVerificationDayAndTitle && (!req.TitleSupersetProven || len(predicates) == 0) {
-		result.Coverage = ports.StrictCoverageUnknown
-		result.Reason = ports.StrictReasonTitleFilterUnverified
-		return result, nil
-	}
-	if len(predicates) > r.policy.maxConditions {
+
+	if req.Mode == ports.StrictVerificationDayAndFull &&
+		len(normalizedTitlePredicates(req.TitlePredicates)) > r.policy.maxConditions {
+		// day_and_full сохраняет прежнее поведение.
 		result.Coverage = ports.StrictCoverageUnknown
 		result.Reason = ports.StrictReasonUnsupported
 		return result, nil
@@ -103,9 +144,51 @@ func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerification
 		return result, nil
 	}
 
+	var predicates []string
+	if req.Mode == ports.StrictVerificationDayAndTitle {
+		built, reason := r.strictTitlePredicates(req)
+		if reason != ports.StrictReasonNone {
+			result.Coverage = ports.StrictCoverageUnknown
+			result.Reason = reason
+			return result, nil
+		}
+		predicates = built
+		result.PredicatesCount = len(predicates)
+	}
+
 	verifyCtx, cancel := context.WithTimeout(ctx, r.policy.verificationTimeout)
 	defer cancel()
+	stats.limit = r.effectiveHTTPAttemptLimit()
 	verifyCtx = context.WithValue(verifyCtx, searchHTTPStatsKey{}, stats)
+
+	if !r.acquireVerification(verifyCtx) {
+		if incomingErr := ctx.Err(); incomingErr != nil {
+			result.Coverage = ports.StrictCoverageUnknown
+			result.Reason = ports.StrictReasonNone
+			errorCategory = verificationContextCategory(incomingErr)
+			return result, incomingErr
+		}
+		result.Coverage = ports.StrictCoverageIncomplete
+		result.Reason = ports.StrictReasonTimeout
+		errorCategory = "timeout"
+		return result, nil
+	}
+	defer r.releaseVerification()
+
+	if req.Mode == ports.StrictVerificationDayAndTitle && !strictVerificationProfileConfirmed(req.Profile, r.currentTime()) {
+		// Профиль мог истечь, пока вызов ждал освобождения тяжёлого прохода.
+		result.Coverage = ports.StrictCoverageUnknown
+		result.Reason = ports.StrictReasonUnsupported
+		return result, nil
+	}
+
+	if remaining := r.cooldownRemaining(); remaining > 0 {
+		result.Coverage = ports.StrictCoverageIncomplete
+		result.Reason = ports.StrictReasonQuota
+		result.RetryAfter = remaining
+		errorCategory = "quota"
+		return result, nil
+	}
 
 	remaining := r.policy.verificationMaxPages
 	records := make(map[string]client.CRMClient)
@@ -114,19 +197,28 @@ func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerification
 		">=" + birthdayField: startDay,
 		"<" + birthdayField:  nextDay,
 	})
-	runErr := r.collectStrictBranch(verifyCtx, ctx, &result, records, &remaining, dayParams)
+	var titleProfileCheck func() error
+	if req.Mode == ports.StrictVerificationDayAndTitle {
+		titleProfileCheck = func() error {
+			if !strictVerificationProfileConfirmed(req.Profile, r.currentTime()) {
+				return &strictVerifyFailure{reason: ports.StrictReasonUnsupported, category: "none"}
+			}
+			return nil
+		}
+	}
+	runErr := r.collectStrictBranch(verifyCtx, ctx, &result, records, &remaining, dayParams, branchA, titleProfileCheck)
 	if runErr == nil && remaining <= 0 {
 		runErr = &strictVerifyFailure{reason: ports.StrictReasonPageBudgetExhausted, category: "none"}
 	}
 	if runErr == nil {
-		var branchB map[string]any
+		var branchBParams map[string]any
 		switch req.Mode {
 		case ports.StrictVerificationDayAndFull:
-			branchB = strictVerificationParams(nil)
+			branchBParams = strictVerificationParams(nil)
 		case ports.StrictVerificationDayAndTitle:
-			branchB = strictVerificationParams(strictTitleFilter(predicates))
+			branchBParams = strictVerificationParams(strictTitleFilter(predicates))
 		}
-		runErr = r.collectStrictBranch(verifyCtx, ctx, &result, records, &remaining, branchB)
+		runErr = r.collectStrictBranch(verifyCtx, ctx, &result, records, &remaining, branchBParams, branchB, titleProfileCheck)
 	}
 
 	if runErr != nil {
@@ -141,6 +233,11 @@ func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerification
 			result.Coverage = strictReasonCoverage(failure.reason)
 			result.Reason = failure.reason
 			errorCategory = failure.category
+			if failure.reason == ports.StrictReasonQuota {
+				result.RetryAfter = r.activateQuotaCooldown(stats.retryAfter(r.currentTime()))
+			} else {
+				r.recordNonQuotaOutcome()
+			}
 		} else {
 			result.Coverage = ports.StrictCoverageIncomplete
 			result.Reason = ports.StrictReasonReadFailed
@@ -150,10 +247,166 @@ func (r *Repo) VerifyStrict(ctx context.Context, req ports.CRMStrictVerification
 		return result, nil
 	}
 
+	r.recordNonQuotaOutcome()
 	result.Coverage = ports.StrictCoverageComplete
 	result.Reason = ports.StrictReasonNone
 	finalizeStrictVerification(&result, req.Site, records)
 	return result, nil
+}
+
+func (r *Repo) strictTitlePredicates(req ports.CRMStrictVerificationRequest) ([]string, ports.StrictVerificationReason) {
+	plan := req.TitlePlan
+	if !plan.Proven || strings.TrimSpace(plan.Surname) == "" {
+		return nil, ports.StrictReasonTitleFilterUnverified
+	}
+	surname, _, ok := matcher.StrictSiteSurname(req.Site)
+	if !ok || surname == "" || plan.Surname != surname {
+		return nil, ports.StrictReasonTitleFilterUnverified
+	}
+	if !strictVerificationProfileConfirmed(req.Profile, r.currentTime()) {
+		return nil, ports.StrictReasonUnsupported
+	}
+	return buildStrictTitlePredicates(plan.Surname, req.Profile, r.effectivePredicateLimit())
+}
+
+func (r *Repo) currentTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+func (r *Repo) effectivePredicateLimit() int {
+	limit := r.policy.verificationPredicateLimit
+	if limit <= 0 {
+		limit = strictPredicateDefaultLimit
+	}
+	if limit > strictPredicateTechnicalLimit {
+		limit = strictPredicateTechnicalLimit
+	}
+	return limit
+}
+
+func (r *Repo) effectiveHTTPAttemptLimit() int {
+	limit := r.policy.verificationMaxHTTPAttempts
+	if limit <= 0 {
+		limit = strictHTTPAttemptsDefault
+	}
+	return limit
+}
+
+func (r *Repo) acquireVerification(ctx context.Context) bool {
+	if r.verifySem == nil {
+		return ctx.Err() == nil
+	}
+	select {
+	case r.verifySem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (r *Repo) releaseVerification() {
+	if r.verifySem != nil {
+		<-r.verifySem
+	}
+}
+
+func (r *Repo) cooldownRemaining() time.Duration {
+	r.cooldownMutex.Lock()
+	defer r.cooldownMutex.Unlock()
+	remaining := r.cooldownUntil.Sub(r.currentTime())
+	if remaining > 0 {
+		return remaining
+	}
+	return 0
+}
+
+func (r *Repo) activateQuotaCooldown(serverHint time.Duration) time.Duration {
+	base := r.policy.verificationCooldownBase
+	if base <= 0 {
+		base = strictCooldownBaseDefault
+	}
+	maxCooldown := r.policy.verificationCooldownMax
+	if maxCooldown <= 0 || maxCooldown < base {
+		maxCooldown = strictCooldownMaxDefault
+		if maxCooldown < base {
+			maxCooldown = base
+		}
+	}
+	now := r.currentTime()
+	r.cooldownMutex.Lock()
+	defer r.cooldownMutex.Unlock()
+	duration := base
+	for i := 0; i < r.cooldownLevel && duration < maxCooldown; i++ {
+		duration *= 2
+		if duration > maxCooldown {
+			duration = maxCooldown
+		}
+	}
+	if serverHint > 0 {
+		// Срок сервера применяется отдельно и не обрезается локальным максимумом.
+		duration = serverHint
+	}
+	if duration <= 0 {
+		duration = base
+	}
+	until := now.Add(duration)
+	if until.After(r.cooldownUntil) {
+		r.cooldownUntil = until
+	}
+	if r.cooldownLevel < 16 {
+		r.cooldownLevel++
+	}
+	return r.cooldownUntil.Sub(now)
+}
+
+func (r *Repo) recordNonQuotaOutcome() {
+	r.cooldownMutex.Lock()
+	defer r.cooldownMutex.Unlock()
+	if r.cooldownUntil.IsZero() || !r.currentTime().Before(r.cooldownUntil) {
+		r.cooldownLevel = 0
+	}
+}
+
+func (r *Repo) admitBackgroundPageForVerification(verifyCtx, incoming context.Context) (func(), error) {
+	for {
+		if err := incoming.Err(); err != nil {
+			return nil, err
+		}
+		if err := verifyCtx.Err(); err != nil {
+			return nil, strictVerifyTimeout(err)
+		}
+		release, wait := r.admitBackgroundPage()
+		if wait == nil {
+			return release, nil
+		}
+		select {
+		case <-incoming.Done():
+			return nil, incoming.Err()
+		case <-verifyCtx.Done():
+			return nil, strictVerifyTimeout(verifyCtx.Err())
+		case <-wait:
+		}
+	}
+}
+
+func (r *Repo) waitPagePause(verifyCtx, incoming context.Context) error {
+	pause := r.policy.verificationPagePause
+	if pause <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(pause)
+	defer timer.Stop()
+	select {
+	case <-incoming.Done():
+		return incoming.Err()
+	case <-verifyCtx.Done():
+		return strictVerifyTimeout(verifyCtx.Err())
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (r *Repo) collectStrictBranch(
@@ -162,6 +415,8 @@ func (r *Repo) collectStrictBranch(
 	records map[string]client.CRMClient,
 	remaining *int,
 	params map[string]any,
+	branch *strictBranchCounter,
+	pageProfileCheck func() error,
 ) error {
 	pager, err := r.sdk.Core().Pages(itemList, params, b24.WithCallOptions(b24.WithTimeout(r.policy.callTimeout)))
 	if err != nil {
@@ -179,76 +434,102 @@ func (r *Repo) collectStrictBranch(
 		if *remaining <= 0 {
 			return &strictVerifyFailure{reason: ports.StrictReasonPageBudgetExhausted, category: "none"}
 		}
-		if !pager.Next(verifyCtx) {
-			if err := pager.Err(); err != nil {
+		releasePage, err := r.admitBackgroundPageForVerification(verifyCtx, incoming)
+		if err != nil {
+			return err
+		}
+		endOfBranch, pageErr := func() (bool, error) {
+			defer releasePage()
+			if pageProfileCheck != nil {
+				if err := pageProfileCheck(); err != nil {
+					return false, err
+				}
+			}
+			if !pager.Next(verifyCtx) {
+				if err := pager.Err(); err != nil {
+					if incomingErr := incoming.Err(); incomingErr != nil {
+						return false, incomingErr
+					}
+					if verifyCtx.Err() != nil {
+						return false, strictVerifyTimeout(verifyCtx.Err())
+					}
+					if errors.Is(err, b24.ErrCursorStalled) {
+						return false, &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response", cause: err}
+					}
+					return false, strictVerificationSDKFailure(incoming, verifyCtx, err)
+				}
+				return true, nil
+			}
+			rows := pager.Rows()
+			pageRecords := make([]client.CRMClient, 0, len(rows))
+			for _, raw := range rows {
 				if incomingErr := incoming.Err(); incomingErr != nil {
-					return incomingErr
+					return false, incomingErr
 				}
 				if verifyCtx.Err() != nil {
-					return strictVerifyTimeout(verifyCtx.Err())
+					return false, strictVerifyTimeout(verifyCtx.Err())
 				}
-				if errors.Is(err, b24.ErrCursorStalled) {
-					return &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response", cause: err}
+				record, failure := decodeStrictVerificationItem(raw)
+				if failure != nil {
+					return false, failure
 				}
-				return strictVerificationSDKFailure(incoming, verifyCtx, err)
+				numeric, ok := strictVerificationNumericID(record.ID)
+				if !ok {
+					return false, &strictVerifyFailure{reason: ports.StrictReasonReadFailed, category: "invalid_response"}
+				}
+				if numeric <= lastID {
+					return false, &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response"}
+				}
+				lastID = numeric
+				pageRecords = append(pageRecords, record)
 			}
-			return nil
-		}
-		rows := pager.Rows()
-		pageRecords := make([]client.CRMClient, 0, len(rows))
-		for _, raw := range rows {
+			*remaining = *remaining - 1
+			result.PagesRead++
+			result.RecordsExamined += len(pageRecords)
+			if branch != nil {
+				branch.pages++
+				branch.records += len(pageRecords)
+			}
+			for _, record := range pageRecords {
+				if existing, exists := records[record.ID]; exists {
+					if !sameStrictVerificationRecord(existing, record) {
+						// Изменение карточки между ветвями даёт pagination_integrity.
+						return false, &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response"}
+					}
+					result.DuplicateRows++
+					continue
+				}
+				records[record.ID] = record
+				result.UniqueRecords++
+			}
 			if incomingErr := incoming.Err(); incomingErr != nil {
-				return incomingErr
+				return false, incomingErr
 			}
 			if verifyCtx.Err() != nil {
-				return strictVerifyTimeout(verifyCtx.Err())
+				return false, strictVerifyTimeout(verifyCtx.Err())
 			}
-			record, failure := decodeStrictVerificationItem(raw)
-			if failure != nil {
-				return failure
+			next := pager.Page().Next
+			if next == nil {
+				return true, nil
 			}
-			numeric, ok := strictVerificationNumericID(record.ID)
-			if !ok {
-				return &strictVerifyFailure{reason: ports.StrictReasonReadFailed, category: "invalid_response"}
+			if *remaining <= 0 {
+				return false, &strictVerifyFailure{reason: ports.StrictReasonPageBudgetExhausted, category: "none"}
 			}
-			if numeric <= lastID {
-				return &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response"}
+			if *next <= offset {
+				return false, &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response"}
 			}
-			lastID = numeric
-			pageRecords = append(pageRecords, record)
+			offset = *next
+			return false, nil
+		}()
+		if pageErr != nil {
+			return pageErr
 		}
-		*remaining = *remaining - 1
-		result.PagesRead++
-		result.RecordsExamined += len(pageRecords)
-		for _, record := range pageRecords {
-			if existing, exists := records[record.ID]; exists {
-				if !sameStrictVerificationRecord(existing, record) {
-					// Изменение карточки между ветвями даёт pagination_integrity.
-					return &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response"}
-				}
-				result.DuplicateRows++
-				continue
-			}
-			records[record.ID] = record
-			result.UniqueRecords++
-		}
-		if incomingErr := incoming.Err(); incomingErr != nil {
-			return incomingErr
-		}
-		if verifyCtx.Err() != nil {
-			return strictVerifyTimeout(verifyCtx.Err())
-		}
-		next := pager.Page().Next
-		if next == nil {
+		if endOfBranch {
 			return nil
 		}
-		if *remaining <= 0 {
-			return &strictVerifyFailure{reason: ports.StrictReasonPageBudgetExhausted, category: "none"}
+		if err := r.waitPagePause(verifyCtx, incoming); err != nil {
+			return err
 		}
-		if *next <= offset {
-			return &strictVerifyFailure{reason: ports.StrictReasonPaginationIntegrity, category: "invalid_response"}
-		}
-		offset = *next
 	}
 }
 
@@ -287,6 +568,229 @@ func normalizedTitlePredicates(values []string) []string {
 		result = append(result, trimmed)
 	}
 	return result
+}
+
+func strictVerificationProfileConfirmed(profile ports.StrictVerificationProfile, now time.Time) bool {
+	if !matcher.StrictRuleVersionCompatible(profile.RuleVersion) {
+		return false
+	}
+	if profile.PredicateVersion != ports.StrictPredicateVersion {
+		return false
+	}
+	if len(profile.CharacterClasses) == 0 {
+		return false
+	}
+	for _, class := range profile.CharacterClasses {
+		if !ports.StrictCharacterClassValid(class) {
+			return false
+		}
+	}
+	if profile.FilterSemantics == nil || !profile.FilterSemantics.Substring || !profile.FilterSemantics.OrLogic {
+		return false
+	}
+	if profile.EntityTypeID != entityTypeID {
+		return false
+	}
+	if profile.Fields.ID != "id" || profile.Fields.Title != titleField || profile.Fields.Birthday != birthdayField {
+		return false
+	}
+	if !ports.StrictVisibilityScopeValid(profile.Visibility) {
+		return false
+	}
+	if profile.VerifiedAt.IsZero() || profile.ValidUntil.IsZero() || !profile.ValidUntil.After(profile.VerifiedAt) {
+		return false
+	}
+	if strings.TrimSpace(profile.ReviewCondition) == "" {
+		return false
+	}
+	if now.Before(profile.VerifiedAt) || now.After(profile.ValidUntil) {
+		return false
+	}
+	return true
+}
+
+func buildStrictTitlePredicates(surname string, profile ports.StrictVerificationProfile, limit int) ([]string, ports.StrictVerificationReason) {
+	if limit <= 0 {
+		limit = strictPredicateDefaultLimit
+	}
+	if limit > strictPredicateTechnicalLimit {
+		limit = strictPredicateTechnicalLimit
+	}
+	if !strictSurnameStructureValid(surname) {
+		return nil, ports.StrictReasonUnsupported
+	}
+	semantics := profile.FilterSemantics
+	if semantics == nil {
+		return nil, ports.StrictReasonUnsupported
+	}
+	if !semantics.CaseInsensitive {
+		return nil, ports.StrictReasonTitleFilterUnverified
+	}
+	// Класс CharacterClassUnicodeNFC — покрытие поддерживаемых классов, а не
+	// подтверждение серверной канонической эквивалентности. Нормализация
+	// доказывается только семантикой FilterSemantics.UnicodeNormalized.
+	unicodeNormalized := semantics.UnicodeNormalized
+	base, ok := strictSurnameSearchBase(surname, unicodeNormalized, semantics.HyphenLiteral)
+	if !ok {
+		return nil, ports.StrictReasonTitleFilterUnverified
+	}
+	if base == "" || strings.Contains(base, "%") {
+		return nil, ports.StrictReasonUnsupported
+	}
+	predicates, ok := strictYoPredicateVariants(base, semantics.YoEquivalent, limit)
+	if !ok || len(predicates) == 0 || len(predicates) > limit {
+		return nil, ports.StrictReasonUnsupported
+	}
+	return predicates, ports.StrictReasonNone
+}
+
+// strictUnconfirmedUnicodeRuneStable сообщает, что руна сохраняется в любом
+// допустимом представлении CRM title без подтверждённой Unicode-нормализации.
+// «е» исключается, потому что нормализация потеряла различие е/ё, а NFD-форма
+// «ё» — это «е» + combining mark; NFD-нестабильные руны (например, «й») тоже
+// не допускаются.
+func strictUnconfirmedUnicodeRuneStable(r rune) bool {
+	if r == 'е' || r == 'ё' {
+		return false
+	}
+	return norm.NFD.String(string(r)) == string(r)
+}
+
+// strictSurnameStructureValid допускает только нормализованную кириллицу
+// (client.NormalizeName: NFC, lower, ё→е) и допустимые дефисы.
+func strictSurnameStructureValid(surname string) bool {
+	if surname == "" || client.NormalizeName(surname) != surname {
+		return false
+	}
+	if strings.HasPrefix(surname, "-") || strings.HasSuffix(surname, "-") || strings.Contains(surname, "--") {
+		return false
+	}
+	for _, r := range surname {
+		if r == '-' {
+			continue
+		}
+		if !unicode.IsLetter(r) || !unicode.Is(unicode.Cyrillic, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func strictSurnameSearchBase(surname string, unicodeNormalized, hyphenLiteral bool) (string, bool) {
+	candidate := surname
+	hasHyphen := strings.Contains(surname, "-")
+	if hasHyphen && !hyphenLiteral {
+		candidate = strictLongestHyphenComponent(surname)
+		if candidate == "" || utf8.RuneCountInString(candidate) < strictTitleFragmentMinRunes {
+			return "", false
+		}
+	}
+	if unicodeNormalized {
+		if candidate == "" || (!hyphenLiteral && strings.Contains(candidate, "-")) {
+			return "", false
+		}
+		return candidate, true
+	}
+	// Без подтверждённой Unicode-нормализации каждый итоговый предикат должен
+	// сохраняться при любом представлении title: только непрерывный фрагмент из
+	// NFD-стабильных символов без «е»/«ё», «й» и дефисов. Полная строка/кандидат
+	// допустимы, только если целиком состоят из таких символов.
+	if strictUnconfirmedUnicodeStable(candidate) && (hyphenLiteral || !strings.Contains(candidate, "-")) {
+		return candidate, true
+	}
+	fragment := strictLongestUnconfirmedUnicodeStableFragment(candidate)
+	if utf8.RuneCountInString(fragment) < strictTitleFragmentMinRunes {
+		return "", false
+	}
+	return fragment, true
+}
+
+func strictLongestHyphenComponent(surname string) string {
+	best := ""
+	bestLen := 0
+	for _, part := range strings.Split(surname, "-") {
+		length := utf8.RuneCountInString(part)
+		if length > bestLen {
+			best = part
+			bestLen = length
+		}
+	}
+	return best
+}
+
+func strictUnconfirmedUnicodeStable(value string) bool {
+	for _, r := range value {
+		if r == '-' {
+			continue
+		}
+		if !strictUnconfirmedUnicodeRuneStable(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func strictLongestUnconfirmedUnicodeStableFragment(value string) string {
+	var current []rune
+	var best []rune
+	flush := func() {
+		if len(current) > len(best) {
+			best = append(best[:0], current...)
+		}
+		current = current[:0]
+	}
+	for _, r := range value {
+		if r == '-' || !strictUnconfirmedUnicodeRuneStable(r) {
+			flush()
+			continue
+		}
+		current = append(current, r)
+	}
+	flush()
+	return string(best)
+}
+
+func strictYoPredicateVariants(base string, yoEquivalent bool, limit int) ([]string, bool) {
+	if yoEquivalent {
+		return []string{base}, true
+	}
+	runes := []rune(base)
+	positions := make([]int, 0, 4)
+	for i, r := range runes {
+		if r == 'е' {
+			positions = append(positions, i)
+		}
+	}
+	count := 1
+	for range positions {
+		count *= 2
+		if count > limit {
+			return nil, false
+		}
+	}
+	predicates := make([]string, 0, count)
+	for mask := 0; mask < count; mask++ {
+		variant := make([]rune, len(runes))
+		copy(variant, runes)
+		for bit, pos := range positions {
+			if mask&(1<<bit) != 0 {
+				variant[pos] = 'ё'
+			}
+		}
+		predicates = append(predicates, string(variant))
+	}
+	return predicates, true
+}
+
+func strictVerificationStage(stage ports.StrictVerificationStage, purpose string) ports.StrictVerificationStage {
+	switch stage {
+	case ports.StrictStageInitial, ports.StrictStageFinal, ports.StrictStageDiagnostic:
+		return stage
+	}
+	if purpose == "diagnostic" {
+		return ports.StrictStageDiagnostic
+	}
+	return ports.StrictStageInitial
 }
 
 func strictVerificationDayRange(birthday *client.Date) (string, string, bool) {
@@ -351,6 +855,9 @@ func strictVerificationSDKFailure(incoming, verifyCtx context.Context, err error
 	}
 	if verifyCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 		return strictVerifyTimeout(err)
+	}
+	if errors.Is(err, errStrictHTTPAttemptsExceeded) {
+		return &strictVerifyFailure{reason: ports.StrictReasonReadFailed, category: "other", cause: err}
 	}
 	if errors.Is(err, errInvalidPagination) || errors.Is(err, errCursor) || errors.Is(err, b24.ErrCursorStalled) ||
 		errors.Is(err, b24.ErrNoRows) {

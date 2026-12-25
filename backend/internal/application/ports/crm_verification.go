@@ -171,6 +171,16 @@ type CRMStrictVerificationResult struct {
 	DuplicateRows   int
 	HTTPAttempts    int
 	HTTPFailures    int
+	// BranchAPages/BranchBPages и BranchARecords/BranchBRecords — раздельные
+	// внутренние счётчики ветвей для телеметрии и диагностики.
+	BranchAPages   int
+	BranchBPages   int
+	BranchARecords int
+	BranchBRecords int
+	// PredicatesCount — число построенных предикатов ветви B без значений.
+	PredicatesCount int
+	// RetryAfter задаёт остаточный срок общего cooldown при Reason=quota.
+	RetryAfter time.Duration
 }
 
 type CRMStrictVerifier interface {
