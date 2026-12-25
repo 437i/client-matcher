@@ -22,15 +22,47 @@ import (
 
 var caseBaseTime = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 
+func caseTestStrictProfile() ports.StrictVerificationProfile {
+	return ports.StrictVerificationProfile{
+		RuleVersion:      matcher.StrictRuleVersion,
+		PredicateVersion: ports.StrictPredicateVersion,
+		CharacterClasses: []ports.StrictCharacterClass{
+			ports.StrictCharacterClassCyrillic,
+			ports.StrictCharacterClassYo,
+			ports.StrictCharacterClassHyphen,
+			ports.StrictCharacterClassUnicodeNFC,
+		},
+		FilterSemantics: &ports.StrictTitleFilterSemantics{
+			Substring:         true,
+			OrLogic:           true,
+			CaseInsensitive:   true,
+			UnicodeNormalized: true,
+			YoEquivalent:      true,
+			HyphenLiteral:     true,
+		},
+		EntityTypeID: 135,
+		Fields: ports.StrictVerificationFields{
+			ID:       "id",
+			Title:    "title",
+			Birthday: "ufCrm7_1656048422",
+		},
+		Visibility:      ports.StrictVisibilityOwnerAssumptionAll,
+		VerifiedAt:      caseBaseTime.Add(-time.Hour),
+		ValidUntil:      caseBaseTime.Add(24 * time.Hour),
+		ReviewCondition: "reconfirm on platform, entity, fields, rights or predicate changes",
+	}
+}
+
 func caseTestOptions() CaseOptions {
 	return CaseOptions{
-		Owner:       "worker",
-		Lease:       2 * time.Minute,
-		Timeout:     30 * time.Second,
-		MaxAttempts: 3,
-		BackoffBase: 5 * time.Minute,
-		BackoffMax:  20 * time.Minute,
-		IdleWait:    0,
+		Owner:         "worker",
+		Lease:         2 * time.Minute,
+		Timeout:       30 * time.Second,
+		MaxAttempts:   3,
+		BackoffBase:   5 * time.Minute,
+		BackoffMax:    20 * time.Minute,
+		IdleWait:      0,
+		StrictProfile: caseTestStrictProfile(),
 	}
 }
 
@@ -1018,13 +1050,13 @@ func TestCaseServiceStrictVerificationClassification(t *testing.T) {
 			wantVerifyStatus: "complete", wantChecked: 1,
 		},
 		{
-			name: "incomplete page budget",
+			name: "incomplete page budget is durable",
 			result: ports.CRMStrictVerificationResult{
 				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonPageBudgetExhausted,
 				UniqueRecords: 4, Summary: matcher.StrictSummary{EligibleCount: 1},
 			},
-			wantState: "retry_wait", wantReason: "verification_page_budget_exhausted",
-			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1, wantBackoff: 5 * time.Minute,
+			wantState: "needs_review", wantReason: "verification_page_budget_exhausted",
+			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1,
 		},
 		{
 			name: "incomplete attempts exhausted",
@@ -1045,10 +1077,155 @@ func TestCaseServiceStrictVerificationClassification(t *testing.T) {
 			wantVerifyStatus: "incomplete", wantChecked: 1, wantBackoff: 5 * time.Minute,
 		},
 		{
+			name: "incomplete title filter unverified is durable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonTitleFilterUnverified,
+				UniqueRecords: 2, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "needs_review", wantReason: "verification_title_filter_unverified",
+			wantVerifyStatus: "incomplete", wantChecked: 2, wantEligible: 1,
+		},
+		{
+			name: "incomplete date filter unverified is durable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonDateFilterUnverified,
+				UniqueRecords: 2, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "needs_review", wantReason: "verification_date_filter_unverified",
+			wantVerifyStatus: "incomplete", wantChecked: 2, wantEligible: 1,
+		},
+		{
+			name: "incomplete unsupported is durable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonUnsupported,
+				UniqueRecords: 2, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "needs_review", wantReason: "verification_unsupported",
+			wantVerifyStatus: "incomplete", wantChecked: 2, wantEligible: 1,
+		},
+		{
+			name: "incomplete access denied is durable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonAccessDenied,
+				UniqueRecords: 0, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "needs_review", wantReason: "verification_access_denied",
+			wantVerifyStatus: "incomplete", wantChecked: 0, wantEligible: 1,
+		},
+		{
+			name: "incomplete entity not found is durable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonEntityNotFound,
+				UniqueRecords: 0, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "needs_review", wantReason: "verification_entity_not_found",
+			wantVerifyStatus: "incomplete", wantChecked: 0, wantEligible: 1,
+		},
+		{
+			name: "incomplete field not visible is durable",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonFieldNotVisible,
+				UniqueRecords: 0, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "needs_review", wantReason: "verification_field_not_visible",
+			wantVerifyStatus: "incomplete", wantChecked: 0, wantEligible: 1,
+		},
+		{
+			name: "incomplete timeout retries with backoff",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonTimeout,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "retry_wait", wantReason: "verification_timeout",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "incomplete quota retries with backoff",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonQuota,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "retry_wait", wantReason: "verification_quota",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "incomplete pagination integrity retries with backoff",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonPaginationIntegrity,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "retry_wait", wantReason: "verification_pagination_integrity",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
 			name:      "verifier error treated as incomplete",
 			err:       errors.New("synthetic verifier failure"),
 			wantState: "retry_wait", wantReason: "verification_failed",
 			wantVerifyStatus: "incomplete", wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "verifier error keeps explicit unknown coverage",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, UniqueRecords: 1,
+			},
+			err:       errors.New("synthetic verifier failure"),
+			wantState: "retry_wait", wantReason: "verification_failed",
+			wantVerifyStatus: "unknown", wantChecked: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "durable access denied with verifier error does not retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonAccessDenied,
+				Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			err:       errors.New("synthetic access denied failure"),
+			wantState: "needs_review", wantReason: "verification_access_denied",
+			wantVerifyStatus: "incomplete", wantEligible: 1,
+		},
+		{
+			name: "unknown timeout without error retries with backoff",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonTimeout,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "retry_wait", wantReason: "verification_timeout",
+			wantVerifyStatus: "unknown", wantChecked: 1, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "verifier error with timeout reason keeps timeout reason",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonTimeout,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			err:       context.DeadlineExceeded,
+			wantState: "retry_wait", wantReason: "verification_timeout",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "complete coverage with durable reason is not admitted",
+			result: func() ports.CRMStrictVerificationResult {
+				r := admittedStrictResult("101")
+				r.Reason = ports.StrictReasonTitleFilterUnverified
+				return r
+			}(),
+			wantState: "needs_review", wantReason: "verification_title_filter_unverified",
+			wantVerifyStatus: "incomplete", wantChecked: 5, wantEligible: 1,
+		},
+		{
+			name:      "complete coverage with verifier error is not admitted",
+			result:    admittedStrictResult("101"),
+			err:       errors.New("synthetic verifier failure"),
+			wantState: "retry_wait", wantReason: "verification_failed",
+			wantVerifyStatus: "incomplete", wantChecked: 5, wantEligible: 1, wantBackoff: 5 * time.Minute,
+		},
+		{
+			name: "site reason with verifier error stays insufficient",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonSiteBirthdayMissing,
+			},
+			err:       errors.New("synthetic verifier failure"),
+			wantState: "insufficient_data", wantReason: "site_birthday_missing",
+			wantVerifyStatus: "unknown",
 		},
 		{
 			name: "unknown unsupported",
@@ -1072,6 +1249,30 @@ func TestCaseServiceStrictVerificationClassification(t *testing.T) {
 				Coverage: ports.StrictCoverageUnknown,
 			},
 			wantState: "needs_review", wantReason: "verification_unknown",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown title filter unverified",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonTitleFilterUnverified,
+			},
+			wantState: "needs_review", wantReason: "verification_title_filter_unverified",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown date filter unverified",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonDateFilterUnverified,
+			},
+			wantState: "needs_review", wantReason: "verification_date_filter_unverified",
+			wantVerifyStatus: "unknown",
+		},
+		{
+			name: "unknown field not visible",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonFieldNotVisible,
+			},
+			wantState: "needs_review", wantReason: "verification_field_not_visible",
 			wantVerifyStatus: "unknown",
 		},
 		{
@@ -1204,12 +1405,14 @@ func TestCaseServiceStrictVerificationSafetyAndRequest(t *testing.T) {
 		if shadow.CRMID != "101" || shadow.RuleVersion != matcher.StrictRuleVersion ||
 			shadow.Coverage != "complete" || shadow.Reason != "" ||
 			shadow.PagesRead != 2 || shadow.RecordsExamined != 6 || shadow.UniqueRecords != 5 ||
-			shadow.EligibleCount != 1 || shadow.CompetingCount != 0 || shadow.Mode != "day_and_full" {
+			shadow.EligibleCount != 1 || shadow.CompetingCount != 0 || shadow.Mode != "day_and_title" {
 			t.Fatalf("shadow descriptor = %+v", shadow)
 		}
 		req := verifier.lastRequest(t)
-		if req.Mode != ports.StrictVerificationDayAndFull || req.Purpose != "worker" ||
-			req.TitlePredicates != nil || req.TitleSupersetProven || req.Site.FullName != site.FullName {
+		if req.Mode != ports.StrictVerificationDayAndTitle || req.Stage != ports.StrictStageInitial || req.Purpose != "worker" ||
+			req.TitlePredicates != nil || !req.TitleSupersetProven ||
+			req.TitlePlan.Surname != "петров" || !req.TitlePlan.Proven || req.TitlePlan.Predicates != nil ||
+			req.Site.FullName != site.FullName {
 			t.Fatalf("verification request = %+v", req)
 		}
 		lookup, revoked, paused, sourceKey := safety.snapshot()
@@ -1332,6 +1535,95 @@ func TestCaseServiceStrictVerifierNotCalled(t *testing.T) {
 				t.Fatalf("candidate IDs = %#v, want nil", result.CandidateIDs)
 			}
 		})
+	}
+}
+
+func TestCaseServiceMissingProfileSkipsVerifier(t *testing.T) {
+	site := &caseSiteFake{record: client.SiteClient{FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}}}
+	crm := &caseCRMFake{clients: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
+	repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+	verifier := &caseVerifierFake{result: admittedStrictResult("101")}
+	opts := caseTestOptions()
+	opts.StrictProfile = ports.StrictVerificationProfile{}
+	opts.Verifier = verifier
+	opts.Safety = &caseSafetyFake{}
+	svc := newTestCaseService(t, site, crm, repo, &discoveryClock{now: caseBaseTime}, caseTestLogger(), opts)
+	processed, err := svc.ProcessNext(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	if verifier.callCount() != 0 {
+		t.Fatalf("verifier calls = %d, want 0", verifier.callCount())
+	}
+	result := repo.lastFinish(t).result
+	if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_unsupported" {
+		t.Fatalf("state/reason = %q/%q, want needs_review/verification_unsupported", result.State, stringValue(result.ReasonCode))
+	}
+	if result.VerificationStatus == nil || *result.VerificationStatus != "unknown" ||
+		result.VerificationCheckedCount != 0 || result.EligibleCount != 0 {
+		t.Fatalf("verification fields = %+v", result)
+	}
+	if !reflect.DeepEqual(result.CandidateIDs, []string{"101"}) || result.CandidateCount != 1 {
+		t.Fatalf("candidates = %#v/%d", result.CandidateIDs, result.CandidateCount)
+	}
+	if result.ShadowAutoLink != nil || result.NextAttemptAt != nil {
+		t.Fatalf("shadow/next = %+v/%v, want nil/nil", result.ShadowAutoLink, result.NextAttemptAt)
+	}
+}
+
+func TestCaseServiceShadowModeUsesActualResultMode(t *testing.T) {
+	site := &caseSiteFake{record: client.SiteClient{FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}}}
+	crm := &caseCRMFake{clients: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
+	for _, tc := range []struct {
+		name     string
+		result   ports.CRMStrictVerificationResult
+		wantMode string
+	}{
+		{
+			name:     "empty result mode falls back to requested mode",
+			result:   admittedStrictResult("101"),
+			wantMode: "day_and_title",
+		},
+		{
+			name: "explicit result mode wins",
+			result: func() ports.CRMStrictVerificationResult {
+				r := admittedStrictResult("101")
+				r.Mode = ports.StrictVerificationDayAndFull
+				return r
+			}(),
+			wantMode: "day_and_full",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+			verifier := &caseVerifierFake{result: tc.result}
+			svc := newVerificationTestService(t, verifier, &caseSafetyFake{}, crm, site, repo, caseTestOptions())
+			if _, err := svc.ProcessNext(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			result := repo.lastFinish(t).result
+			if result.ShadowAutoLink == nil || result.ShadowAutoLink.Mode != tc.wantMode {
+				t.Fatalf("shadow = %+v, want mode %q", result.ShadowAutoLink, tc.wantMode)
+			}
+		})
+	}
+}
+
+func TestShadowAutoLinkContainsOnlySafeFields(t *testing.T) {
+	typ := reflect.TypeOf(ports.ShadowAutoLink{})
+	want := map[string]bool{
+		"CRMID": true, "RuleVersion": true, "Coverage": true, "Reason": true,
+		"PagesRead": true, "RecordsExamined": true, "UniqueRecords": true,
+		"EligibleCount": true, "CompetingCount": true, "Mode": true,
+	}
+	for i := 0; i < typ.NumField(); i++ {
+		name := typ.Field(i).Name
+		if !want[name] {
+			t.Errorf("ShadowAutoLink has unexpected field %q", name)
+		}
+	}
+	if typ.NumField() != len(want) {
+		t.Errorf("ShadowAutoLink field count = %d, want %d", typ.NumField(), len(want))
 	}
 }
 

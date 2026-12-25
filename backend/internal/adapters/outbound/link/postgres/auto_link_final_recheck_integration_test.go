@@ -104,6 +104,7 @@ func finalRecheckCaseService(t *testing.T, repo *PGLinkRepo, site ports.SiteRead
 			SourceKey:       "site",
 			AutoLinkEnabled: autoLinkEnabled,
 			AutoLinker:      repo,
+			StrictProfile:   autoLinkTestStrictProfile(),
 		},
 	)
 	if err != nil {

@@ -19,6 +19,40 @@ import (
 	"github.com/437i/client-matcher/backend/migrations"
 )
 
+// autoLinkTestStrictProfile — действующий профиль day_and_title для интеграционных
+// тестов, которые используют ports.SystemClock{} (реальное время).
+func autoLinkTestStrictProfile() ports.StrictVerificationProfile {
+	now := time.Now().UTC()
+	return ports.StrictVerificationProfile{
+		RuleVersion:      matcher.StrictRuleVersion,
+		PredicateVersion: ports.StrictPredicateVersion,
+		CharacterClasses: []ports.StrictCharacterClass{
+			ports.StrictCharacterClassCyrillic,
+			ports.StrictCharacterClassYo,
+			ports.StrictCharacterClassHyphen,
+			ports.StrictCharacterClassUnicodeNFC,
+		},
+		FilterSemantics: &ports.StrictTitleFilterSemantics{
+			Substring:         true,
+			OrLogic:           true,
+			CaseInsensitive:   true,
+			UnicodeNormalized: true,
+			YoEquivalent:      true,
+			HyphenLiteral:     true,
+		},
+		EntityTypeID: 135,
+		Fields: ports.StrictVerificationFields{
+			ID:       "id",
+			Title:    "title",
+			Birthday: "ufCrm7_1656048422",
+		},
+		Visibility:      ports.StrictVisibilityOwnerAssumptionAll,
+		VerifiedAt:      now.Add(-time.Minute),
+		ValidUntil:      now.Add(24 * time.Hour),
+		ReviewCondition: "reconfirm on platform, entity, fields, rights or predicate changes",
+	}
+}
+
 type autoLinkE2ESiteReader struct {
 	record client.SiteClient
 }
@@ -95,6 +129,7 @@ func autoLinkE2EService(t *testing.T, repo *PGLinkRepo, crmID string, autoLinkEn
 			SourceKey:       "site",
 			AutoLinkEnabled: autoLinkEnabled,
 			AutoLinker:      repo,
+			StrictProfile:   autoLinkTestStrictProfile(),
 		},
 	)
 	if err != nil {

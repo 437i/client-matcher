@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/437i/client-matcher/backend/internal/domain/client"
 	"github.com/437i/client-matcher/backend/internal/domain/matcher"
@@ -13,6 +14,18 @@ const (
 	StrictVerificationUnverified  StrictVerificationMode = ""
 	StrictVerificationDayAndFull  StrictVerificationMode = "day_and_full"
 	StrictVerificationDayAndTitle StrictVerificationMode = "day_and_title"
+)
+
+// StrictPredicateVersion — версия алгоритма построения surname-only предикатов
+// ветви B. Профиль стратегии должен быть подтверждён именно для этой версии.
+const StrictPredicateVersion = 1
+
+type StrictVerificationStage string
+
+const (
+	StrictStageInitial    StrictVerificationStage = "initial"
+	StrictStageFinal      StrictVerificationStage = "final"
+	StrictStageDiagnostic StrictVerificationStage = "diagnostic"
 )
 
 type StrictVerificationCoverage string
@@ -43,17 +56,107 @@ const (
 	StrictReasonSiteNameUnusable      StrictVerificationReason = "site_name_unusable"
 )
 
+// StrictCharacterClass — класс символов/представлений, подтверждённый профилем
+// для surname-only предикатов.
+type StrictCharacterClass string
+
+const (
+	StrictCharacterClassCyrillic   StrictCharacterClass = "cyrillic"
+	StrictCharacterClassYo         StrictCharacterClass = "yo"
+	StrictCharacterClassHyphen     StrictCharacterClass = "hyphen"
+	StrictCharacterClassUnicodeNFC StrictCharacterClass = "unicode_nfc"
+)
+
+// StrictCharacterClassValid сообщает, относится ли класс к допустимым значениям
+// подтверждённого профиля.
+func StrictCharacterClassValid(class StrictCharacterClass) bool {
+	switch class {
+	case StrictCharacterClassCyrillic, StrictCharacterClassYo, StrictCharacterClassHyphen, StrictCharacterClassUnicodeNFC:
+		return true
+	default:
+		return false
+	}
+}
+
+// StrictTitleFilterSemantics — подтверждённые свойства серверного фильтра %title.
+type StrictTitleFilterSemantics struct {
+	Substring         bool
+	OrLogic           bool
+	CaseInsensitive   bool
+	UnicodeNormalized bool
+	YoEquivalent      bool
+	HyphenLiteral     bool
+}
+
+// StrictVerificationFields — имена полей сущности, участвующих в строгой проверке.
+type StrictVerificationFields struct {
+	ID       string
+	Title    string
+	Birthday string
+}
+
+type StrictVisibilityScope string
+
+const (
+	StrictVisibilityOwnerAssumptionAll StrictVisibilityScope = "owner_assumption_all"
+	StrictVisibilityVerifiedAll        StrictVisibilityScope = "verified_all"
+)
+
+func StrictVisibilityScopeValid(scope StrictVisibilityScope) bool {
+	switch scope {
+	case StrictVisibilityOwnerAssumptionAll, StrictVisibilityVerifiedAll:
+		return true
+	default:
+		return false
+	}
+}
+
+// StrictVerificationProfile — версионированное подтверждённое описание стратегии
+// строгой проверки. Не является простым глобальным флагом.
+type StrictVerificationProfile struct {
+	RuleVersion      int
+	PredicateVersion int
+	CharacterClasses []StrictCharacterClass
+	FilterSemantics  *StrictTitleFilterSemantics
+	EntityTypeID     int
+	Fields           StrictVerificationFields
+	Visibility       StrictVisibilityScope
+	VerifiedAt       time.Time
+	ValidUntil       time.Time
+	ReviewCondition  string
+}
+
+// StrictTitlePlan — план предикатов ветви B. Surname — нормализованная фамилия
+// строгого разбора SITE (внутреннее значение, не логировать и не отдавать в HTTP).
+// Predicates — готовые подстроки %title без собственных %; пустой список означает,
+// что предикаты ещё не сформированы адаптером.
+type StrictTitlePlan struct {
+	Surname    string
+	Predicates []string
+	Proven     bool
+}
+
 type CRMStrictVerificationRequest struct {
-	Site                client.SiteClient
-	Mode                StrictVerificationMode
-	TitlePredicates     []string // только day_and_title: доказанное надмножество %title
-	TitleSupersetProven bool     // без подтверждения Gate 2 — unknown
-	Purpose             string   // worker|diagnostic|unknown
+	Site      client.SiteClient
+	Mode      StrictVerificationMode
+	Stage     StrictVerificationStage
+	Profile   StrictVerificationProfile
+	TitlePlan StrictTitlePlan
+	// TitlePredicates оставлен для совместимости с текущим адаптером до пакета 4;
+	// новый код передаёт план через TitlePlan.
+	TitlePredicates []string
+	// TitleSupersetProven — только внутренний результат применимости профиля;
+	// НЕ принимается из пользовательского/HTTP-запроса.
+	TitleSupersetProven bool
+	Purpose             string // worker|diagnostic|unknown
 }
 
 type CRMStrictVerificationResult struct {
 	Coverage StrictVerificationCoverage
 	Reason   StrictVerificationReason
+	// Mode и Stage — фактически выполненные режим и стадия проверки.
+	Mode  StrictVerificationMode
+	Stage StrictVerificationStage
 	// Summary — факт классификации прочитанных карточек; значим для допуска
 	// только при Coverage==StrictCoverageComplete, иначе частичный.
 	Summary matcher.StrictSummary

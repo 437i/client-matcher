@@ -1119,6 +1119,39 @@ func TestCaseQueryServiceRetryRejectsAndContext(t *testing.T) {
 	})
 }
 
+func TestCaseQueryServiceManualRetryWithoutProfileSkipsVerifier(t *testing.T) {
+	clock := &discoveryClock{now: caseBaseTime}
+	initial := ports.MatchingCase{
+		SiteID: 7, State: "needs_review", CandidateIDs: []string{"old"}, CandidateCount: 1,
+		AttemptCount: 1, Revision: 2, DiscoveredAt: caseBaseTime.Add(-time.Hour), UpdatedAt: caseBaseTime,
+	}
+	repo := &queryCaseRepoFake{now: caseBaseTime, cases: map[int64]ports.MatchingCase{7: initial}}
+	site := &querySiteFake{records: map[int64]client.SiteClient{
+		7: {ID: 7, FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}},
+	}}
+	crm := &queryCRMFake{results: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
+	verifier := &caseVerifierFake{result: admittedStrictResult("101")}
+	svc := newQueryTestService(t, repo, crm, site, clock, CaseQueryOptions{Verifier: verifier, Safety: &caseSafetyFake{}})
+
+	updated, err := svc.RetrySearch(context.Background(), 7, 2)
+	if err != nil {
+		t.Fatalf("RetrySearch: %v", err)
+	}
+	if verifier.callCount() != 0 {
+		t.Fatalf("verifier calls = %d, want 0 without profile", verifier.callCount())
+	}
+	if updated.State != "needs_review" || stringValue(updated.ReasonCode) != "verification_unsupported" {
+		t.Fatalf("state/reason = %q/%q, want needs_review/verification_unsupported", updated.State, stringValue(updated.ReasonCode))
+	}
+	if updated.VerificationStatus == nil || *updated.VerificationStatus != "unknown" ||
+		!reflect.DeepEqual(updated.CandidateIDs, []string{"101"}) || updated.CandidateCount != 1 {
+		t.Fatalf("updated case = %+v", updated)
+	}
+	if updated.NextAttemptAt != nil {
+		t.Fatalf("manual retry scheduled retry: %v", updated.NextAttemptAt)
+	}
+}
+
 func TestCaseQueryServiceRetryStrictVerification(t *testing.T) {
 	clock := &discoveryClock{now: caseBaseTime}
 	birthday := &client.Date{Year: 2015, Month: 3, Day: 4}
@@ -1150,12 +1183,21 @@ func TestCaseQueryServiceRetryStrictVerification(t *testing.T) {
 			wantVerifyStatus: "complete", wantChecked: 2, wantEligible: 2,
 		},
 		{
-			name: "incomplete verification is search failed without retry",
+			name: "durable incomplete verification stays needs review without retry",
 			result: ports.CRMStrictVerificationResult{
 				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonPageBudgetExhausted,
 				UniqueRecords: 4, Summary: matcher.StrictSummary{EligibleCount: 1},
 			},
-			wantState: "search_failed", wantReason: "verification_page_budget_exhausted",
+			wantState: "needs_review", wantReason: "verification_page_budget_exhausted",
+			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1,
+		},
+		{
+			name: "temporary incomplete verification is search failed in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonReadFailed,
+				UniqueRecords: 4, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "search_failed", wantReason: "verification_read_failed",
 			wantVerifyStatus: "incomplete", wantChecked: 4, wantEligible: 1,
 		},
 		{
@@ -1163,6 +1205,60 @@ func TestCaseQueryServiceRetryStrictVerification(t *testing.T) {
 			err:       errors.New("synthetic verifier failure"),
 			wantState: "search_failed", wantReason: "verification_failed",
 			wantVerifyStatus: "incomplete",
+		},
+		{
+			name: "temporary timeout is search failed in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonTimeout,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "search_failed", wantReason: "verification_timeout",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantEligible: 1,
+		},
+		{
+			name: "durable access denied stays needs review in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonAccessDenied,
+			},
+			wantState: "needs_review", wantReason: "verification_access_denied",
+			wantVerifyStatus: "incomplete",
+		},
+		{
+			name: "durable field not visible stays needs review in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonFieldNotVisible,
+			},
+			wantState: "needs_review", wantReason: "verification_field_not_visible",
+			wantVerifyStatus: "incomplete",
+		},
+		{
+			name: "durable access denied with verifier error stays needs review in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonAccessDenied,
+				Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			err:       errors.New("synthetic access denied failure"),
+			wantState: "needs_review", wantReason: "verification_access_denied",
+			wantVerifyStatus: "incomplete", wantEligible: 1,
+		},
+		{
+			name: "unknown timeout without error is search failed in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageUnknown, Reason: ports.StrictReasonTimeout,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			wantState: "search_failed", wantReason: "verification_timeout",
+			wantVerifyStatus: "unknown", wantChecked: 1, wantEligible: 1,
+		},
+		{
+			name: "verifier error with timeout reason keeps timeout reason in manual retry",
+			result: ports.CRMStrictVerificationResult{
+				Coverage: ports.StrictCoverageIncomplete, Reason: ports.StrictReasonTimeout,
+				UniqueRecords: 1, Summary: matcher.StrictSummary{EligibleCount: 1},
+			},
+			err:       context.DeadlineExceeded,
+			wantState: "search_failed", wantReason: "verification_timeout",
+			wantVerifyStatus: "incomplete", wantChecked: 1, wantEligible: 1,
 		},
 		{
 			name: "unknown coverage stays needs review",
@@ -1193,7 +1289,11 @@ func TestCaseQueryServiceRetryStrictVerification(t *testing.T) {
 			crm := &queryCRMFake{results: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
 			verifier := &caseVerifierFake{result: tc.result, err: tc.err}
 			safety := &caseSafetyFake{paused: true}
-			svc := newQueryTestService(t, repo, crm, site, clock, CaseQueryOptions{Verifier: verifier, Safety: safety})
+			svc := newQueryTestService(t, repo, crm, site, clock, CaseQueryOptions{
+				Verifier:      verifier,
+				Safety:        safety,
+				StrictProfile: caseTestStrictProfile(),
+			})
 
 			updated, err := svc.RetrySearch(context.Background(), 7, 2)
 			if err != nil {
@@ -1201,6 +1301,12 @@ func TestCaseQueryServiceRetryStrictVerification(t *testing.T) {
 			}
 			if verifier.callCount() != 1 {
 				t.Fatalf("verifier calls = %d, want 1", verifier.callCount())
+			}
+			req := verifier.lastRequest(t)
+			if req.Mode != ports.StrictVerificationDayAndTitle || req.Stage != ports.StrictStageInitial ||
+				req.TitlePlan.Surname != "петров" || !req.TitlePlan.Proven || req.TitlePredicates != nil ||
+				!req.TitleSupersetProven || req.Purpose != "worker" {
+				t.Fatalf("manual retry request = %+v", req)
 			}
 			lookup, revoked, paused, _ := safety.snapshot()
 			if lookup != 0 || revoked != 0 || paused != 0 {

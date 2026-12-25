@@ -64,6 +64,9 @@ type CaseOptions struct {
 	SourceKey          string
 	AutoLinkEnabled    bool
 	AutoLinker         ports.CaseAutoLinkRepo
+	// StrictProfile — подтверждённый профиль стратегии day_and_title. Нулевое
+	// значение означает отсутствие профиля и ведёт в ручной путь.
+	StrictProfile ports.StrictVerificationProfile
 }
 
 type CaseService struct {
@@ -77,6 +80,7 @@ type CaseService struct {
 	sourceKey       string
 	autoLinkEnabled bool
 	autoLinker      ports.CaseAutoLinkRepo
+	strictProfile   ports.StrictVerificationProfile
 }
 
 func NewCaseService(search *ClientSearchService, repo ports.CaseRepo, clock ports.Clock, logger *slog.Logger, opts CaseOptions) (*CaseService, error) {
@@ -143,6 +147,7 @@ func NewCaseService(search *ClientSearchService, repo ports.CaseRepo, clock port
 		sourceKey:       sourceKey,
 		autoLinkEnabled: opts.AutoLinkEnabled,
 		autoLinker:      opts.AutoLinker,
+		strictProfile:   opts.StrictProfile,
 	}, nil
 }
 
@@ -274,14 +279,23 @@ func (s *CaseService) processCase(parent context.Context, claimed ports.Matching
 
 func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claimed ports.MatchingCase, lease ports.Lease, search *SiteCandidateSearchResult, now time.Time) caseProcessOutcome {
 	base := strictVerificationBase(search, now)
+	outcome := buildStrictVerificationPlan(s.strictProfile, search.SiteClient, ports.StrictStageInitial, now, "worker")
+	if outcome.Plan == nil {
+		result, _ := classifyStrictVerification(ctx, base, outcome.Unknown, nil, s.strictClassifyOptions(claimed, now, s.autoLinkEnabled))
+		return caseFinishOutcome(result, caseLogCategoryDomain)
+	}
 	if s.verifier == nil {
 		return caseFinishOutcome(classifyVerificationUnsupported(base), caseLogCategoryDomain)
 	}
-	verifyResult, verifyErr := s.verifier.VerifyStrict(ctx, strictVerificationRequest(search.SiteClient))
+	plan := outcome.Plan
+	verifyResult, verifyErr := s.verifier.VerifyStrict(ctx, plan.Request)
 	if parent.Err() != nil {
 		return caseProcessOutcome{}
 	}
-	result, autoLinkCRMID := classifyStrictVerification(ctx, base, verifyResult, verifyErr, s.strictClassifyOptions(claimed, now, s.autoLinkEnabled))
+	normalizeStrictVerificationResult(&verifyResult, plan.Request)
+	opts := s.strictClassifyOptions(claimed, now, s.autoLinkEnabled)
+	opts.mode, opts.stage = plan.Request.Mode, plan.Request.Stage
+	result, autoLinkCRMID := classifyStrictVerification(ctx, base, verifyResult, verifyErr, opts)
 	category := caseLogCategoryDomain
 	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
 		category = caseLogCategoryTechnical
@@ -289,7 +303,7 @@ func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claim
 	if autoLinkCRMID == "" {
 		return caseFinishOutcome(result, category)
 	}
-	return s.finalizeAutoLink(ctx, parent, claimed, lease, result, autoLinkCRMID)
+	return s.finalizeAutoLink(ctx, parent, claimed, lease, result, autoLinkCRMID, plan)
 }
 
 func (s *CaseService) strictClassifyOptions(claimed ports.MatchingCase, now time.Time, autoLinkEnabled bool) strictVerificationClassifyOptions {
@@ -303,11 +317,13 @@ func (s *CaseService) strictClassifyOptions(claimed ports.MatchingCase, now time
 		sourceKey:       s.sourceKey,
 		safety:          s.safety,
 		autoLinkEnabled: autoLinkEnabled,
+		mode:            ports.StrictVerificationDayAndTitle,
+		stage:           ports.StrictStageInitial,
 	}
 }
 
-// finalizeAutoLink повторно читает SITE и строго проверяет CRM непосредственно перед записью.
-func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed ports.MatchingCase, lease ports.Lease, admitted ports.CaseResult, crmID string) caseProcessOutcome {
+// finalizeAutoLink повторно читает SITE, заново строит план и строго проверяет CRM непосредственно перед записью.
+func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed ports.MatchingCase, lease ports.Lease, admitted ports.CaseResult, crmID string, initialPlan *strictVerificationPlan) caseProcessOutcome {
 	attemptStartedAt := s.clock.Now()
 	freshSite, err := s.search.SiteByID(ctx, claimed.SiteID)
 	if parent.Err() != nil {
@@ -323,15 +339,35 @@ func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed port
 			return caseFinishOutcome(s.technicalResult(claimed, s.clock.Now(), caseSourceErrorReason(err), caseSearchStatusFailed), caseLogCategoryTechnical)
 		}
 	}
+	planNow := s.clock.Now()
+	outcome := buildStrictVerificationPlan(s.strictProfile, freshSite, ports.StrictStageFinal, planNow, "worker")
+	if outcome.Plan == nil {
+		freshResult, _ := classifyStrictVerification(ctx, admitted, outcome.Unknown, nil, s.strictClassifyOptions(claimed, s.clock.Now(), true))
+		freshResult.ShadowAutoLink = nil
+		return caseFinishOutcome(freshResult, caseLogCategoryDomain)
+	}
+	freshPlan := outcome.Plan
+	if !sameStrictVerificationPlan(initialPlan, freshPlan) {
+		freshResult := admitted
+		freshResult.State = caseStateNeedsReview
+		freshResult.ReasonCode = caseStringPtr(caseReasonVerificationInconsistent)
+		freshResult.ShadowAutoLink = nil
+		freshResult.NextAttemptAt = nil
+		return caseFinishOutcome(freshResult, caseLogCategoryDomain)
+	}
 	if s.verifier == nil {
 		return caseFinishOutcome(classifyVerificationUnsupported(admitted), caseLogCategoryDomain)
 	}
-	verifyResult, verifyErr := s.verifier.VerifyStrict(ctx, strictVerificationRequest(freshSite))
+	verifyResult, verifyErr := s.verifier.VerifyStrict(ctx, freshPlan.Request)
 	if parent.Err() != nil {
 		return caseProcessOutcome{}
 	}
+	normalizeStrictVerificationResult(&verifyResult, freshPlan.Request)
 	classifyNow := s.clock.Now()
-	freshResult, freshCRMID := classifyStrictVerification(ctx, admitted, verifyResult, verifyErr, s.strictClassifyOptions(claimed, classifyNow, true))
+	opts := s.strictClassifyOptions(claimed, classifyNow, true)
+	opts.mode = freshPlan.Request.Mode
+	opts.stage = freshPlan.Request.Stage
+	freshResult, freshCRMID := classifyStrictVerification(ctx, admitted, verifyResult, verifyErr, opts)
 	category := caseLogCategoryDomain
 	if verifyErr != nil || verifyResult.Coverage == ports.StrictCoverageIncomplete {
 		category = caseLogCategoryTechnical
@@ -344,6 +380,7 @@ func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed port
 		freshResult.State = caseStateNeedsReview
 		freshResult.ReasonCode = caseStringPtr(caseReasonVerificationInconsistent)
 		freshResult.ShadowAutoLink = nil
+		freshResult.NextAttemptAt = nil
 		return caseFinishOutcome(freshResult, caseLogCategoryDomain)
 	}
 	freshResult.ReasonCode = nil
@@ -534,14 +571,15 @@ type strictVerificationClassifyOptions struct {
 	sourceKey       string
 	safety          ports.CaseSafetyRepo
 	autoLinkEnabled bool
+	mode            ports.StrictVerificationMode
+	stage           ports.StrictVerificationStage
 }
 
-func strictVerificationRequest(site client.SiteClient) ports.CRMStrictVerificationRequest {
-	return ports.CRMStrictVerificationRequest{
-		Site:    site,
-		Mode:    ports.StrictVerificationDayAndFull,
-		Purpose: "worker",
+func sameStrictVerificationPlan(initial, fresh *strictVerificationPlan) bool {
+	if initial == nil || fresh == nil {
+		return false
 	}
+	return initial.Surname == fresh.Surname && initial.Birthday == fresh.Birthday
 }
 
 func strictVerificationBase(result *SiteCandidateSearchResult, now time.Time) ports.CaseResult {
@@ -592,43 +630,81 @@ func setVerificationFields(result *ports.CaseResult, verifyResult ports.CRMStric
 }
 
 func classifyStrictVerification(ctx context.Context, base ports.CaseResult, verifyResult ports.CRMStrictVerificationResult, verifyErr error, opts strictVerificationClassifyOptions) (ports.CaseResult, string) {
-	if verifyErr != nil {
-		verifyResult.Coverage = ports.StrictCoverageIncomplete
-		verifyResult.Reason = ports.StrictReasonNone
+	normalizeClassifyResult(&verifyResult, opts)
+	reason := verifyResult.Reason
+	coverage := verifyResult.Coverage
+
+	// Непригодность SITE сохраняет семантику insufficient_data без повтора
+	// независимо от ошибки или переданного покрытия.
+	if strictVerificationReasonSite(reason) {
 		result := base
-		setVerificationFields(&result, verifyResult, ports.StrictCoverageIncomplete)
-		result.ReasonCode = caseStringPtr(caseReasonVerificationFailed)
+		setVerificationFields(&result, verifyResult, ports.StrictCoverageUnknown)
+		result.State = caseStateInsufficient
+		if reason == ports.StrictReasonSiteBirthdayMissing {
+			result.ReasonCode = caseStringPtr("site_birthday_missing")
+		} else {
+			result.ReasonCode = caseStringPtr("site_data_insufficient")
+		}
+		result.NextAttemptAt = nil
+		result.ShadowAutoLink = nil
+		return result, ""
+	}
+
+	// Устойчивая причина никогда не повторяется и не допускает положительный путь,
+	// даже при ошибке verifier или переданном complete.
+	if strictVerificationReasonDurable(reason) {
+		result := base
+		setVerificationFields(&result, verifyResult, strictNonCompleteCoverage(coverage))
+		result.State = caseStateNeedsReview
+		result.ReasonCode = caseStringPtr(verificationReasonCode(reason, caseReasonVerificationUnknown))
+		result.NextAttemptAt = nil
+		result.ShadowAutoLink = nil
+		return result, ""
+	}
+
+	// Временная причина или ошибка verifier: ограниченный повтор, но не complete.
+	if verifyErr != nil || strictVerificationReasonTemporary(reason) {
+		result := base
+		setVerificationFields(&result, verifyResult, strictNonCompleteCoverage(coverage))
+		fallback := caseReasonVerificationUnknown
+		if verifyErr != nil {
+			fallback = caseReasonVerificationFailed
+		}
+		result.ReasonCode = caseStringPtr(verificationReasonCode(reason, fallback))
 		applyVerificationRetryState(&result, opts)
 		return result, ""
 	}
-	coverage := verifyResult.Coverage
-	if coverage == "" {
-		coverage = ports.StrictCoverageUnknown
+
+	effective := coverage
+	if effective == "" {
+		effective = ports.StrictCoverageUnknown
 	}
-	switch coverage {
+	switch effective {
 	case ports.StrictCoverageComplete:
 		return classifyCompleteStrictVerification(ctx, base, verifyResult, opts)
 	case ports.StrictCoverageIncomplete:
 		result := base
 		setVerificationFields(&result, verifyResult, ports.StrictCoverageIncomplete)
-		result.ReasonCode = caseStringPtr(verificationReasonCode(verifyResult.Reason, caseReasonVerificationFailed))
+		result.ReasonCode = caseStringPtr(verificationReasonCode(reason, caseReasonVerificationFailed))
 		applyVerificationRetryState(&result, opts)
 		return result, ""
 	default:
 		result := base
 		setVerificationFields(&result, verifyResult, ports.StrictCoverageUnknown)
-		switch verifyResult.Reason {
-		case ports.StrictReasonSiteBirthdayMissing:
-			result.State = caseStateInsufficient
-			result.ReasonCode = caseStringPtr("site_birthday_missing")
-		case ports.StrictReasonSiteBirthdayInvalid, ports.StrictReasonSiteNameUnusable:
-			result.State = caseStateInsufficient
-			result.ReasonCode = caseStringPtr("site_data_insufficient")
-		default:
-			result.State = caseStateNeedsReview
-			result.ReasonCode = caseStringPtr(verificationReasonCode(verifyResult.Reason, caseReasonVerificationUnknown))
-		}
+		result.State = caseStateNeedsReview
+		result.ReasonCode = caseStringPtr(verificationReasonCode(reason, caseReasonVerificationUnknown))
+		result.NextAttemptAt = nil
+		result.ShadowAutoLink = nil
 		return result, ""
+	}
+}
+
+func normalizeClassifyResult(verifyResult *ports.CRMStrictVerificationResult, opts strictVerificationClassifyOptions) {
+	if verifyResult.Mode == "" && opts.mode != "" {
+		verifyResult.Mode = opts.mode
+	}
+	if verifyResult.Stage == "" && opts.stage != "" {
+		verifyResult.Stage = opts.stage
 	}
 }
 
@@ -726,7 +802,7 @@ func classifyAdmittedShadow(ctx context.Context, result ports.CaseResult, verify
 		UniqueRecords:   verifyResult.UniqueRecords,
 		EligibleCount:   verifyResult.Summary.EligibleCount,
 		CompetingCount:  verifyResult.Summary.CompetingCount,
-		Mode:            string(ports.StrictVerificationDayAndFull),
+		Mode:            string(verifyResult.Mode),
 	}
 	return result, ""
 }

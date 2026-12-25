@@ -30,17 +30,21 @@ type CaseQueryOptions struct {
 	Verifier     ports.CRMStrictVerifier
 	Safety       ports.CaseSafetyRepo
 	SourceKey    string
+	// StrictProfile — подтверждённый профиль стратегии day_and_title. Нулевое
+	// значение означает отсутствие профиля и ведёт в ручной путь.
+	StrictProfile ports.StrictVerificationProfile
 }
 
 type CaseQueryService struct {
-	cases        ports.CaseRepo
-	search       *ClientSearchService
-	clock        ports.Clock
-	logger       *slog.Logger
-	retryTimeout time.Duration
-	verifier     ports.CRMStrictVerifier
-	safety       ports.CaseSafetyRepo
-	sourceKey    string
+	cases         ports.CaseRepo
+	search        *ClientSearchService
+	clock         ports.Clock
+	logger        *slog.Logger
+	retryTimeout  time.Duration
+	verifier      ports.CRMStrictVerifier
+	safety        ports.CaseSafetyRepo
+	sourceKey     string
+	strictProfile ports.StrictVerificationProfile
 }
 
 func NewCaseQueryService(cases ports.CaseRepo, search *ClientSearchService, clock ports.Clock, logger *slog.Logger, opts CaseQueryOptions) (*CaseQueryService, error) {
@@ -67,14 +71,15 @@ func NewCaseQueryService(cases ports.CaseRepo, search *ClientSearchService, cloc
 		sourceKey = caseDefaultSourceKey
 	}
 	return &CaseQueryService{
-		cases:        cases,
-		search:       search,
-		clock:        clock,
-		logger:       logger,
-		retryTimeout: opts.RetryTimeout,
-		verifier:     opts.Verifier,
-		safety:       opts.Safety,
-		sourceKey:    sourceKey,
+		cases:         cases,
+		search:        search,
+		clock:         clock,
+		logger:        logger,
+		retryTimeout:  opts.RetryTimeout,
+		verifier:      opts.Verifier,
+		safety:        opts.Safety,
+		sourceKey:     sourceKey,
+		strictProfile: opts.StrictProfile,
 	}, nil
 }
 
@@ -497,17 +502,32 @@ func (s *CaseQueryService) performManualRetrySearch(parent context.Context, site
 			return classifyDomainSearch(result, now)
 		}
 		base := strictVerificationBase(result, now)
+		outcome := buildStrictVerificationPlan(s.strictProfile, result.SiteClient, ports.StrictStageInitial, now, "worker")
+		if outcome.Plan == nil {
+			classified, _ := classifyStrictVerification(searchCtx, base, outcome.Unknown, nil, strictVerificationClassifyOptions{
+				manual: true,
+				now:    now,
+				siteID: siteID,
+				mode:   ports.StrictVerificationDayAndTitle,
+				stage:  ports.StrictStageInitial,
+			})
+			return classified
+		}
 		if s.verifier == nil {
 			return classifyVerificationUnsupported(base)
 		}
-		verifyResult, verifyErr := s.verifier.VerifyStrict(searchCtx, strictVerificationRequest(result.SiteClient))
+		plan := outcome.Plan
+		verifyResult, verifyErr := s.verifier.VerifyStrict(searchCtx, plan.Request)
 		if parent.Err() != nil {
 			return ports.CaseResult{}
 		}
+		normalizeStrictVerificationResult(&verifyResult, plan.Request)
 		result, _ := classifyStrictVerification(searchCtx, base, verifyResult, verifyErr, strictVerificationClassifyOptions{
 			manual: true,
 			now:    now,
 			siteID: siteID,
+			mode:   plan.Request.Mode,
+			stage:  plan.Request.Stage,
 		})
 		return result
 	default:

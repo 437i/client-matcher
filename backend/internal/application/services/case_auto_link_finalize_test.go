@@ -27,6 +27,13 @@ func finalizeTestSite(day int) client.SiteClient {
 	}
 }
 
+func finalizeTestSiteWithName(fullName string, day int) client.SiteClient {
+	return client.SiteClient{
+		FullName: fullName,
+		Birthday: &client.Date{Year: 2015, Month: 3, Day: day},
+	}
+}
+
 func finalizeTestCandidates() []client.CRMClient {
 	return []client.CRMClient{{ID: "crm-1", SourceFullName: "Петров Иван"}}
 }
@@ -44,7 +51,7 @@ func newFinalizeTestService(t *testing.T, site *caseSiteFake, verifier *caseVeri
 
 func TestCaseServiceAutoLinkFinalVerificationUsesFreshSite(t *testing.T) {
 	initialSite := finalizeTestSite(4)
-	freshSite := finalizeTestSite(5)
+	freshSite := finalizeTestSite(4)
 	var siteCalls int
 	site := &caseSiteFake{getFn: func(context.Context, int64) (client.SiteClient, error) {
 		siteCalls++
@@ -60,24 +67,18 @@ func TestCaseServiceAutoLinkFinalVerificationUsesFreshSite(t *testing.T) {
 	clock := &discoveryClock{now: caseBaseTime}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	opts := caseTestOptions()
+	opts.Verifier = verifier
+	opts.Safety = safety
+	opts.SourceKey = "site"
+	opts.AutoLinkEnabled = true
+	opts.AutoLinker = writer
 	svc, err := NewCaseService(
 		NewClientSearchService(&caseCRMFake{clients: finalizeTestCandidates()}, site),
 		repo,
 		clock,
 		logger,
-		CaseOptions{
-			Owner:           "worker",
-			Lease:           2 * time.Minute,
-			Timeout:         30 * time.Second,
-			MaxAttempts:     3,
-			BackoffBase:     5 * time.Minute,
-			BackoffMax:      20 * time.Minute,
-			Verifier:        verifier,
-			Safety:          safety,
-			SourceKey:       "site",
-			AutoLinkEnabled: true,
-			AutoLinker:      writer,
-		},
+		opts,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +97,17 @@ func TestCaseServiceAutoLinkFinalVerificationUsesFreshSite(t *testing.T) {
 	if requests[0].Site != initialSite || requests[1].Site != freshSite {
 		t.Fatalf("verification sites = %+v / %+v, want %+v / %+v", requests[0].Site, requests[1].Site, initialSite, freshSite)
 	}
+	if requests[0].Stage != ports.StrictStageInitial || requests[1].Stage != ports.StrictStageFinal {
+		t.Fatalf("stages = %q/%q, want initial/final", requests[0].Stage, requests[1].Stage)
+	}
+	for i, req := range requests {
+		if req.Mode != ports.StrictVerificationDayAndTitle ||
+			req.TitlePlan.Surname != "петров" || !req.TitlePlan.Proven || req.TitlePlan.Predicates != nil ||
+			req.TitlePredicates != nil || !req.TitleSupersetProven ||
+			req.Profile.RuleVersion != matcher.StrictRuleVersion || req.Profile.PredicateVersion != ports.StrictPredicateVersion {
+			t.Fatalf("request[%d] = %+v", i, req)
+		}
+	}
 	if writer.callCount() != 1 {
 		t.Fatalf("writer calls = %d, want 1", writer.callCount())
 	}
@@ -111,6 +123,221 @@ func TestCaseServiceAutoLinkFinalVerificationUsesFreshSite(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "state=linked") {
 		t.Fatalf("logs do not contain linked state: %s", logs.String())
+	}
+}
+
+func TestCaseServiceAutoLinkFinalVerificationRejectsChangedSite(t *testing.T) {
+	cases := []struct {
+		name      string
+		freshSite client.SiteClient
+	}{
+		{name: "surname changed", freshSite: finalizeTestSiteWithName("Иван Сидоров", 4)},
+		{name: "birthday changed", freshSite: finalizeTestSite(5)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var siteCalls int
+			site := &caseSiteFake{getFn: func(context.Context, int64) (client.SiteClient, error) {
+				siteCalls++
+				if siteCalls == 1 {
+					return finalizeTestSite(4), nil
+				}
+				return tc.freshSite, nil
+			}}
+			verifier := &caseVerifierFake{result: admittedStrictResult("crm-1")}
+			writer := &caseAutoLinkFake{}
+			repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+			opts := caseTestOptions()
+			opts.Verifier = verifier
+			opts.Safety = &caseSafetyFake{}
+			opts.AutoLinkEnabled = true
+			opts.AutoLinker = writer
+			svc, err := NewCaseService(
+				NewClientSearchService(&caseCRMFake{clients: finalizeTestCandidates()}, site),
+				repo,
+				&discoveryClock{now: caseBaseTime},
+				caseTestLogger(),
+				opts,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			processed, err := svc.ProcessNext(context.Background())
+			if err != nil || !processed {
+				t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+			}
+			if verifier.callCount() != 1 {
+				t.Fatalf("verifier calls = %d, want 1", verifier.callCount())
+			}
+			if writer.callCount() != 0 {
+				t.Fatalf("writer calls = %d, want 0", writer.callCount())
+			}
+			if repo.finishCount() != 1 {
+				t.Fatalf("finish calls = %d, want 1", repo.finishCount())
+			}
+			result := repo.lastFinish(t).result
+			if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_inconsistent" {
+				t.Fatalf("state/reason = %q/%q, want needs_review/verification_inconsistent", result.State, stringValue(result.ReasonCode))
+			}
+			if result.ShadowAutoLink != nil || result.NextAttemptAt != nil {
+				t.Fatalf("shadow/next = %+v/%v, want nil/nil", result.ShadowAutoLink, result.NextAttemptAt)
+			}
+			if len(result.CandidateIDs) != 1 || result.CandidateIDs[0] != "crm-1" || result.CandidateCount != 1 {
+				t.Fatalf("candidates not preserved: %#v/%d", result.CandidateIDs, result.CandidateCount)
+			}
+		})
+	}
+}
+
+func TestCaseServiceAutoLinkFinalVerificationNoProfileOrUnusableSite(t *testing.T) {
+	cases := []struct {
+		name            string
+		initial         client.SiteClient
+		fresh           client.SiteClient
+		mutateOpts      func(*CaseOptions)
+		wantState       string
+		wantReason      string
+		wantVerifyCalls int
+	}{
+		{
+			name:       "missing profile",
+			initial:    finalizeTestSite(4),
+			fresh:      finalizeTestSite(4),
+			mutateOpts: func(o *CaseOptions) { o.StrictProfile = ports.StrictVerificationProfile{} },
+			wantState:  "needs_review", wantReason: "verification_unsupported",
+		},
+		{
+			name:       "inapplicable profile",
+			initial:    finalizeTestSite(4),
+			fresh:      finalizeTestSite(4),
+			mutateOpts: func(o *CaseOptions) { o.StrictProfile.PredicateVersion = 999 },
+			wantState:  "needs_review", wantReason: "verification_unsupported",
+		},
+		{
+			name:      "unusable surname",
+			initial:   finalizeTestSiteWithName("Иван Петров Иванович", 4),
+			fresh:     finalizeTestSiteWithName("Иван Петров Иванович", 4),
+			wantState: "insufficient_data", wantReason: "site_data_insufficient",
+		},
+		{
+			name:      "fresh site birthday missing",
+			initial:   finalizeTestSite(4),
+			fresh:     client.SiteClient{FullName: "Иван Петров"},
+			wantState: "insufficient_data", wantReason: "site_birthday_missing",
+			wantVerifyCalls: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var siteCalls int
+			site := &caseSiteFake{getFn: func(context.Context, int64) (client.SiteClient, error) {
+				siteCalls++
+				if siteCalls == 1 {
+					return tc.initial, nil
+				}
+				return tc.fresh, nil
+			}}
+			verifier := &caseVerifierFake{result: admittedStrictResult("crm-1")}
+			writer := &caseAutoLinkFake{}
+			repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+			opts := caseTestOptions()
+			if tc.mutateOpts != nil {
+				tc.mutateOpts(&opts)
+			}
+			opts.Verifier = verifier
+			opts.Safety = &caseSafetyFake{}
+			opts.AutoLinkEnabled = true
+			opts.AutoLinker = writer
+			svc, err := NewCaseService(
+				NewClientSearchService(&caseCRMFake{clients: finalizeTestCandidates()}, site),
+				repo,
+				&discoveryClock{now: caseBaseTime},
+				caseTestLogger(),
+				opts,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			processed, err := svc.ProcessNext(context.Background())
+			if err != nil || !processed {
+				t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+			}
+			if verifier.callCount() != tc.wantVerifyCalls {
+				t.Fatalf("verifier calls = %d, want %d", verifier.callCount(), tc.wantVerifyCalls)
+			}
+			if writer.callCount() != 0 {
+				t.Fatalf("writer calls = %d, want 0", writer.callCount())
+			}
+			if repo.finishCount() != 1 {
+				t.Fatalf("finish calls = %d, want 1", repo.finishCount())
+			}
+			result := repo.lastFinish(t).result
+			if result.State != tc.wantState || stringValue(result.ReasonCode) != tc.wantReason {
+				t.Fatalf("state/reason = %q/%q, want %q/%q", result.State, stringValue(result.ReasonCode), tc.wantState, tc.wantReason)
+			}
+			if result.ShadowAutoLink != nil {
+				t.Fatalf("unexpected shadow descriptor: %+v", result.ShadowAutoLink)
+			}
+			if len(result.CandidateIDs) != 1 || result.CandidateIDs[0] != "crm-1" || result.CandidateCount != 1 {
+				t.Fatalf("candidates not preserved: %#v/%d", result.CandidateIDs, result.CandidateCount)
+			}
+		})
+	}
+}
+
+func TestCaseServiceAutoLinkFinalVerificationProfileExpiresBetweenChecks(t *testing.T) {
+	clock := &discoveryClock{now: caseBaseTime}
+	var siteCalls int
+	site := &caseSiteFake{getFn: func(context.Context, int64) (client.SiteClient, error) {
+		siteCalls++
+		if siteCalls == 2 {
+			// Профиль действует ограниченное время и истекает к финальной проверке.
+			clock.Advance(11 * time.Minute)
+		}
+		return finalizeTestSite(4), nil
+	}}
+	verifier := &caseVerifierFake{result: admittedStrictResult("crm-1")}
+	writer := &caseAutoLinkFake{}
+	repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+	opts := caseTestOptions()
+	opts.StrictProfile.ValidUntil = caseBaseTime.Add(10 * time.Minute)
+	opts.VerificationMaxAge = time.Hour
+	opts.Verifier = verifier
+	opts.Safety = &caseSafetyFake{}
+	opts.AutoLinkEnabled = true
+	opts.AutoLinker = writer
+	svc, err := NewCaseService(
+		NewClientSearchService(&caseCRMFake{clients: finalizeTestCandidates()}, site),
+		repo,
+		clock,
+		caseTestLogger(),
+		opts,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := svc.ProcessNext(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	if siteCalls != 2 {
+		t.Fatalf("site reads = %d, want 2", siteCalls)
+	}
+	if verifier.callCount() != 1 {
+		t.Fatalf("verifier calls = %d, want 1", verifier.callCount())
+	}
+	if writer.callCount() != 0 {
+		t.Fatalf("writer calls = %d, want 0", writer.callCount())
+	}
+	if repo.finishCount() != 1 {
+		t.Fatalf("finish calls = %d, want 1", repo.finishCount())
+	}
+	result := repo.lastFinish(t).result
+	if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_unsupported" {
+		t.Fatalf("state/reason = %q/%q, want needs_review/verification_unsupported", result.State, stringValue(result.ReasonCode))
+	}
+	if result.ShadowAutoLink != nil || len(result.CandidateIDs) != 1 {
+		t.Fatalf("result = %+v", result)
 	}
 }
 
@@ -384,11 +611,10 @@ func TestCaseServiceAutoLinkStaleClockDuringSiteReread(t *testing.T) {
 	var siteCalls int
 	site := &caseSiteFake{getFn: func(context.Context, int64) (client.SiteClient, error) {
 		siteCalls++
-		if siteCalls == 1 {
-			return finalizeTestSite(4), nil
+		if siteCalls == 2 {
+			clock.Advance(31 * time.Second)
 		}
-		clock.Advance(31 * time.Second)
-		return finalizeTestSite(5), nil
+		return finalizeTestSite(4), nil
 	}}
 	verifier := &caseVerifierFake{result: admittedStrictResult("crm-1")}
 	writer := &caseAutoLinkFake{}
@@ -530,6 +756,11 @@ func TestCaseServiceAutoLinkFinalNilVerifierFinishesUnsupported(t *testing.T) {
 		ports.Lease{Owner: "worker", Generation: 1, Revision: 1},
 		ports.CaseResult{State: caseStateNeedsReview, VerificationStatus: caseStringPtr(string(ports.StrictCoverageComplete)), VerificationCheckedCount: 5, EligibleCount: 1},
 		"crm-1",
+		&strictVerificationPlan{
+			Site:     finalizeTestSite(4),
+			Surname:  "петров",
+			Birthday: client.Date{Year: 2015, Month: 3, Day: 4},
+		},
 	)
 	if !outcome.finish || outcome.err != nil || outcome.linked {
 		t.Fatalf("outcome = %+v, want finish without link", outcome)
