@@ -601,3 +601,307 @@ func TestAutoLinkFinalIdempotencyPostgresIntegration(t *testing.T) {
 		t.Fatalf("case after idempotent SaveLink = %+v err=%v", detail, err)
 	}
 }
+
+func TestAutoLinkNonCompleteCoveragePostgresIntegration(t *testing.T) {
+	t.Run("unknown coverage", func(t *testing.T) {
+		ctx := t.Context()
+		_, repo, exec, count := setupFinalRecheckDB(t)
+		exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (414,'pending',1)")
+		verifier := &finalRecheckVerifier{results: []ports.CRMStrictVerificationResult{{
+			Coverage:    ports.StrictCoverageUnknown,
+			Summary:     matcher.StrictSummary{EligibleCount: 1, Admitted: true},
+			EligibleIDs: []string{"crm-414"},
+			UniqueCRMID: "crm-414",
+		}}}
+		svc := finalRecheckCaseService(t, repo, &finalRecheckSiteReader{records: []client.SiteClient{finalRecheckSiteRecord()}}, verifier, true)
+		processed, err := svc.ProcessNext(ctx)
+		if err != nil || !processed {
+			t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+		}
+		if n := count("SELECT count(*) FROM client_links WHERE site_id=414"); n != 0 {
+			t.Fatalf("links for site 414 = %d, want 0", n)
+		}
+		if n := count("SELECT count(*) FROM matching_events WHERE site_id=414 AND event_type='auto_linked'"); n != 0 {
+			t.Fatalf("auto_linked events for site 414 = %d, want 0", n)
+		}
+		detail, err := repo.GetCase(ctx, 414)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.State != "needs_review" || detail.ReasonCode == nil || *detail.ReasonCode != "verification_unknown" ||
+			!detail.ManualOnly || detail.AttemptCount != 1 || detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+			t.Fatalf("case after unknown coverage = %+v", detail)
+		}
+	})
+
+	t.Run("incomplete coverage", func(t *testing.T) {
+		ctx := t.Context()
+		_, repo, exec, count := setupFinalRecheckDB(t)
+		exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (415,'pending',1)")
+		verifier := &finalRecheckVerifier{results: []ports.CRMStrictVerificationResult{{
+			Coverage:    ports.StrictCoverageIncomplete,
+			Reason:      ports.StrictReasonPageBudgetExhausted,
+			Summary:     matcher.StrictSummary{EligibleCount: 1, Admitted: true},
+			EligibleIDs: []string{"crm-415"},
+			UniqueCRMID: "crm-415",
+		}}}
+		svc := finalRecheckCaseService(t, repo, &finalRecheckSiteReader{records: []client.SiteClient{finalRecheckSiteRecord()}}, verifier, true)
+		processed, err := svc.ProcessNext(ctx)
+		if err != nil || !processed {
+			t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+		}
+		// Частичные EligibleIDs при incomplete/durable причине не дают положительной записи, дело уходит сотруднику.
+		if n := count("SELECT count(*) FROM client_links WHERE site_id=415"); n != 0 {
+			t.Fatalf("links for site 415 = %d, want 0", n)
+		}
+		if n := count("SELECT count(*) FROM matching_events WHERE site_id=415 AND event_type='auto_linked'"); n != 0 {
+			t.Fatalf("auto_linked events for site 415 = %d, want 0", n)
+		}
+		detail, err := repo.GetCase(ctx, 415)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.State != "needs_review" || detail.ReasonCode == nil || *detail.ReasonCode != "verification_page_budget_exhausted" ||
+			!detail.ManualOnly || detail.AttemptCount != 1 || detail.NextAttemptAt != nil ||
+			detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+			t.Fatalf("case after incomplete coverage = %+v", detail)
+		}
+	})
+}
+
+func TestAutoLinkFinalNonCompleteCoveragePostgresIntegration(t *testing.T) {
+	t.Run("final unknown", func(t *testing.T) {
+		ctx := t.Context()
+		_, repo, exec, count := setupFinalRecheckDB(t)
+		exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (420,'pending',1)")
+		verifier := &finalRecheckVerifier{results: []ports.CRMStrictVerificationResult{
+			finalRecheckAdmitted("crm-420"),
+			{
+				Coverage:    ports.StrictCoverageUnknown,
+				Summary:     matcher.StrictSummary{EligibleCount: 1, Admitted: true},
+				EligibleIDs: []string{"crm-420"},
+				UniqueCRMID: "crm-420",
+			},
+		}}
+		svc := finalRecheckCaseService(t, repo, &finalRecheckSiteReader{records: []client.SiteClient{finalRecheckSiteRecord()}}, verifier, true)
+		processed, err := svc.ProcessNext(ctx)
+		if err != nil || !processed {
+			t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+		}
+		if verifier.calls != 2 {
+			t.Fatalf("verifier calls = %d, want 2", verifier.calls)
+		}
+		if n := count("SELECT count(*) FROM client_links WHERE site_id=420"); n != 0 {
+			t.Fatalf("links for site 420 = %d, want 0", n)
+		}
+		if n := count("SELECT count(*) FROM matching_events WHERE site_id=420 AND event_type='auto_linked'"); n != 0 {
+			t.Fatalf("auto_linked events for site 420 = %d, want 0", n)
+		}
+		detail, err := repo.GetCase(ctx, 420)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.State != "needs_review" || detail.ReasonCode == nil || *detail.ReasonCode != "verification_unknown" ||
+			!detail.ManualOnly || detail.AttemptCount != 1 || detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+			t.Fatalf("case after final unknown coverage = %+v", detail)
+		}
+	})
+
+	t.Run("final incomplete", func(t *testing.T) {
+		ctx := t.Context()
+		_, repo, exec, count := setupFinalRecheckDB(t)
+		exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (421,'pending',1)")
+		verifier := &finalRecheckVerifier{results: []ports.CRMStrictVerificationResult{
+			finalRecheckAdmitted("crm-421"),
+			{
+				Coverage:    ports.StrictCoverageIncomplete,
+				Reason:      ports.StrictReasonPageBudgetExhausted,
+				Summary:     matcher.StrictSummary{EligibleCount: 1, Admitted: true},
+				EligibleIDs: []string{"crm-421"},
+				UniqueCRMID: "crm-421",
+			},
+		}}
+		svc := finalRecheckCaseService(t, repo, &finalRecheckSiteReader{records: []client.SiteClient{finalRecheckSiteRecord()}}, verifier, true)
+		processed, err := svc.ProcessNext(ctx)
+		if err != nil || !processed {
+			t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+		}
+		if verifier.calls != 2 {
+			t.Fatalf("verifier calls = %d, want 2", verifier.calls)
+		}
+		if n := count("SELECT count(*) FROM client_links WHERE site_id=421"); n != 0 {
+			t.Fatalf("links for site 421 = %d, want 0", n)
+		}
+		if n := count("SELECT count(*) FROM matching_events WHERE site_id=421 AND event_type='auto_linked'"); n != 0 {
+			t.Fatalf("auto_linked events for site 421 = %d, want 0", n)
+		}
+		detail, err := repo.GetCase(ctx, 421)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.State != "needs_review" || detail.ReasonCode == nil || *detail.ReasonCode != "verification_page_budget_exhausted" ||
+			!detail.ManualOnly || detail.AttemptCount != 1 || detail.NextAttemptAt != nil ||
+			detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+			t.Fatalf("case after final incomplete coverage = %+v", detail)
+		}
+	})
+}
+
+func TestAutoLinkSequentialSharedCRMPostgresIntegration(t *testing.T) {
+	ctx := t.Context()
+	_, repo, exec, count := setupFinalRecheckDB(t)
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (416,'pending',1),(417,'pending',1)")
+	verifier := &finalRecheckVerifier{results: []ports.CRMStrictVerificationResult{
+		finalRecheckAdmitted("shared-seq"),
+		finalRecheckAdmitted("shared-seq"),
+		finalRecheckAdmitted("shared-seq"),
+		finalRecheckAdmitted("shared-seq"),
+	}}
+	svc := finalRecheckCaseService(t, repo, &finalRecheckSiteReader{records: []client.SiteClient{finalRecheckSiteRecord()}}, verifier, true)
+
+	// Оба дела имеют next_attempt_at=NULL, ClaimCase выбирает меньший site_id — 416.
+	processed, err := svc.ProcessNext(ctx)
+	if err != nil || !processed {
+		t.Fatalf("first ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	detail, err := repo.GetCase(ctx, 416)
+	if err != nil || detail.State != "linked" || detail.LinkedCRMID == nil || *detail.LinkedCRMID != "shared-seq" {
+		t.Fatalf("case 416 after first ProcessNext = %+v err=%v", detail, err)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE crm_id='shared-seq'"); n != 1 {
+		t.Fatalf("links for shared crm = %d, want 1", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE event_type='auto_linked'"); n != 1 {
+		t.Fatalf("auto_linked events = %d, want 1", n)
+	}
+
+	processed, err = svc.ProcessNext(ctx)
+	if err != nil || !processed {
+		t.Fatalf("second ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	detail, err = repo.GetCase(ctx, 417)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.State != "needs_review" || detail.ReasonCode == nil || *detail.ReasonCode != "crm_id_occupied" ||
+		!detail.ManualOnly || detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+		t.Fatalf("case 417 after second ProcessNext = %+v", detail)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=417"); n != 0 {
+		t.Fatalf("links for site 417 = %d, want 0", n)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE crm_id='shared-seq'"); n != 1 {
+		t.Fatalf("links for shared crm after second ProcessNext = %d, want 1", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE event_type='auto_linked'"); n != 1 {
+		t.Fatalf("auto_linked events after second ProcessNext = %d, want 1", n)
+	}
+}
+
+func TestCaseReleaseCooldownPostgresIntegration(t *testing.T) {
+	ctx := t.Context()
+	_, repo, exec, count := setupFinalRecheckDB(t)
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (418,'pending',0)")
+	claimed, lease, err := repo.ClaimCase(ctx, "worker-a", time.Minute)
+	if err != nil || claimed.SiteID != 418 {
+		t.Fatalf("claim A = %+v / %+v err=%v", claimed, lease, err)
+	}
+	before, err := repo.GetCase(ctx, 418)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := time.Now().UTC().Add(10 * time.Minute)
+	if err := repo.ReleaseCase(ctx, 418, lease, &next); err != nil {
+		t.Fatalf("ReleaseCase = %v, want nil", err)
+	}
+	after, err := repo.GetCase(ctx, 418)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State != "pending" || after.AttemptCount != before.AttemptCount || after.Revision != before.Revision+1 ||
+		after.NextAttemptAt == nil || !after.NextAttemptAt.After(time.Now()) ||
+		after.NextAttemptAt.Sub(next).Abs() > time.Second {
+		t.Fatalf("case after release = %+v (before %+v, next %v)", after, before, next)
+	}
+	if n := count("SELECT count(*) FROM matching_cases WHERE site_id=418 AND lease_owner IS NULL AND lease_until IS NULL"); n != 1 {
+		t.Fatalf("released case rows = %d, want 1", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=418"); n != 0 {
+		t.Fatalf("events after release = %d, want 0", n)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=418"); n != 0 {
+		t.Fatalf("links after release = %d, want 0", n)
+	}
+	if _, _, err := repo.ClaimCase(ctx, "worker-b", time.Minute); !errors.Is(err, ports.ErrCaseNotFound) {
+		t.Fatalf("claim during cooldown = %v, want ErrCaseNotFound", err)
+	}
+	exec("UPDATE matching_cases SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE site_id=418")
+	reclaimed, reLease, err := repo.ClaimCase(ctx, "worker-b", time.Minute)
+	if err != nil || reclaimed.SiteID != 418 {
+		t.Fatalf("claim B = %+v / %+v err=%v", reclaimed, reLease, err)
+	}
+	if reLease.Owner != "worker-b" || reLease.Generation <= lease.Generation {
+		t.Fatalf("new lease = %+v, old lease = %+v", reLease, lease)
+	}
+	if reclaimed.Revision <= after.Revision || reclaimed.AttemptCount != 0 {
+		t.Fatalf("reclaimed case = %+v, after release = %+v", reclaimed, after)
+	}
+	beforeStaleRelease, err := repo.GetCase(ctx, 418)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReleaseCase(ctx, 418, lease, &next); !errors.Is(err, ports.ErrLeaseLost) {
+		t.Fatalf("stale ReleaseCase = %v, want ErrLeaseLost", err)
+	}
+	afterStaleRelease, err := repo.GetCase(ctx, 418)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterStaleRelease.State != beforeStaleRelease.State || afterStaleRelease.AttemptCount != beforeStaleRelease.AttemptCount ||
+		afterStaleRelease.Revision != beforeStaleRelease.Revision {
+		t.Fatalf("case after stale ReleaseCase = %+v (before %+v)", afterStaleRelease, beforeStaleRelease)
+	}
+}
+
+// Диагностический сервис по конструкции не получает репозиторий дел/связей;
+// тест подтверждает отсутствие побочных записей в реальной схеме.
+func TestStrictVerificationDiagnosticNoWritesPostgresIntegration(t *testing.T) {
+	ctx := t.Context()
+	_, repo, exec, count := setupFinalRecheckDB(t)
+	exec("INSERT INTO matching_cases(site_id,state,revision) VALUES (419,'pending',1)")
+	site := &finalRecheckSiteReader{records: []client.SiteClient{finalRecheckSiteRecord()}}
+	verifier := &finalRecheckVerifier{results: []ports.CRMStrictVerificationResult{
+		finalRecheckAdmitted("crm-419"),
+		finalRecheckAdmitted("crm-419"),
+	}}
+	svc, err := services.NewStrictVerificationDiagnosticService(site, verifier, services.StrictVerificationDiagnosticOptions{
+		StrictProfile: autoLinkTestStrictProfile(),
+	})
+	if err != nil {
+		t.Fatalf("NewStrictVerificationDiagnosticService: %v", err)
+	}
+	result, err := svc.Run(ctx, 419)
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if verifier.calls != 2 {
+		t.Fatalf("verifier calls = %d, want 2", verifier.calls)
+	}
+	if len(result.Stages) != 2 || result.Stages[0].Stage != "initial" || result.Stages[1].Stage != "final" {
+		t.Fatalf("stages = %+v, want initial and final", result.Stages)
+	}
+	if n := count("SELECT count(*) FROM client_links WHERE site_id=419"); n != 0 {
+		t.Fatalf("diagnostic created %d links", n)
+	}
+	if n := count("SELECT count(*) FROM matching_events WHERE site_id=419"); n != 0 {
+		t.Fatalf("diagnostic wrote %d events", n)
+	}
+	detail, err := repo.GetCase(ctx, 419)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.State != "pending" || detail.Revision != 1 || detail.AttemptCount != 0 ||
+		detail.LinkedLinkID != nil || detail.LinkedCRMID != nil {
+		t.Fatalf("case after diagnostic = %+v", detail)
+	}
+}
