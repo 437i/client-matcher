@@ -110,7 +110,8 @@ COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.prod.yml up -d --bui
 | Backend не запускается, в ошибке `AUTO_LINK_ENABLED=true requires DISCOVERY_ENABLED=true` | Автозапись можно включать только при включённом обнаружении. Сначала задайте `DISCOVERY_ENABLED=true` или выключите `AUTO_LINK_ENABLED=false`. |
 | Backend не запускается, в ошибке `DISCOVERY_ENABLED=true requires SITE_SOURCE=postgres` | Фоновое обнаружение поддерживается только для PostgreSQL SITE. В production задано `SITE_SOURCE=postgres`; проверьте, что переменная не переопределена. |
 | Backend не запускается, в ошибке `CORRECTION_ENABLED must be true or false`, `DISCOVERY_ENABLED must be true or false` или `AUTO_LINK_ENABLED must be true or false` | Допустимы только строки `true` или `false`. Значения `TRUE`, `1` и другие не принимаются. Исправьте указанную переменную и пересоздайте backend. |
-| Backend не запускается, в ошибке `... must be a positive duration`, `... must be an integer from ... to ...` или нарушение связанного параметра (`DISCOVERY_OVERLAP must be at least DISCOVERY_INTERVAL`, `RECONCILIATION_INTERVAL must be at least DISCOVERY_INTERVAL`, `DISCOVERY_BACKOFF_BASE must not exceed DISCOVERY_BACKOFF_MAX`, `DISCOVERY_LEASE must exceed DISCOVERY_TIMEOUT`) | Проверьте значение указанной переменной по таблице в разделе 8.1. Ошибка запуска называет переменную без её значения; проверка выполняется до подключений. |
+| Backend не запускается, в ошибке `... must be a positive duration`, `... must be a non-negative duration`, `... must be an integer from ... to ...` или нарушение связанного параметра (`DISCOVERY_OVERLAP must be at least DISCOVERY_INTERVAL`, `RECONCILIATION_INTERVAL must be at least DISCOVERY_INTERVAL`, `DISCOVERY_BACKOFF_BASE must not exceed DISCOVERY_BACKOFF_MAX`, `DISCOVERY_LEASE must exceed DISCOVERY_TIMEOUT`, `DISCOVERY_LEASE must exceed CASE_PROCESSING_TIMEOUT`, `CASE_PROCESSING_TIMEOUT must be at least 2x VERIFICATION_TIMEOUT + 30s`, `VERIFICATION_COOLDOWN_BASE must not exceed VERIFICATION_COOLDOWN_MAX`, `VERIFICATION_MAX_AGE must not exceed 60s`) | Проверьте значение указанной переменной по таблице в разделе 8.1. Ошибка запуска называет переменную без её значения; проверка выполняется до подключений. |
+| Backend не запускается, в ошибке переменная `VERIFICATION_PROFILE_*` (`... is required` или `... is not supported`) | Группа профиля задана частично или содержит недопустимое значение. Задайте все переменные группы вместе по разделу 8.1 или уберите всю группу: без профиля работает ручной путь, автозапись не включается. |
 | В логах `discovery baseline exceeds limit` | Число строк SITE больше `DISCOVERY_MAX_BASELINE_IDS`, поэтому baseline не инициализирован. Обнаружение не начнёт создавать дела. Передайте владельцу число строк (`row_count`) и согласуйте увеличение лимита или иное решение; не включайте автозапись. |
 
 ## 8. Фоновое обнаружение, автозапись и исправление связей
@@ -137,11 +138,39 @@ COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.prod.yml up -d --bui
 | `DISCOVERY_BACKOFF_MAX` | `20m` | Положительный duration, не меньше `DISCOVERY_BACKOFF_BASE`. |
 | `VERIFICATION_MAX_PAGES` | `20` | Целое от 1 до 100. Бюджет страниц одной строгой проверки CRM, общий на обе ветви. |
 | `VERIFICATION_TIMEOUT` | `15s` | Положительный duration. Таймаут одного вызова строгой проверки CRM (общий на обе ветви, не на HTTP-запрос страницы); калибруется по 8.3. |
-| `VERIFICATION_MAX_AGE` | `60s` | Положительный duration. Предел свежести финальной повторной проверки перед записью; целевое значение ≤ 60s. |
-| `DISCOVERY_LEASE` | `2m` | Положительный duration. Должен быть больше `DISCOVERY_TIMEOUT`; целевой инвариант — больше таймаута обработки дела с эксплуатационным запасом (см. 8.3). |
-| `DISCOVERY_TIMEOUT` | `30s` | Положительный duration. Таймаут прохода обнаружения. До пакета 5.1 обработка дела также ограничена этим значением; после введения отдельного таймаута дела `DISCOVERY_TIMEOUT` для неё не переиспользуется. |
+| `VERIFICATION_MAX_AGE` | `60s` | Положительный duration не больше `60s`. Предел свежести финальной повторной проверки перед записью; значение больше 60s отклоняется. |
+| `CASE_PROCESSING_TIMEOUT` | `60s` | Положительный duration. Отдельный таймаут обработки дела; не переиспользует `DISCOVERY_TIMEOUT`. Не меньше `2×VERIFICATION_TIMEOUT + 30s` (поиск, первичная и финальная проверки, повторное чтение SITE и запас). |
+| `VERIFICATION_MAX_HTTP_ATTEMPTS` | `24` | Целое от 1 до 1000. Предел фактических HTTP-попыток на одну строгую проверку с учётом внутренних повторов SDK. |
+| `VERIFICATION_COOLDOWN_BASE` | `60s` | Положительный duration. Базовый общий cooldown при 429/квоте; не больше `VERIFICATION_COOLDOWN_MAX`. |
+| `VERIFICATION_COOLDOWN_MAX` | `5m` | Положительный duration. Максимальный общий cooldown; не меньше `VERIFICATION_COOLDOWN_BASE`. |
+| `VERIFICATION_PAGE_PAUSE` | `500ms` | Неотрицательный duration (0 допустим). Пауза между страницами строгой проверки для нагрузки на Bitrix24. |
+| `VERIFICATION_PREDICATE_LIMIT` | `16` | Целое от 1 до 128. Эксплуатационный ориентир числа surname-only предикатов ветви B; технический предел 128. Список предикатов не обрезается. |
+| `DISCOVERY_LEASE` | `2m` | Положительный duration. Должен быть больше и `DISCOVERY_TIMEOUT`, и `CASE_PROCESSING_TIMEOUT`. |
+| `DISCOVERY_TIMEOUT` | `30s` | Положительный duration. Таймаут прохода обнаружения. Для обработки дела не используется — см. `CASE_PROCESSING_TIMEOUT`. |
 
-Параметры варианта 1 (подтверждённый профиль/стратегия, лимит HTTP-попыток, cooldown, пауза между страницами, лимит предикатов, приоритет интерактивного поиска) вводятся в пакете конфигурации 5.1/5.2; их точные имена и значения появятся тогда же.
+Подтверждённый профиль стратегии задаётся группой `VERIFICATION_PROFILE_*`. По умолчанию группа не задана: профиль отсутствует, работает безопасный ручной путь, автозапись эти переменные не включают. Если задана хотя бы одна непустая переменная группы, обязательны все переменные вместе; пустая переменная считается отсутствующей. Неизвестные части или недопустимые значения отклоняются с ошибкой, называющей переменную без значения. Состав группы:
+
+| Переменная | Допустимые значения |
+| --- | --- |
+| `VERIFICATION_PROFILE_RULE_VERSION` | Целое; должно быть совместимо с текущей версией строгого правила (`1`). |
+| `VERIFICATION_PROFILE_PREDICATE_VERSION` | Целое; должно совпадать с версией алгоритма предикатов (`1`). |
+| `VERIFICATION_PROFILE_CHARACTER_CLASSES` | Список через запятую из `cyrillic`, `yo`, `hyphen`, `unicode_nfc` без повторов; пробелы вокруг элементов допускаются, порядок сохраняется. |
+| `VERIFICATION_PROFILE_FILTER_SUBSTRING` | Строго `true` или `false`; обязательно `true`. |
+| `VERIFICATION_PROFILE_FILTER_OR_LOGIC` | Строго `true` или `false`; обязательно `true`. |
+| `VERIFICATION_PROFILE_FILTER_CASE_INSENSITIVE` | Строго `true` или `false`. |
+| `VERIFICATION_PROFILE_FILTER_UNICODE_NORMALIZED` | Строго `true` или `false`. |
+| `VERIFICATION_PROFILE_FILTER_YO_EQUIVALENT` | Строго `true` или `false`. |
+| `VERIFICATION_PROFILE_FILTER_HYPHEN_LITERAL` | Строго `true` или `false`. |
+| `VERIFICATION_PROFILE_ENTITY_TYPE_ID` | Целое; фиксированная сущность Bitrix24 `135`. |
+| `VERIFICATION_PROFILE_FIELD_ID` | `id`. |
+| `VERIFICATION_PROFILE_FIELD_TITLE` | `title`. |
+| `VERIFICATION_PROFILE_FIELD_BIRTHDAY` | `ufCrm7_1656048422`. |
+| `VERIFICATION_PROFILE_VISIBILITY` | `owner_assumption_all` (допущение владельца) или `verified_all` (независимо подтверждённая область видимости). |
+| `VERIFICATION_PROFILE_VERIFIED_AT` | Дата и время RFC3339 подтверждения профиля. |
+| `VERIFICATION_PROFILE_VALID_UNTIL` | Дата и время RFC3339; строго позже `VERIFICATION_PROFILE_VERIFIED_AT`. Срок действия и будущее время при загрузке конфигурации не проверяются — это runtime-проверка профиля. |
+| `VERIFICATION_PROFILE_REVIEW_CONDITION` | Непустая строка не длиннее 1024 байт без управляющих символов. |
+
+Параметры нагрузки и приоритета интерактивного поиска (пауза, cooldown, лимит HTTP-попыток, лимит предикатов, отдельный таймаут дела) применяются из таблицы выше; значения варианта 1 стартовые и калибруются до пилота по 8.3. `AUTO_LINK_ENABLED` остаётся `false` по умолчанию; заполнение профиля не включает автозапись.
 
 Невалидные значения (включая `TRUE`/`1` для флагов, нулевые и отрицательные duration, нарушение связанных условий) останавливают запуск с ошибкой, которая называет переменную и не выводит её значение. Проверка выполняется до подключений к SITE, OD и Bitrix24.
 
@@ -168,15 +197,17 @@ COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.prod.yml up -d
 
 Обе ветви используют `select` полей `id`, `title`, даты рождения, порядок `id ASC`, до 50 записей на страницу. Проверяются целостность пагинации, повторы страниц и ID, противоречивые значения одной карточки; карточки дедуплицируются по ID и объединяются между ветвями. Классификация и подсчёт `eligible`/`competing` выполняются в домене. Покрытие считается `complete` только при доказанном покрытии обеих ветвей в применимом профиле. Автозапись допускается только при `complete`, ровно одном `eligible` и нуле `competing`; `UniqueCRMID` отдаётся только в этом случае. Проверка только читает CRM и не изменяет карточки. Подробности и телеметрия — в [описании адаптера Bitrix24](bitrix24-adapter.md).
 
-Бюджеты, таймауты и нагрузка варианта 1 (стартовые значения, калибруются до пилота; новые параметры и их точные имена появятся в пакете конфигурации 5.1/5.2):
+Бюджеты, таймауты и нагрузка варианта 1 (стартовые значения, калибруются до пилота; имена и дефолты — в разделе 8.1):
 
 - `VERIFICATION_MAX_PAGES` — 20 страниц на проверку, верхняя граница конфигурации 100; ориентир распределения A≈5, B≈15; бюджет общий на обе ветви. Возобновляемый проход по курсору для положительного допуска не используется.
 - `VERIFICATION_TIMEOUT` — 15s на один вызов `VerifyStrict` (общий на обе ветви, не на HTTP-запрос страницы). Зависимость калибровки: `VERIFICATION_TIMEOUT ≥ VERIFICATION_MAX_PAGES × (пауза + p95 задержка ответа)`. Если 20 страниц не укладываются в 15s, владелец до пилота решает: уменьшить бюджет страниц/паузу или увеличить таймаут; бюджет до полного обхода 25k не расширяется.
-- Лимит фактических HTTP-попыток на проверку с учётом внутренних повторов SDK — стартовая гипотеза 24 на 20 страниц; исчерпание — временная причина с ограниченным повтором, затем ручной путь.
-- Фоновая скорость — один воркер, ориентир 1–2 запроса/с и настраиваемая пауза между страницами. Интерактивный поиск имеет приоритет: проверка активности перед страницей, приостановка между страницами, без параллельных тяжёлых проходов; порог допустимого влияния на p95 согласуется владельцем до пилота.
-- `VERIFICATION_MAX_AGE` — `60s`; не увеличивать сверх 60s для маскировки медленной проверки.
-- Отдельный таймаут обработки дела (старт 60s; имя параметра уточняется в пакете 5.1). Инвариант: таймаут дела ≥ поиск + первичная проверка + повторное чтение SITE + финальная проверка + запас. До пакета 5.1 обработка дела ограничена `DISCOVERY_TIMEOUT`; после введения отдельный таймаут не переиспользует `DISCOVERY_TIMEOUT`.
-- `DISCOVERY_LEASE` — `2m` и должен быть больше таймаута обработки дела с эксплуатационным запасом.
+- `VERIFICATION_MAX_HTTP_ATTEMPTS` — 24 фактических HTTP-попытки на проверку (целое 1..1000) с учётом внутренних повторов SDK; исчерпание — временная причина с ограниченным повтором, затем ручной путь.
+- `VERIFICATION_PREDICATE_LIMIT` — ориентир 16 предикатов ветви B (целое 1..128, технический предел 128); список не обрезается, превышение даёт `unknown`/`unsupported`.
+- `VERIFICATION_PAGE_PAUSE` — пауза между страницами, дефолт `500ms` (неотрицательный duration, 0 допустим). Фоновая скорость — один воркер, ориентир 1–2 запроса/с. Интерактивный поиск имеет приоритет: проверка активности перед страницей, приостановка между страницами, без параллельных тяжёлых проходов; порог допустимого влияния на p95 согласуется владельцем до пилота.
+- `VERIFICATION_COOLDOWN_BASE` / `VERIFICATION_COOLDOWN_MAX` — общий cooldown 429/квоты от `60s` до `5m` (или указанный сервером срок); base ≤ max.
+- `VERIFICATION_MAX_AGE` — `60s`, значение больше 60s отклоняется; не увеличивать сверх 60s для маскировки медленной проверки.
+- `CASE_PROCESSING_TIMEOUT` — отдельный таймаут обработки дела, дефолт `60s`; не переиспользует `DISCOVERY_TIMEOUT`. Инвариант: `CASE_PROCESSING_TIMEOUT ≥ 2×VERIFICATION_TIMEOUT + 30s` (поиск + первичная проверка + повторное чтение SITE + финальная проверка + запас OD).
+- `DISCOVERY_LEASE` — `2m`; должен быть больше и `DISCOVERY_TIMEOUT`, и `CASE_PROCESSING_TIMEOUT`.
 
 При превышении таймаута обработки дела обработка прерывается без записи связи; дело получает технический повтор (`timeout`, `verification_failed` или код ошибки стадии) до `MAX_ATTEMPTS`, затем `search_failed`. `VERIFICATION_MAX_AGE` (`60s`) согласуется с таймаутом обработки дела: если предел меньше времени финальной проверки, дела будут уходить в `verification_stale` → `retry_wait`, а после `MAX_ATTEMPTS` — в `search_failed` с `manual_only`.
 

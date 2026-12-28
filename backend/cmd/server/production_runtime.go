@@ -133,7 +133,7 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 			return err
 		}
 		verifier, _ := crm.(ports.CRMStrictVerifier)
-		caseService, err := newCaseService(cfg.Discovery, crm, sitePG.NewSiteRepo(p.site), linkRepo, linkRepo, linkRepo, verifier)
+		caseService, err := newCaseService(cfg.Discovery, strictProfileFrom(cfg.StrictProfile), crm, sitePG.NewSiteRepo(p.site), linkRepo, linkRepo, linkRepo, verifier)
 		if err != nil {
 			p.close()
 			return err
@@ -142,7 +142,7 @@ func runProduction(cfg config.Config, deps runtimeDeps) error {
 		r.caseWorker = startCaseWorker(caseService)
 	}
 	return r.run(cfg.Server.Addr, deps.listen, func() (http.Handler, error) {
-		return newServerRouter(crm, sitePG.NewSiteRepo(p.site), p.od, cfg.CorrectionEnabled)
+		return newServerRouter(crm, sitePG.NewSiteRepo(p.site), p.od, cfg.CorrectionEnabled, strictProfileFrom(cfg.StrictProfile))
 	})
 }
 

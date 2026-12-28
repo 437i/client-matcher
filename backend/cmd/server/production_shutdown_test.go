@@ -1030,7 +1030,7 @@ func runShutdownForcedChild(t *testing.T, path string) {
 		}
 	}()
 	deadline, result := runtime.serveHTTP(cfg.Server.Addr, deps.listen, func() (http.Handler, error) {
-		return newServerRouter(crm, sitePG.NewSiteRepo(pools.site), pools.od, cfg.CorrectionEnabled)
+		return newServerRouter(crm, sitePG.NewSiteRepo(pools.site), pools.od, cfg.CorrectionEnabled, strictProfileFrom(cfg.StrictProfile))
 	})
 	returned := time.Now()
 	if deadline.IsZero() || !shutdownIOForcedError(result) || !errors.Is(result, context.DeadlineExceeded) {

@@ -72,7 +72,14 @@ func (w *serviceWorker) wait(ctx context.Context) error {
 	}
 }
 
-func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo, safety ports.CaseSafetyRepo, autoLinker ports.CaseAutoLinkRepo, verifier ports.CRMStrictVerifier) (*services.CaseService, error) {
+func strictProfileFrom(profile *ports.StrictVerificationProfile) ports.StrictVerificationProfile {
+	if profile == nil {
+		return ports.StrictVerificationProfile{}
+	}
+	return *profile
+}
+
+func newCaseService(cfg config.DiscoveryConfig, strictProfile ports.StrictVerificationProfile, crmRepo ports.CRMReader, siteRepo ports.SiteReader, repo ports.CaseRepo, safety ports.CaseSafetyRepo, autoLinker ports.CaseAutoLinkRepo, verifier ports.CRMStrictVerifier) (*services.CaseService, error) {
 	return services.NewCaseService(
 		services.NewClientSearchService(crmRepo, siteRepo),
 		repo,
@@ -81,7 +88,7 @@ func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRep
 		services.CaseOptions{
 			Owner:              discoveryOwner(),
 			Lease:              cfg.Lease,
-			Timeout:            cfg.Timeout,
+			Timeout:            cfg.CaseProcessingTimeout,
 			MaxAttempts:        cfg.MaxAttempts,
 			BackoffBase:        cfg.BackoffBase,
 			BackoffMax:         cfg.BackoffMax,
@@ -92,6 +99,7 @@ func newCaseService(cfg config.DiscoveryConfig, crmRepo ports.CRMReader, siteRep
 			SourceKey:          discoverySourceKey,
 			AutoLinkEnabled:    cfg.AutoLinkEnabled,
 			AutoLinker:         autoLinker,
+			StrictProfile:      strictProfile,
 		},
 	)
 }
@@ -204,7 +212,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		verifier, _ := crmRepo.(ports.CRMStrictVerifier)
-		caseService, err := newCaseService(cfg.Discovery, crmRepo, siteRepo, linkRepo, linkRepo, linkRepo, verifier)
+		caseService, err := newCaseService(cfg.Discovery, strictProfileFrom(cfg.StrictProfile), crmRepo, siteRepo, linkRepo, linkRepo, linkRepo, verifier)
 		if err != nil {
 			return err
 		}
@@ -224,7 +232,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 		}()
 	}
 
-	router, err := newServerRouter(crmRepo, siteRepo, pool, cfg.CorrectionEnabled)
+	router, err := newServerRouter(crmRepo, siteRepo, pool, cfg.CorrectionEnabled, strictProfileFrom(cfg.StrictProfile))
 	if err != nil {
 		return err
 	}
@@ -261,7 +269,7 @@ func runConfigured(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
-func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *pgxpool.Pool, correctionEnabled bool) (http.Handler, error) {
+func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *pgxpool.Pool, correctionEnabled bool, strictProfile ports.StrictVerificationProfile) (http.Handler, error) {
 	linkRepo := linkPG.NewPGLinkRepo(pool)
 	searchService := services.NewClientSearchService(crmRepo, siteRepo)
 	tokenKey, err := tokenOutbound.GenerateTokenKey()
@@ -272,9 +280,10 @@ func newServerRouter(crmRepo ports.CRMReader, siteRepo ports.SiteReader, pool *p
 	linkService := services.NewClientLinkService(crmRepo, siteRepo, linkRepo, tokenCodec, ports.SystemClock{})
 	verifier, _ := crmRepo.(ports.CRMStrictVerifier)
 	caseQueryService, err := services.NewCaseQueryService(linkRepo, searchService, ports.SystemClock{}, slog.Default(), services.CaseQueryOptions{
-		Verifier:  verifier,
-		Safety:    linkRepo,
-		SourceKey: discoverySourceKey,
+		Verifier:      verifier,
+		Safety:        linkRepo,
+		SourceKey:     discoverySourceKey,
+		StrictProfile: strictProfile,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create case query service: %w", err)
@@ -306,8 +315,14 @@ func openCRM(cfg config.Config) (ports.CRMReader, error) {
 		return crmCSV.NewCSVCRMRepo(cfg.CSV.CRMPath)
 	case config.CRMBitrix24:
 		return bitrix24.NewWithOptions(cfg.Bitrix24WebhookURL, bitrix24.Options{
-			VerificationMaxPages: cfg.Discovery.VerificationMaxPages,
-			VerificationTimeout:  cfg.Discovery.VerificationTimeout,
+			VerificationMaxPages:        cfg.Discovery.VerificationMaxPages,
+			VerificationTimeout:         cfg.Discovery.VerificationTimeout,
+			VerificationPredicateLimit:  cfg.Discovery.VerificationPredicateLimit,
+			VerificationMaxHTTPAttempts: cfg.Discovery.VerificationMaxHTTPAttempts,
+			VerificationPagePause:       cfg.Discovery.VerificationPagePause,
+			VerificationPagePauseSet:    true,
+			VerificationCooldownBase:    cfg.Discovery.VerificationCooldownBase,
+			VerificationCooldownMax:     cfg.Discovery.VerificationCooldownMax,
 		})
 	default:
 		return nil, errors.New("invalid CRM source")

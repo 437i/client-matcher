@@ -151,6 +151,47 @@ func TestNewWithOptionsVerificationPolicy(t *testing.T) {
 	}
 }
 
+func TestNewWithOptionsVerificationPagePause(t *testing.T) {
+	const webhook = "https://example.invalid/rest/1/synthetic/"
+	cases := []struct {
+		name string
+		opts Options
+		want time.Duration
+	}{
+		{"default", Options{}, 0},
+		{"explicit zero", Options{VerificationPagePauseSet: true, VerificationPagePause: 0}, 0},
+		{"positive", Options{VerificationPagePause: 250 * time.Millisecond}, 250 * time.Millisecond},
+		{"explicit positive", Options{VerificationPagePauseSet: true, VerificationPagePause: 250 * time.Millisecond}, 250 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, err := NewWithOptions(webhook, tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if repo.policy.verificationPagePause != tc.want {
+				t.Fatalf("page pause = %v, want %v", repo.policy.verificationPagePause, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewWithOptionsVerificationCooldown(t *testing.T) {
+	const webhook = "https://example.invalid/rest/1/synthetic/"
+	defaults, err := NewWithOptions(webhook, Options{})
+	if err != nil || defaults.policy.verificationCooldownBase != 60*time.Second || defaults.policy.verificationCooldownMax != 5*time.Minute {
+		t.Fatalf("NewWithOptions cooldown defaults = %+v, %v", defaults.policy, err)
+	}
+	custom, err := NewWithOptions(webhook, Options{VerificationCooldownBase: 30 * time.Second, VerificationCooldownMax: 2 * time.Minute})
+	if err != nil || custom.policy.verificationCooldownBase != 30*time.Second || custom.policy.verificationCooldownMax != 2*time.Minute {
+		t.Fatalf("NewWithOptions cooldown custom = %+v, %v", custom.policy, err)
+	}
+	fallback, err := NewWithOptions(webhook, Options{VerificationCooldownBase: -time.Second, VerificationCooldownMax: -time.Minute})
+	if err != nil || fallback.policy.verificationCooldownBase != 60*time.Second || fallback.policy.verificationCooldownMax != 5*time.Minute {
+		t.Fatalf("NewWithOptions cooldown fallback = %+v, %v", fallback.policy, err)
+	}
+}
+
 func TestVerifyStrictCrossBranchDuplicateDeduplicatedBeyondTop50(t *testing.T) {
 	site := verificationSite(15)
 	eligible := verificationCard(60, "Петров Иван", "2000-01-15")

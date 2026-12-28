@@ -141,6 +141,11 @@ type Options struct {
 	VerificationPredicateLimit  int
 	VerificationMaxHTTPAttempts int
 	VerificationPagePause       time.Duration
+	// VerificationPagePauseSet отличает явно заданную паузу, включая 0,
+	// от незаданной; Options{} сохраняет прежнее поведение.
+	VerificationPagePauseSet bool
+	VerificationCooldownBase time.Duration
+	VerificationCooldownMax  time.Duration
 }
 
 // Interactive gate and cooldown helpers are in verify.go; Search marks
@@ -237,8 +242,14 @@ func NewWithOptions(webhook string, opts Options) (*Repo, error) {
 	if opts.VerificationMaxHTTPAttempts > 0 {
 		repo.policy.verificationMaxHTTPAttempts = opts.VerificationMaxHTTPAttempts
 	}
-	if opts.VerificationPagePause > 0 {
+	if opts.VerificationPagePauseSet || opts.VerificationPagePause > 0 {
 		repo.policy.verificationPagePause = opts.VerificationPagePause
+	}
+	if opts.VerificationCooldownBase > 0 {
+		repo.policy.verificationCooldownBase = opts.VerificationCooldownBase
+	}
+	if opts.VerificationCooldownMax > 0 {
+		repo.policy.verificationCooldownMax = opts.VerificationCooldownMax
 	}
 	return repo, nil
 }
