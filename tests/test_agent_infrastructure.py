@@ -117,6 +117,59 @@ class AgentInfrastructureTests(unittest.TestCase):
         self.assertIn("Статус: COMPLETE / PARTIAL / BLOCKED", body)
         self.assertIn("read-only", body)
 
+    def test_local_qwen_executor_is_patch_only(self):
+        rel = ".opencode/agents/local-qwen-test-executor.md"
+        fm, body = self.frontmatter(rel)
+        self.assertIn("mode: subagent", fm)
+        self.assertIn("model: rapid-mlx/qwen359", fm)
+        rules = self.permissions(fm, rel)
+        for action in (
+            "edit",
+            "shell",
+            "subagent",
+            "skill",
+            "external_directory",
+            "webfetch",
+            "websearch",
+            "todowrite",
+        ):
+            self.assertIn(
+                {"action": action, "resource": "*", "effect": "deny"},
+                rules,
+                f"{rel}: missing deny rule for {action}",
+            )
+        for pattern in (
+            ".env*",
+            "**/.env*",
+            "**/auth.json",
+            "**/credentials*",
+            "**/*.pem",
+            "**/*.key",
+        ):
+            self.assertIn(
+                {"action": "read", "resource": pattern, "effect": "deny"},
+                rules,
+                f"{rel}: missing read deny for {pattern}",
+            )
+        for action in ("edit", "shell"):
+            self.assertFalse(
+                any(rule["action"] == action and rule["effect"] == "allow" for rule in rules),
+                f"{rel}: {action} must not be allowed for any resource",
+            )
+        coordinator_fm, _ = self.frontmatter(".opencode/agents/coordinator.md")
+        coordinator_rules = self.permissions(
+            coordinator_fm, ".opencode/agents/coordinator.md"
+        )
+        self.assertIn(
+            {
+                "action": "subagent",
+                "resource": "local-qwen-test-executor",
+                "effect": "allow",
+            },
+            coordinator_rules,
+        )
+        self.assertIn("unified diff", body)
+
     def test_coordinator_can_invoke_both_reviewers(self):
         rel = ".opencode/agents/coordinator.md"
         fm, _ = self.frontmatter(rel)
