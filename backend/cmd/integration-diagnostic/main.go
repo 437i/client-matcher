@@ -27,6 +27,7 @@ type report struct {
 	Overall          string                  `json:"overall_status"`
 	Error            string                  `json:"error,omitempty"`
 	Parameter        string                  `json:"parameter,omitempty"`
+	ConfigError      string                  `json:"config_error,omitempty"`
 	Bitrix           *group                  `json:"bitrix,omitempty"`
 	Site             *group                  `json:"site,omitempty"`
 	OD               *group                  `json:"od,omitempty"`
@@ -86,6 +87,7 @@ func executeWithBitrixTransport(ctx context.Context, args []string, transport ht
 	cfg, err := config.Load()
 	if err != nil {
 		r.Overall, r.Error = "BLOCKED", "INVALID_CONFIGURATION"
+		r.ConfigError = err.Error()
 		for _, key := range []string{"WEBHOOK_URL", "SITE_HOST", "SITE_PORT", "SITE_NAME", "SITE_USER", "SITE_PASSWORD", "OD_HOST", "OD_PORT", "OD_NAME", "OD_USER", "OD_PASSWORD"} {
 			if os.Getenv(key) == "" {
 				r.Parameter = key
