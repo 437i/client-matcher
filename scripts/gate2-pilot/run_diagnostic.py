@@ -42,6 +42,19 @@ def build_profile():
     return profile
 
 
+def failure_note(stdout):
+    try:
+        payload = json.loads(stdout)
+    except Exception:
+        return ""
+    parts = [str(payload.get("overall_status") or "?")]
+    if payload.get("error"):
+        parts.append(str(payload["error"]))
+    if payload.get("parameter"):
+        parts.append("parameter=" + str(payload["parameter"]))
+    return " ".join(parts)
+
+
 def main():
     if len(sys.argv) != 3:
         print("usage: run_diagnostic.py <aliases.json> <outdir>", file=sys.stderr)
@@ -89,9 +102,15 @@ def main():
             coverage = ",".join(stage.get("coverage", "?") for stage in stages)
         except Exception:
             pass
+        note = ""
         if result.returncode != 0:
             failures += 1
-        print("%s exit=%d coverage=%s" % (alias, result.returncode, coverage))
+            note = failure_note(result.stdout)
+        print(("%s exit=%d coverage=%s %s" % (alias, result.returncode, coverage, note)).rstrip())
+        if result.returncode == 2:
+            print("BLOCKED на %s: ошибка входа или конфигурации. Смотрите out/%s.stdout.json "
+                  "и переменную из parameter; прогон остановлен." % (alias, alias), file=sys.stderr)
+            return 2
     return 0 if failures == 0 else 1
 
 
