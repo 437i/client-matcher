@@ -26,6 +26,46 @@
 - Приватный tmpfs-каталог `RUN_DIR` с правами `0700`.
 - Репозиторий на сервере обновлён до коммита со скриптами (`git pull --ff-only`).
 
+## 1.1. Каталоги: что где лежит и что с ними делать в итоге
+
+| Каталог | Что это | Что делать |
+|---|---|---|
+| `<репозиторий>` | исходники и скрипты `scripts/gate2-pilot/` | обновлять `git pull --ff-only`; ничего не копировать в `RUN_DIR` |
+| `$RUN_DIR` (например, `/run/user/1004/cm-gate2.dWCy1oKR`) | приватный tmpfs-каталог прогона (`0700`): бинарник, `cards.jsonl`, `site.csv`, `aliases.json`, `classes.json`, `out/`, сводки | один каталог на весь прогон, при продолжении использовать его же; в конце скопировать агрегаты и удалить целиком |
+| `~/gate2-results-<дата>` (по желанию) | долговременное хранение только агрегатов (`summary.json`, `runs.txt`, `sample.json`, `aliases_check.json`, `reference.json`, `baseline.json`, `post.json`, `export.json`) | создать перед удалением `RUN_DIR`; ПДн сюда не копировать |
+
+Важно: `$XDG_RUNTIME_DIR` (`/run/user/<uid>`) — tmpfs. Он очищается при выходе из сессии и перезагрузке, поэтому:
+
+- прогон запускайте в `tmux`/`screen`, иначе обрыв SSH прервёт его;
+- агрегаты копируйте в `~/gate2-results-*` до выхода из сессии;
+- проверить свободное место: `df -h "$RUN_DIR"`.
+
+Бинарник `integration-diagnostic` можно держать прямо в `$RUN_DIR`: при финальном `rm -rf` он удалится вместе с ПДн. Если инструмент нужен позже — пересоберите из того же коммита. Пересборка после `git pull` снимает вопрос версии:
+
+```bash
+cd <репозиторий>
+CGO_ENABLED=0 go build -tags=integrationdiagnostic -o "$RUN_DIR/integration-diagnostic" ./backend/cmd/integration-diagnostic
+export DIAG_BIN="$RUN_DIR/integration-diagnostic"
+```
+
+Проверка прав и размера:
+
+```bash
+ls -ld "$RUN_DIR"        # ожидается drwx------
+ls -l "$RUN_DIR/integration-diagnostic"   # ожидается -rwx------
+df -h "$RUN_DIR"
+```
+
+Завершение: скопировать агрегаты и удалить рабочий каталог.
+
+```bash
+mkdir -m 700 "$HOME/gate2-results-$(date +%Y%m%d)"
+cp -- "$RUN_DIR"/summary.json "$RUN_DIR"/runs.txt "$RUN_DIR"/sample.json "$RUN_DIR"/aliases_check.json \
+      "$RUN_DIR"/reference.json "$RUN_DIR"/baseline.json "$RUN_DIR"/post.json "$RUN_DIR"/export.json \
+      "$HOME/gate2-results-$(date +%Y%m%d)"/
+rm -rf -- "$RUN_DIR"
+```
+
 ## 2. Быстрый старт (полный прогон)
 
 ```bash
