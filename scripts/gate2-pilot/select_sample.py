@@ -5,10 +5,12 @@
   cards.jsonl — выгрузка export_entity.py (id, title, birthday)
   site.csv    — CSV из psql: id,title,birthday (дата в Europe/Moscow, YYYY-MM-DD)
 Выход:
-  aliases.json — 30 пар псевдоним -> {site_id, surname, day}   (приватно, 0600)
-  classes.json — псевдоним -> класс                             (приватно, без фамилий)
+  aliases.json — пары псевдоним -> {site_id, surname, day}   (приватно, 0600)
+  classes.json — псевдоним -> класс                          (приватно, без фамилий)
 
-Печатает только агрегаты и предупреждения; реальные фамилии, ID и даты не выводятся.
+Если класс не наполняется из-за данных (например, дефисных фамилий меньше трёх),
+выборка добирается до целевого объёма из оставшихся кандидатов, а отклонение
+фиксируется в warnings. Печатает только агрегаты; фамилии, ID и даты не выводятся.
 Классы взаимоисключающие по приоритету: hyphen, yo, short, frequent, rare.
 """
 import argparse
@@ -99,6 +101,7 @@ def main():
     parser.add_argument("classes_out")
     parser.add_argument("--frequent-min", type=int, default=100)
     parser.add_argument("--rare-max", type=int, default=3)
+    parser.add_argument("--target", type=int, default=30)
     args = parser.parse_args()
 
     cards = load_cards(args.cards)
@@ -113,9 +116,23 @@ def main():
     counts = {surname: sum(1 for title in cards if norm(surname) in title) for surname in by_surname}
     classes = classify(list(by_surname), counts, args.frequent_min, args.rare_max)
 
-    aliases, class_map, summary, warnings = {}, {}, {}, []
-    used_site_ids = set()
+    aliases, class_map = {}, {}
+    used_site_ids, used_surnames = set(), set()
     number = 0
+
+    def add_surname(class_name, surname):
+        nonlocal number
+        chosen = [(s, d) for s, d in pick_records(by_surname[surname]) if s not in used_site_ids]
+        for site_id, day in chosen:
+            number += 1
+            alias = "A%d" % number
+            aliases[alias] = {"site_id": site_id, "surname": surname, "day": day}
+            class_map[alias] = class_name
+            used_site_ids.add(site_id)
+        if chosen:
+            used_surnames.add(surname)
+        return len(chosen)
+
     for class_name in CLASS_ORDER:
         candidates = sorted(
             classes[class_name],
@@ -125,23 +142,43 @@ def main():
         for surname in candidates:
             if len(picked) >= NEED_SURNAMES_PER_CLASS and records >= NEED_RECORDS_PER_CLASS:
                 break
-            chosen = [(s, d) for s, d in pick_records(by_surname[surname]) if s not in used_site_ids]
-            for site_id, day in chosen:
-                number += 1
-                alias = "A%d" % number
-                aliases[alias] = {"site_id": site_id, "surname": surname, "day": day}
-                class_map[alias] = class_name
-                used_site_ids.add(site_id)
-            if chosen:
+            got = add_surname(class_name, surname)
+            if got:
                 picked.append(surname)
-                records += len(chosen)
-        summary[class_name] = {"surnames": len(picked), "records": records}
-        if len(picked) < NEED_SURNAMES_PER_CLASS or records < NEED_RECORDS_PER_CLASS:
-            warnings.append("%s: surnames=%d records=%d (need %d/%d)" % (
-                class_name, len(picked), records, NEED_SURNAMES_PER_CLASS, NEED_RECORDS_PER_CLASS))
+                records += got
 
-    if number != 30:
-        warnings.append("aliases=%d (need 30)" % number)
+    # Добор до целевого объёма, если класс не наполнился из-за данных.
+    if number < args.target:
+        spare = []
+        for class_name in CLASS_ORDER:
+            for surname in classes[class_name]:
+                if surname not in used_surnames:
+                    spare.append((class_name, surname))
+        spare.sort(key=lambda item: (-len({d for _, d in by_surname[item[1]]}), counts[item[1]], item[1]))
+        for class_name, surname in spare:
+            if number >= args.target:
+                break
+            add_surname(class_name, surname)
+
+    summary = {name: {"surnames": 0, "records": 0} for name in CLASS_ORDER}
+    seen = defaultdict(set)
+    for alias, meta in aliases.items():
+        class_name = class_map[alias]
+        summary[class_name]["records"] += 1
+        if meta["surname"] not in seen[class_name]:
+            seen[class_name].add(meta["surname"])
+            summary[class_name]["surnames"] += 1
+
+    warnings = []
+    for class_name in CLASS_ORDER:
+        got = summary[class_name]
+        if got["surnames"] < NEED_SURNAMES_PER_CLASS or got["records"] < NEED_RECORDS_PER_CLASS:
+            warnings.append(
+                "sample deviation: %s surnames=%d records=%d (agreed %d/%d; data limit)"
+                % (class_name, got["surnames"], got["records"],
+                   NEED_SURNAMES_PER_CLASS, NEED_RECORDS_PER_CLASS))
+    if number != args.target:
+        warnings.append("aliases=%d (need %d)" % (number, args.target))
 
     with open(args.aliases_out, "w", encoding="utf-8") as fh:
         json.dump(aliases, fh, ensure_ascii=False, indent=1)
@@ -151,11 +188,12 @@ def main():
     print(json.dumps({
         "classes": summary,
         "aliases": number,
+        "target": args.target,
         "frequent_min": args.frequent_min,
         "rare_max": args.rare_max,
         "warnings": warnings,
     }, ensure_ascii=False, indent=1))
-    return 0 if number == 30 else 1
+    return 0 if number == args.target else 1
 
 
 if __name__ == "__main__":

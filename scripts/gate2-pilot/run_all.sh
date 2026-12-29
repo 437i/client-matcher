@@ -44,10 +44,13 @@ else
 fi
 
 echo "[2/7] выборка"
-if [ -s aliases.json ]; then
-  echo "  aliases.json уже есть, проверяю"
-  python3 "$PILOT/validate_aliases.py" aliases.json | tee aliases_check.json
+if [ -s aliases.json ] && python3 "$PILOT/validate_aliases.py" aliases.json > aliases_check.json; then
+  echo "  aliases.json валиден"
 else
+  if [ -s aliases.json ]; then
+    echo "  aliases.json невалиден, пересобираю выборку"
+    rm -f -- aliases.json
+  fi
   command -v psql >/dev/null || { echo "нужен psql для выгрузки SITE" >&2; exit 2; }
   if [ ! -s site.csv ]; then
     PGPASSWORD="$SITE_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 \
