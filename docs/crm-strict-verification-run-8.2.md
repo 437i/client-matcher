@@ -209,7 +209,8 @@ aliases_check: {...}
 | `aliases_check.json` → `"ok": false` | удалить `aliases.json`, позволить скрипту собрать заново |
 | `expected 30 aliases` | то же: выборка неполная |
 | `error_category=quota` (429) | остановить прогон, cooldown ≥5 мин, продолжить; отметить |
-| `exit=2` (`INVALID_INPUT`/`INVALID_CONFIGURATION`) | проверить вход/окружение, не продолжать |
+| `exit=2`, `error=INVALID_CONFIGURATION` | в `parameter` — имя пустой переменной, в `config_error` — точное нарушение (например, `CASE_PROCESSING_TIMEOUT must be at least 2x VERIFICATION_TIMEOUT + 30s`); исправить и повторить |
+| `exit=2`, `error=INVALID_INPUT` | проверить окно профиля (`valid_until`), сам профиль и `aliases.json`; не продолжать |
 | Карточка из интерфейса отсутствует в выгрузке | остановиться, сообщить: допущение видимости опровергнуто |
 | `plan_changed=true` или `coverage≠complete` в ожидаемом `complete` | записать, успехом не считать |
 | `APP_URL` недоступен | пропустить замеры, зафиксировать ограничение: критерий p95 останется открытым |
