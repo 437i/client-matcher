@@ -164,6 +164,12 @@ func normalizeStrictVerificationResult(result *ports.CRMStrictVerificationResult
 	}
 }
 
+// strictVerificationModeMismatch сообщает, что адаптер выполнил режим, отличный
+// от запрошенного. Положительный путь в этом случае запрещён.
+func strictVerificationModeMismatch(result ports.CRMStrictVerificationResult, request ports.CRMStrictVerificationRequest) bool {
+	return result.Mode != "" && result.Mode != request.Mode
+}
+
 // strictVerificationReasonDurable сообщает, что причина устойчива и не должна
 // автоматически повторяться тем же планом.
 func strictVerificationReasonDurable(reason ports.StrictVerificationReason) bool {

@@ -341,6 +341,86 @@ func TestCaseServiceAutoLinkFinalVerificationProfileExpiresBetweenChecks(t *test
 	}
 }
 
+func TestCaseServiceAutoLinkFinalVerificationProfileExpiresBeforeWrite(t *testing.T) {
+	clock := &discoveryClock{now: caseBaseTime}
+	verifyCalls := 0
+	verifier := &caseVerifierFake{fn: func(context.Context, ports.CRMStrictVerificationRequest) (ports.CRMStrictVerificationResult, error) {
+		verifyCalls++
+		if verifyCalls == 2 {
+			// Профиль истекает между финальным VerifyStrict и записью связи.
+			clock.Advance(31 * time.Second)
+		}
+		return admittedStrictResult("crm-1"), nil
+	}}
+	writer := &caseAutoLinkFake{}
+	repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+	opts := caseTestOptions()
+	opts.StrictProfile.VerifiedAt = caseBaseTime.Add(-time.Hour)
+	opts.StrictProfile.ValidUntil = caseBaseTime.Add(30 * time.Second)
+	opts.VerificationMaxAge = time.Minute
+	svc := newFinalizeTestService(t, &caseSiteFake{record: finalizeTestSite(4)}, verifier, &caseSafetyFake{}, writer, repo, clock, opts)
+	processed, err := svc.ProcessNext(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	if verifier.callCount() != 2 {
+		t.Fatalf("verifier calls = %d, want 2", verifier.callCount())
+	}
+	if writer.callCount() != 0 {
+		t.Fatalf("writer calls = %d, want 0", writer.callCount())
+	}
+	if repo.finishCount() != 1 {
+		t.Fatalf("finish calls = %d, want 1", repo.finishCount())
+	}
+	result := repo.lastFinish(t).result
+	if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_unknown" {
+		t.Fatalf("state/reason = %q/%q, want needs_review/verification_unknown", result.State, stringValue(result.ReasonCode))
+	}
+	if result.ShadowAutoLink != nil || result.NextAttemptAt != nil {
+		t.Fatalf("shadow/next = %+v/%v, want nil/nil", result.ShadowAutoLink, result.NextAttemptAt)
+	}
+}
+
+func TestCaseServiceAutoLinkRejectsVerificationModeMismatch(t *testing.T) {
+	verifyCalls := 0
+	verifier := &caseVerifierFake{fn: func(_ context.Context, _ ports.CRMStrictVerificationRequest) (ports.CRMStrictVerificationResult, error) {
+		verifyCalls++
+		if verifyCalls == 1 {
+			return admittedStrictResult("crm-1"), nil
+		}
+		// Несовпадение режима возникает только на финальной проверке в finalizeAutoLink.
+		result := admittedStrictResult("crm-1")
+		result.Mode = ports.StrictVerificationDayAndFull
+		return result, nil
+	}}
+	writer := &caseAutoLinkFake{}
+	repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+	svc := newFinalizeTestService(t, &caseSiteFake{record: finalizeTestSite(4)}, verifier, &caseSafetyFake{}, writer, repo, &discoveryClock{now: caseBaseTime}, caseTestOptions())
+	processed, err := svc.ProcessNext(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessNext = (%t, %v), want (true, nil)", processed, err)
+	}
+	if verifyCalls != 2 {
+		t.Fatalf("verifier calls = %d, want 2", verifyCalls)
+	}
+	if verifier.callCount() != 2 {
+		t.Fatalf("verifier calls = %d, want 2", verifier.callCount())
+	}
+	if writer.callCount() != 0 {
+		t.Fatalf("writer calls = %d, want 0", writer.callCount())
+	}
+	if repo.finishCount() != 1 {
+		t.Fatalf("finish calls = %d, want 1", repo.finishCount())
+	}
+	result := repo.lastFinish(t).result
+	if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_unsupported" {
+		t.Fatalf("state/reason = %q/%q, want needs_review/verification_unsupported", result.State, stringValue(result.ReasonCode))
+	}
+	if result.ShadowAutoLink != nil {
+		t.Fatalf("unexpected shadow descriptor: %+v", result.ShadowAutoLink)
+	}
+}
+
 func TestCaseServiceAutoLinkFinalVerificationRejectsDuplicate(t *testing.T) {
 	var verifyCalls int
 	verifier := &caseVerifierFake{fn: func(context.Context, ports.CRMStrictVerificationRequest) (ports.CRMStrictVerificationResult, error) {

@@ -180,8 +180,21 @@ func executeStrictDiagnostic(ctx context.Context, path string, cfg config.Config
 	siteReader := sitepg.NewSiteRepo(pool)
 	sdk, _, closeTransport := newBitrixClient(bitrixLoopbackURL, transport)
 	defer closeTransport()
-	verifier := bitrix24.NewWithClient(sdk)
+	verifier := bitrix24.NewWithClientOptions(sdk, strictDiagnosticVerificationOptions(cfg))
 	return runStrictDiagnostic(ctx, input, profile, siteReader, verifier)
+}
+
+func strictDiagnosticVerificationOptions(cfg config.Config) bitrix24.Options {
+	return bitrix24.Options{
+		VerificationMaxPages:        cfg.Discovery.VerificationMaxPages,
+		VerificationTimeout:         cfg.Discovery.VerificationTimeout,
+		VerificationPredicateLimit:  cfg.Discovery.VerificationPredicateLimit,
+		VerificationMaxHTTPAttempts: cfg.Discovery.VerificationMaxHTTPAttempts,
+		VerificationPagePause:       cfg.Discovery.VerificationPagePause,
+		VerificationPagePauseSet:    true,
+		VerificationCooldownBase:    cfg.Discovery.VerificationCooldownBase,
+		VerificationCooldownMax:     cfg.Discovery.VerificationCooldownMax,
+	}
 }
 
 func runStrictDiagnostic(ctx context.Context, input strictDiagnosticInput, profile ports.StrictVerificationProfile, site ports.SiteReader, verifier ports.CRMStrictVerifier) (report, int) {

@@ -1574,39 +1574,35 @@ func TestCaseServiceMissingProfileSkipsVerifier(t *testing.T) {
 func TestCaseServiceShadowModeUsesActualResultMode(t *testing.T) {
 	site := &caseSiteFake{record: client.SiteClient{FullName: "Иван Петров", Birthday: &client.Date{Year: 2015, Month: 3, Day: 4}}}
 	crm := &caseCRMFake{clients: []client.CRMClient{{ID: "101", SourceFullName: "Петров Иван"}}}
-	for _, tc := range []struct {
-		name     string
-		result   ports.CRMStrictVerificationResult
-		wantMode string
-	}{
-		{
-			name:     "empty result mode falls back to requested mode",
-			result:   admittedStrictResult("101"),
-			wantMode: "day_and_title",
-		},
-		{
-			name: "explicit result mode wins",
-			result: func() ports.CRMStrictVerificationResult {
-				r := admittedStrictResult("101")
-				r.Mode = ports.StrictVerificationDayAndFull
-				return r
-			}(),
-			wantMode: "day_and_full",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
-			verifier := &caseVerifierFake{result: tc.result}
-			svc := newVerificationTestService(t, verifier, &caseSafetyFake{}, crm, site, repo, caseTestOptions())
-			if _, err := svc.ProcessNext(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			result := repo.lastFinish(t).result
-			if result.ShadowAutoLink == nil || result.ShadowAutoLink.Mode != tc.wantMode {
-				t.Fatalf("shadow = %+v, want mode %q", result.ShadowAutoLink, tc.wantMode)
-			}
-		})
-	}
+	t.Run("empty result mode falls back to requested mode", func(t *testing.T) {
+		repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+		verifier := &caseVerifierFake{result: admittedStrictResult("101")}
+		svc := newVerificationTestService(t, verifier, &caseSafetyFake{}, crm, site, repo, caseTestOptions())
+		if _, err := svc.ProcessNext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		result := repo.lastFinish(t).result
+		if result.ShadowAutoLink == nil || result.ShadowAutoLink.Mode != "day_and_title" {
+			t.Fatalf("shadow = %+v, want mode %q", result.ShadowAutoLink, "day_and_title")
+		}
+	})
+	t.Run("mismatched result mode blocks positive path", func(t *testing.T) {
+		verifyResult := admittedStrictResult("101")
+		verifyResult.Mode = ports.StrictVerificationDayAndFull
+		repo := &caseRepoFake{queue: []ports.MatchingCase{{SiteID: 7, Revision: 1}}}
+		verifier := &caseVerifierFake{result: verifyResult}
+		svc := newVerificationTestService(t, verifier, &caseSafetyFake{}, crm, site, repo, caseTestOptions())
+		if _, err := svc.ProcessNext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		result := repo.lastFinish(t).result
+		if result.State != "needs_review" || stringValue(result.ReasonCode) != "verification_unsupported" {
+			t.Fatalf("state/reason = %q/%q, want needs_review/verification_unsupported", result.State, stringValue(result.ReasonCode))
+		}
+		if result.ShadowAutoLink != nil {
+			t.Fatalf("shadow = %+v, want nil", result.ShadowAutoLink)
+		}
+	})
 }
 
 func TestShadowAutoLinkContainsOnlySafeFields(t *testing.T) {

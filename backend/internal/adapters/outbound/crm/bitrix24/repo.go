@@ -230,6 +230,11 @@ func NewWithOptions(webhook string, opts Options) (*Repo, error) {
 	if err != nil {
 		return nil, err
 	}
+	applyVerificationOptions(repo, opts)
+	return repo, nil
+}
+
+func applyVerificationOptions(repo *Repo, opts Options) {
 	if opts.VerificationMaxPages > 0 {
 		repo.policy.verificationMaxPages = opts.VerificationMaxPages
 	}
@@ -251,7 +256,6 @@ func NewWithOptions(webhook string, opts Options) (*Repo, error) {
 	if opts.VerificationCooldownMax > 0 {
 		repo.policy.verificationCooldownMax = opts.VerificationCooldownMax
 	}
-	return repo, nil
 }
 
 func newWebhookRepo(webhook string, transportClient *http.Client) (*Repo, error) {
@@ -435,7 +439,11 @@ func invalidPagination(cause error) error {
 }
 
 func NewWithClient(sdk *b24.Client) *Repo {
-	return &Repo{sdk: sdk, policy: policy{
+	return NewWithClientOptions(sdk, Options{})
+}
+
+func NewWithClientOptions(sdk *b24.Client, opts Options) *Repo {
+	repo := &Repo{sdk: sdk, policy: policy{
 		maxPages:                    20,
 		maxConditions:               128,
 		searchTimeout:               12 * time.Second,
@@ -447,6 +455,8 @@ func NewWithClient(sdk *b24.Client) *Repo {
 		verificationCooldownBase:    60 * time.Second,
 		verificationCooldownMax:     5 * time.Minute,
 	}, now: time.Now, verifySem: make(chan struct{}, 1)}
+	applyVerificationOptions(repo, opts)
+	return repo
 }
 
 type item struct {

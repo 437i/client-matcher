@@ -18,7 +18,33 @@ import (
 	"github.com/437i/client-matcher/backend/internal/adapters/outbound/crm/bitrix24"
 	"github.com/437i/client-matcher/backend/internal/application/ports"
 	"github.com/437i/client-matcher/backend/internal/domain/client"
+	"github.com/437i/client-matcher/backend/internal/platform/config"
 )
+
+func TestStrictDiagnosticVerificationOptions(t *testing.T) {
+	cfg := config.Config{Discovery: config.DiscoveryConfig{
+		VerificationMaxPages:        7,
+		VerificationTimeout:         3 * time.Second,
+		VerificationPredicateLimit:  9,
+		VerificationMaxHTTPAttempts: 11,
+		VerificationPagePause:       0,
+		VerificationCooldownBase:    30 * time.Second,
+		VerificationCooldownMax:     2 * time.Minute,
+	}}
+	want := bitrix24.Options{
+		VerificationMaxPages:        7,
+		VerificationTimeout:         3 * time.Second,
+		VerificationPredicateLimit:  9,
+		VerificationMaxHTTPAttempts: 11,
+		VerificationPagePause:       0,
+		VerificationPagePauseSet:    true,
+		VerificationCooldownBase:    30 * time.Second,
+		VerificationCooldownMax:     2 * time.Minute,
+	}
+	if got := strictDiagnosticVerificationOptions(cfg); got != want {
+		t.Fatalf("options = %+v, want %+v", got, want)
+	}
+}
 
 type strictDiagnosticSiteReader struct {
 	records []client.SiteClient

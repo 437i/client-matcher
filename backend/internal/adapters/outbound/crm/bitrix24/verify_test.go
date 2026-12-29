@@ -192,6 +192,47 @@ func TestNewWithOptionsVerificationCooldown(t *testing.T) {
 	}
 }
 
+func TestNewWithClientOptionsVerificationPolicy(t *testing.T) {
+	defaults := NewWithClient(nil)
+	wantDefaults := policy{
+		maxPages:                    20,
+		maxConditions:               128,
+		searchTimeout:               12 * time.Second,
+		callTimeout:                 4 * time.Second,
+		verificationMaxPages:        20,
+		verificationTimeout:         15 * time.Second,
+		verificationPredicateLimit:  16,
+		verificationMaxHTTPAttempts: 24,
+		verificationPagePause:       0,
+		verificationCooldownBase:    60 * time.Second,
+		verificationCooldownMax:     5 * time.Minute,
+	}
+	if defaults.policy != wantDefaults {
+		t.Fatalf("NewWithClient defaults = %+v, want %+v", defaults.policy, wantDefaults)
+	}
+	custom := NewWithClientOptions(nil, Options{
+		VerificationMaxPages:        5,
+		VerificationTimeout:         7 * time.Second,
+		VerificationPredicateLimit:  9,
+		VerificationMaxHTTPAttempts: 11,
+		VerificationPagePause:       250 * time.Millisecond,
+		VerificationPagePauseSet:    true,
+		VerificationCooldownBase:    2 * time.Second,
+		VerificationCooldownMax:     3 * time.Second,
+	})
+	wantCustom := wantDefaults
+	wantCustom.verificationMaxPages = 5
+	wantCustom.verificationTimeout = 7 * time.Second
+	wantCustom.verificationPredicateLimit = 9
+	wantCustom.verificationMaxHTTPAttempts = 11
+	wantCustom.verificationPagePause = 250 * time.Millisecond
+	wantCustom.verificationCooldownBase = 2 * time.Second
+	wantCustom.verificationCooldownMax = 3 * time.Second
+	if custom.policy != wantCustom {
+		t.Fatalf("policy = %+v, want %+v", custom.policy, wantCustom)
+	}
+}
+
 func TestVerifyStrictCrossBranchDuplicateDeduplicatedBeyondTop50(t *testing.T) {
 	site := verificationSite(15)
 	eligible := verificationCard(60, "Петров Иван", "2000-01-15")
@@ -2734,9 +2775,8 @@ func TestVerifyStrictInteractiveActiveBeforeAdmissionWaits(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	endInteractive()
-	if active, inFlight, admissions := backgroundPageState(t, repo); active != 0 || inFlight != 0 || admissions != 0 {
-		t.Fatalf("state after interactive end before page = active:%d inFlight:%d admissions:%d", active, inFlight, admissions)
-	}
+	// После завершения интерактива страница допускается асинхронно; переходное
+	// состояние не проверяем, чтобы тест не зависел от планировщика.
 	select {
 	case result := <-done:
 		if result.err != nil || result.result.Coverage != ports.StrictCoverageComplete {

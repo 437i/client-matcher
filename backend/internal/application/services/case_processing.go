@@ -336,6 +336,10 @@ func (s *CaseService) verifyStrictAndClassify(ctx, parent context.Context, claim
 		return caseProcessOutcome{}
 	}
 	normalizeStrictVerificationResult(&verifyResult, plan.Request)
+	if strictVerificationModeMismatch(verifyResult, plan.Request) {
+		verifyResult.Coverage = ports.StrictCoverageUnknown
+		verifyResult.Reason = ports.StrictReasonUnsupported
+	}
 	opts := s.strictClassifyOptions(claimed, now, s.autoLinkEnabled)
 	opts.mode, opts.stage = plan.Request.Mode, plan.Request.Stage
 	result, autoLinkCRMID := classifyStrictVerification(ctx, base, verifyResult, verifyErr, opts)
@@ -409,6 +413,10 @@ func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed port
 		return caseProcessOutcome{}
 	}
 	normalizeStrictVerificationResult(&verifyResult, freshPlan.Request)
+	if strictVerificationModeMismatch(verifyResult, freshPlan.Request) {
+		verifyResult.Coverage = ports.StrictCoverageUnknown
+		verifyResult.Reason = ports.StrictReasonUnsupported
+	}
 	classifyNow := s.clock.Now()
 	opts := s.strictClassifyOptions(claimed, classifyNow, true)
 	opts.mode = freshPlan.Request.Mode
@@ -445,6 +453,13 @@ func (s *CaseService) finalizeAutoLink(ctx, parent context.Context, claimed port
 	}
 	if s.autoLinker == nil {
 		return caseAutoLinkRejected(freshResult, caseReasonAutoWritePaused)
+	}
+	if !strictProfileApplicable(s.strictProfile, s.clock.Now()) {
+		freshResult.State = caseStateNeedsReview
+		freshResult.ReasonCode = caseStringPtr(caseReasonVerificationUnknown)
+		freshResult.ShadowAutoLink = nil
+		freshResult.NextAttemptAt = nil
+		return caseFinishOutcome(freshResult, caseLogCategoryDomain)
 	}
 	_, err = s.autoLinker.SaveLink(ctx, ports.LinkWrite{
 		Decision: link.Decision{
