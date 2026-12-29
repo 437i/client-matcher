@@ -32,6 +32,22 @@ scripts/gate2-pilot/run_all.sh
 `run_all.sh` идемпотентен по шагам: если `cards.jsonl`, `site.csv`, `aliases.json`
 уже есть, шаги пропускаются. `aliases.json` можно заполнить и вручную.
 
+## Продолжение с середины
+
+Если прогон уже начат, повторный запуск `run_all.sh` доделает недостающие шаги:
+
+- `cards.jsonl` с числом строк < 20 000 считается неполным: скрипт остановится с кодом 3, файл нужно удалить и выгрузить заново;
+- существующий `aliases.json` проверяется `validate_aliases.py`; при `"ok": false` его нужно удалить, и выборка соберётся заново (нужен `site.csv` или `psql`);
+- `site.csv` нужен только когда `aliases.json` отсутствует;
+- `out/`, `reference.json`, `summary.json` перезаписываются.
+
+Проверить состояние перед продолжением:
+
+```bash
+python3 scripts/gate2-pilot/validate_aliases.py "$RUN_DIR/aliases.json"
+wc -l "$RUN_DIR/cards.jsonl" "$RUN_DIR/site.csv" 2>/dev/null
+```
+
 ## Что создаётся в RUN_DIR
 
 | Файл | Содержимое | Можно отправлять |
@@ -43,6 +59,7 @@ scripts/gate2-pilot/run_all.sh
 | `reference.json` | Эталонные счётчики (числа) | Да |
 | `sample.json` | Агрегаты выборки и предупреждения | Да |
 | `runs.txt` | exit и coverage по псевдонимам | Да |
+| `aliases_check.json` | Результат проверки выборки (числа) | Да |
 | `out/` | stdout/stderr прогонов (числа, без ПДн) | По запросу |
 | `baseline.json`, `post.json` | Замеры поиска (числа) | Да |
 | `summary.json` | Сводка и сравнение с эталоном | Да |
@@ -51,6 +68,7 @@ scripts/gate2-pilot/run_all.sh
 
 - `export_entity.py <out.jsonl>` — полная выгрузка сущности 135 (`BITRIX_WEBHOOK=$WEBHOOK_URL`).
 - `select_sample.py cards.jsonl site.csv aliases.json classes.json` — автоподбор 15 фамилий × 2 записи; флаги `--frequent-min` (по умолчанию 100) и `--rare-max` (3).
+- `validate_aliases.py aliases.json` — проверка выборки: 30 записей, site_id, фамилия, дата, уникальность.
 - `reference_counts.py cards.jsonl aliases.json` — эталонные числа по псевдонимам.
 - `measure_search.py` — 50 запросов к `POST /api/v1/crm-clients/search`, p50/p95/p99.
 - `run_diagnostic.py aliases.json out/` — 30 двойных проходов без записи.
