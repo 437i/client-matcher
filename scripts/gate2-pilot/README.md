@@ -69,7 +69,7 @@ wc -l "$RUN_DIR/cards.jsonl" "$RUN_DIR/site.csv" 2>/dev/null
 - `export_entity.py <out.jsonl>` — полная выгрузка сущности 135 (`BITRIX_WEBHOOK=$WEBHOOK_URL`).
 - `select_sample.py cards.jsonl site.csv aliases.json classes.json` — автоподбор 15 фамилий × 2 записи; флаги `--frequent-min` (по умолчанию 100) и `--rare-max` (3).
 - `validate_aliases.py aliases.json` — проверка выборки: 30 записей, site_id, фамилия, дата, уникальность.
-- `reference_counts.py cards.jsonl aliases.json` — эталонные числа по псевдонимам.
+- `reference_counts.py cards.jsonl aliases.json` — эталонные числа по псевдонимам (дата сравнивается полностью, включая год).
 - `measure_search.py` — 50 запросов к `POST /api/v1/crm-clients/search`, p50/p95/p99.
 - `run_diagnostic.py aliases.json out/` — 30 двойных проходов без записи.
 - `summarize.py out/ reference.json baseline.json post.json classes.json` — агрегаты, дельты с эталоном, проверка порога p95 (≤20% и ≤150 мс, без не-200).

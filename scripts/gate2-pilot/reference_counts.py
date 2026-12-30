@@ -19,7 +19,7 @@ def day_of(value):
         return None
     text = value.strip()
     if len(text) >= 10 and text[4] == "-" and text[7] == "-":
-        return text[5:10]
+        return text[:10]
     return None
 
 
@@ -44,7 +44,7 @@ def main():
     out = {}
     for alias, meta in aliases.items():
         surname = norm(meta["surname"])
-        day = meta["day"][5:10]
+        day = meta["day"]
         matches = [d for (title, d) in cards if surname and surname in title]
         out[alias] = {
             "surname_matches": len(matches),
