@@ -43,8 +43,8 @@
 Бинарник `integration-diagnostic` можно держать прямо в `$RUN_DIR`: при финальном `rm -rf` он удалится вместе с ПДн. Если инструмент нужен позже — пересоберите из того же коммита. Пересборка после `git pull` снимает вопрос версии:
 
 ```bash
-cd <репозиторий>
-CGO_ENABLED=0 go build -tags=integrationdiagnostic -o "$RUN_DIR/integration-diagnostic" ./backend/cmd/integration-diagnostic
+cd <репозиторий>/backend
+CGO_ENABLED=0 go build -tags=integrationdiagnostic -o "$RUN_DIR/integration-diagnostic" ./cmd/integration-diagnostic
 export DIAG_BIN="$RUN_DIR/integration-diagnostic"
 ```
 
@@ -72,13 +72,14 @@ rm -rf -- "$RUN_DIR"
 cd <репозиторий>
 git pull --ff-only
 
-# бинарник диагностики
-CGO_ENABLED=0 go build -tags=integrationdiagnostic \
-  -o /dev/shm/integration-diagnostic ./backend/cmd/integration-diagnostic
-
+# рабочий каталог прогона (tmpfs)
 export RUN_DIR=/dev/shm/cm-gate2-$(date +%Y%m%d%H%M)
 mkdir -m 700 "$RUN_DIR"
-export DIAG_BIN=/dev/shm/integration-diagnostic
+
+# бинарник диагностики (Go-модуль лежит в backend/)
+cd backend
+CGO_ENABLED=0 go build -tags=integrationdiagnostic -o "$RUN_DIR/integration-diagnostic" ./cmd/integration-diagnostic
+export DIAG_BIN="$RUN_DIR/integration-diagnostic"
 export RUN_VERIFIED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 export RUN_VALID_UNTIL=$(date -u -d '+3 hours' +%Y-%m-%dT%H:%M:%SZ)
 
