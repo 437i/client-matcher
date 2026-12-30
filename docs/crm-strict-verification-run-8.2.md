@@ -139,7 +139,7 @@ scripts/gate2-pilot/run_all.sh
 | Проверка выборки | `validate_aliases.py` | `aliases_check.json` | `"ok": true` |
 | Эталон | `reference_counts.py` | `reference.json` | числа по каждому `A*` |
 | Baseline | `measure_search.py` | `baseline.json` | `statuses` только `200` |
-| Прогоны | `run_diagnostic.py` | `out/`, `runs.txt` | 30 строк, ожидаемо `exit=0` |
+| Прогоны | `run_diagnostic.py` | `out/`, `runs.txt` | 30 строк; `exit=1` (`incomplete`) — законный результат и прогон не останавливает; `exit=2` останавливает |
 | Повторный замер | `measure_search.py` | `post.json` | те же 50 запросов |
 | Сводка | `summarize.py` | `summary.json` | см. §5 |
 
@@ -155,7 +155,7 @@ scripts/gate2-pilot/run_all.sh
 
 1. `aliases_check.json`: `"ok": true`, `aliases` = 30.
 2. `sample.json`: `aliases` = 30. `warnings` пуст или содержит `sample deviation` — тогда отклонение (например, дефицит дефисных фамилий в данных) фиксируется в отчёте как ограничение выборки.
-3. `runs.txt`: 30 строк. Допустимы отдельные `exit=1` только с объяснением (таймаут/квота); `exit=2` — ошибка ввода/конфигурации, разобраться до отправки.
+3. `runs.txt`: 30 строк. `exit=1` — `incomplete` (бюджет страниц, таймаут, квота, пагинация), это результат, а не сбой; `exit=2` — ошибка ввода/конфигурации, разобраться до отправки.
 4. `summary.json`:
    - `coverage` — доля `complete`; всё, что `unknown`/`incomplete`, должно иметь `reason`;
    - `anomalies` — расхождения с эталоном; каждая строка должна иметь объяснение (нормализация, бюджет, `unknown`);

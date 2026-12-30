@@ -78,7 +78,7 @@ def main():
         return 2
     profile = build_profile()
 
-    failures = 0
+    incomplete = 0
     for alias in sorted(aliases, key=lambda a: int(a[1:])):
         meta = aliases[alias]
         payload = {"site_id": str(meta["site_id"]), "profile": profile}
@@ -103,15 +103,21 @@ def main():
         except Exception:
             pass
         note = ""
-        if result.returncode != 0:
-            failures += 1
+        if result.returncode == 1:
+            incomplete += 1
+            note = failure_note(result.stdout)
+        elif result.returncode != 0:
             note = failure_note(result.stdout)
         print(("%s exit=%d coverage=%s %s" % (alias, result.returncode, coverage, note)).rstrip())
         if result.returncode == 2:
             print("BLOCKED на %s: ошибка входа или конфигурации. Смотрите out/%s.stdout.json "
                   "и переменную из parameter; прогон остановлен." % (alias, alias), file=sys.stderr)
             return 2
-    return 0 if failures == 0 else 1
+        if result.returncode not in (0, 1, 2):
+            print("неожиданный код %d на %s; прогон остановлен." % (result.returncode, alias), file=sys.stderr)
+            return 1
+    print("runs=%d incomplete=%d" % (len(aliases), incomplete))
+    return 0
 
 
 if __name__ == "__main__":
